@@ -202,11 +202,22 @@ private fun rememberPosition(intervalMs: Long = 140): Long {
 
 /** Horizontal swipe skips tracks: left = next, right = previous. */
 private fun Modifier.swipeToSkip(offset: () -> Float, onOffset: (Float) -> Unit): Modifier =
+    swipeToSkip(containerWidth = 0.dp, offset = offset, onOffset = onOffset)
+
+/** Horizontal swipe skips tracks: left = next, right = previous with dynamic threshold. */
+private fun Modifier.swipeToSkip(
+    containerWidth: Dp,
+    offset: () -> Float,
+    onOffset: (Float) -> Unit,
+    onNext: () -> Unit = PlayerConnection::next,
+    onPrevious: () -> Unit = PlayerConnection::previous,
+): Modifier =
     pointerInput(Unit) {
+        val threshold = if (containerWidth > 0.dp) containerWidth.toPx() * 0.6f else 140f
         detectHorizontalDragGestures(
             onDragEnd = {
                 val dx = offset()
-                if (dx < -SWIPE_THRESHOLD) PlayerConnection.next() else if (dx > SWIPE_THRESHOLD) PlayerConnection.previous()
+                if (dx < -threshold) onNext() else if (dx > threshold) onPrevious()
                 onOffset(0f)
             },
             onDragCancel = { onOffset(0f) },
@@ -215,8 +226,6 @@ private fun Modifier.swipeToSkip(offset: () -> Float, onOffset: (Float) -> Unit)
             onOffset(offset() + amount)
         }
     }
-
-private const val SWIPE_THRESHOLD = 140f
 
 // ------------------------------------------------------------------ mini player
 
@@ -759,7 +768,13 @@ fun NowPlayingScreen(
                                     translationX = smoothArtDrag
                                     alpha = 1f - (abs(smoothArtDrag) / 900f).coerceAtMost(0.5f)
                                 }
-                                .swipeToSkip({ artDrag }, { artDrag = it }),
+                                .swipeToSkip(
+                                    containerWidth = artworkSize,
+                                    offset = { artDrag },
+                                    onOffset = { artDrag = it },
+                                    onNext = PlayerConnection::next,
+                                    onPrevious = PlayerConnection::previous,
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             // Ambient bloom behind artwork

@@ -316,7 +316,7 @@ fun LibraryScreen() {
     val likedTextColor = if (isLightAccent) Color(0xFF111111) else Color.White
     val likedMutedColor = if (isLightAccent) Color(0xFF333333) else Color.White.copy(alpha = 0.82f)
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize()) {
         // 1. Top Bar
         Row(
             modifier = Modifier
@@ -454,7 +454,8 @@ fun LibraryScreen() {
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .weight(1f),
             contentPadding = PaddingValues(bottom = 28.dp),
         ) {
             val isSearchActive = isSearching && searchQuery.isNotBlank()

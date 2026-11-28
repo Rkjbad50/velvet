@@ -14,8 +14,10 @@
 
 ---
 
-## Highlights in v1.1
+## Highlights in v1.2
 
+- **Refined Now Playing Cover Art Gestures**: Horizontal swipe-to-skip now requires a deliberate 60% width threshold with smooth spring gliding transitions, eliminating accidental track changes.
+- **Library Search Layout & IME Insets Fix**: Corrected window inset handling on the Library screen so the header and search bar remain fixed at the top while content resizes cleanly above the keyboard without blank black/white blocks.
 - **First-Time Personalization Survey**: 3-step onboarding (Languages, Artist Picker with verified artist profiles, and Genres) that tailors Trending Now, Speed Dial, Quick Picks, Made for You, and More for You from launch.
 - **Strict Original Studio Audio Only**: Autoplay, Song Radio, Artist Radio, Similar Songs, Smart Shuffle, and Home shelves filter fail-closed to verified studio audio (`- Topic` releases, YT Music `ATV` catalog art tracks, and OST/label studio audio)—never music videos or unverified uploads.
 - **Instant Sub-Millisecond Queue Autoplay & Resilient Live Radio**: Hybrid in-memory `InstantTrackCatalog` seeding paired with YouTube Music InnerTube (`RDAMVM` + live `FEmusic_charts` / `FEmusic_explore`) and `NewPipeExtractor v0.27.1` so queues populate instantaneously without waiting or stalling at track end.
