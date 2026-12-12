@@ -35,6 +35,10 @@ object PlaylistImport {
 
     private val spotifyId = Regex("""(playlist|album)[/:]([A-Za-z0-9]{22})""")
     private val json = Json { ignoreUnknownKeys = true }
+    private val bracketedExtras = Regex("""\(.*?\)|\[.*?]""")
+    private val semanticVersion = Regex(
+        """(?i)\b(remix|rework|cover|live|acoustic|unplugged|instrumental|karaoke|edit|version|extended|radio|sped[ -]?up|slowed|reprise|duet|solo|demo|original)\b"""
+    )
 
     fun isSpotifyLink(text: String) = text.contains("spotify") && spotifyId.containsMatchIn(text)
 
@@ -127,9 +131,7 @@ object PlaylistImport {
         val firstArtist = track.artist.split(",", "&", " feat").first().trim()
         val results = YouTube.Search("${track.title} $firstArtist".trim(), YouTube.FILTER_SONGS).loadNext()
             .filterIsInstance<BrowseItem.SongItem>().map { it.song }
-        val confident = results.firstOrNull {
-            titlesMatch(track.title, it.title) && (firstArtist.isEmpty() || namesOverlap(firstArtist, it.artist))
-        }
+        val confident = results.firstOrNull { isConfidentMatch(track, it) }
         if (confident != null) return Match(track, confident, true)
         val byTitle = results.firstOrNull { titlesMatch(track.title, it.title) }
         return Match(track, byTitle ?: results.firstOrNull(), false)
@@ -150,11 +152,29 @@ object PlaylistImport {
         return x.isNotEmpty() && y.isNotEmpty() && (x.contains(y) || y.contains(x))
     }
 
-    internal fun normalize(s: String) = s.lowercase()
-        .replace(Regex("""\(.*?\)|\[.*?]"""), "")
-        .replace(Regex("""['’`]"""), "")
-        .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
-        .trim()
+    /** Version words mark a different recording; film/album annotations do not. */
+    internal fun versionTags(s: String): Set<String> =
+        semanticVersion.findAll(s.lowercase())
+            .map { it.groupValues[1].replace(Regex("""[ -]+"""), " ").trim() }
+            .toSet()
+
+    /** A loose title hit is only confident when both sides mean the same version. */
+    internal fun isConfidentMatch(source: SourceTrack, song: Song): Boolean {
+        val firstArtist = source.artist.split(",", "&", " feat").first().trim()
+        return titlesMatch(source.title, song.title) &&
+            (firstArtist.isEmpty() || namesOverlap(firstArtist, song.artist)) &&
+            versionTags(source.title) == versionTags(song.title)
+    }
+
+    internal fun normalize(s: String): String {
+        val withVersionTags = bracketedExtras.replace(s) { match ->
+            if (semanticVersion.containsMatchIn(match.value)) match.value else ""
+        }
+        return withVersionTags.lowercase()
+            .replace(Regex("""['’`]"""), "")
+            .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+            .trim()
+    }
 
     // one CSV line, honouring quotes and doubled quotes
     internal fun csv(line: String): List<String> {

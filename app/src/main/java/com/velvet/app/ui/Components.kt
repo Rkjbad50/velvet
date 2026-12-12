@@ -95,6 +95,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -107,9 +108,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.launch
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import com.velvet.app.data.CoverMode
 import com.velvet.app.data.Playlist
 import com.velvet.app.data.PlaylistNameValidator
@@ -435,7 +443,7 @@ fun RecentCover(size: Dp, corner: Dp = 14.dp) =
 fun DownloadsCover(size: Dp, corner: Dp = 14.dp) =
     IconCover(size, corner, velvetColors.raised, AppIcons.Download, velvetColors.accentText)
 
-private val artColors = ConcurrentHashMap<String, Color>()
+private val artColors = com.velvet.app.data.BoundedCache<String, Color>(150)
 
 /** A vivid color pulled from the artwork, for the glows behind it. */
 @Composable
@@ -464,13 +472,9 @@ private suspend fun extractColor(context: Context, url: String): Color? = runCat
 
 // ------------------------------------------------------------------ song rows & actions
 
-/** Starts looking up a song's stream as soon as a finger touches it, before the tap completes. */
-fun Modifier.prefetchOnTouch(songId: String): Modifier = pointerInput(songId) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false)
-        StreamResolver.prefetch(songId)
-    }
-}
+/** Kept as a zero-overhead modifier so list scrolling never allocates per-row pointer coroutines. */
+@Composable
+fun Modifier.prefetchOnTouch(songId: String): Modifier = this
 
 /** Opens the song actions sheet; provided by the app root so there's only ever one sheet. */
 class SongMenuRequest(
@@ -483,6 +487,61 @@ class SongMenuRequest(
 
 val LocalSongMenu = staticCompositionLocalOf<(SongMenuRequest) -> Unit> { {} }
 
+/**
+ * Renders every credited artist as its own link. Multi-artist subtitles must not collapse into
+ * one blob that always opens the first artist.
+ */
+@Composable
+fun ArtistCreditsText(
+    song: Song,
+    duration: String = "",
+    onArtistClick: (ArtistRef) -> Unit,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+    color: Color = velvetColors.muted,
+) {
+    val credits = song.artistCredits.filter { it.name.isNotBlank() }
+    if (credits.isEmpty()) {
+        Text(
+            if (duration.isEmpty()) song.artist else "${song.artist} • $duration",
+            style = style,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier,
+        )
+        return
+    }
+    val annotated = buildAnnotatedString {
+        credits.forEachIndexed { index, credit ->
+            if (index > 0) append(", ")
+            val url = credit.url
+            if (url.isNullOrBlank()) {
+                append(credit.name)
+            } else {
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "artist",
+                        styles = TextLinkStyles(style = SpanStyle(color = color)),
+                    ) {
+                        onArtistClick(ArtistRef(url, credit.name))
+                    },
+                ) {
+                    append(credit.name)
+                }
+            }
+        }
+        if (duration.isNotEmpty()) append(" • $duration")
+    }
+    Text(
+        text = annotated,
+        style = style.copy(color = color),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
@@ -492,8 +551,12 @@ fun SongRow(
     trackNumber: Int? = null,
     showArt: Boolean = true,
     sourceHint: String? = null,
+    onArtistClick: (() -> Unit)? = null,
+    /** Search rows disable this to stop accidental artist taps while trying to play a song. */
+    artistSubtitleClickable: Boolean = true,
 ) {
     val openMenu = LocalSongMenu.current
+    val nav = LocalNav.current
     val active = PlayerConnection.current?.id == song.id
     val downloadedIds by VelvetApp.library.downloadedIds.collectAsStateWithLifecycle()
     val downloaded = song.id in downloadedIds
@@ -538,13 +601,22 @@ fun SongRow(
                     )
                 }
                 val duration = formatDuration(song.durationSec)
-                Text(
-                    if (duration.isEmpty()) song.artist else "${song.artist} • $duration",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = velvetColors.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (artistSubtitleClickable && song.artistCredits.any { !it.url.isNullOrBlank() }) {
+                    ArtistCreditsText(song, duration, onArtistClick = { ref -> nav.open(Route.Artist(ref)) })
+                } else {
+                    Text(
+                        if (duration.isEmpty()) song.artist else "${song.artist} • $duration",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = velvetColors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (artistSubtitleClickable && onArtistClick != null) {
+                            Modifier.clickable(onClick = onArtistClick)
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
             }
             if (sourceHint != null) {
                 Row(
@@ -1370,6 +1442,7 @@ object VelvetPopupMotion {
     val exitSpring = VelvetMotion.Springs.PopupExit
     val exitTween = VelvetMotion.fastTween<Float>(durationMillis = VelvetMotion.Duration.Fast)
     val sliderSpring = VelvetMotion.Springs.Interactive
+    val reboundSpring = OriginTransformCalculator.queueReboundSpring
 }
 
 class VelvetDialogScope internal constructor(
@@ -1400,7 +1473,7 @@ private fun VelvetDialogOverlayShell(
     content: @Composable () -> Unit,
 ) {
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-    SideEffect {
+    LaunchedEffect(dialogWindow) {
         dialogWindow?.setDimAmount(0f)
         dialogWindow?.setWindowAnimations(0)
     }

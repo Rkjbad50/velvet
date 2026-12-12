@@ -41,17 +41,24 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.LayoutAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.pow
 
@@ -283,6 +290,11 @@ object OriginTransformCalculator {
         stiffness = 620f,
         visibilityThreshold = 0.001f,
     )
+    val queueReboundSpring = spring<Float>(
+        dampingRatio = 0.55f,
+        stiffness = 520f,
+        visibilityThreshold = 0.001f,
+    )
 
     fun compute(
         origin: NavOrigin?,
@@ -463,24 +475,50 @@ fun OriginTransformBox(
 /**
  * Passively records this element's root-window bounds on press/release so any dialog, menu, or
  * screen triggered by this button/card expands from and submerges directly back into it.
+ * Implemented as a lightweight Modifier.Node (zero `composed {}` allocation, zero pointer coroutine).
  */
-fun Modifier.captureOriginOnPress(cornerRadiusDp: Float = 20f): Modifier = composed {
-    val registry = LocalOriginRegistry.current
-    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    onGloballyPositioned { c ->
-        coords = c
-    }.pointerInput(registry, cornerRadiusDp) {
-        if (registry == null) return@pointerInput
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.type == PointerEventType.Press || event.type == PointerEventType.Release) {
-                    val active = coords
-                    if (active != null && active.isAttached) {
-                        registry.recordContainer(active.boundsInRoot(), cornerRadiusDp)
-                    }
-                }
-            }
-        }
+fun Modifier.captureOriginOnPress(cornerRadiusDp: Float = 20f): Modifier =
+    this then CaptureOriginNodeElement(cornerRadiusDp)
+
+private data class CaptureOriginNodeElement(
+    val cornerRadiusDp: Float,
+) : ModifierNodeElement<CaptureOriginNode>() {
+    override fun create(): CaptureOriginNode = CaptureOriginNode(cornerRadiusDp)
+
+    override fun update(node: CaptureOriginNode) {
+        node.cornerRadiusDp = cornerRadiusDp
     }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "captureOriginOnPress"
+        properties["cornerRadiusDp"] = cornerRadiusDp
+    }
+}
+
+private class CaptureOriginNode(
+    var cornerRadiusDp: Float,
+) : Modifier.Node(),
+    LayoutAwareModifierNode,
+    PointerInputModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var lastCoords: LayoutCoordinates? = null
+
+    override fun onPlaced(coordinates: LayoutCoordinates) {
+        lastCoords = coordinates
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (pass != PointerEventPass.Initial) return
+        if (pointerEvent.type != PointerEventType.Press && pointerEvent.type != PointerEventType.Release) return
+        val coords = lastCoords ?: return
+        if (!coords.isAttached) return
+        currentValueOf(LocalOriginRegistry)?.recordContainer(coords.boundsInRoot(), cornerRadiusDp)
+    }
+
+    override fun onCancelPointerInput() = Unit
 }

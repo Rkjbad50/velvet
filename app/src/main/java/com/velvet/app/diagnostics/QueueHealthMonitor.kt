@@ -24,12 +24,36 @@ data class RefillDecisionRecord(
     val queueAheadAfter: Int,
 )
 
+data class SessionIdentitySummary(
+    val category: String = "unknown",
+    val categoryConfidence: Double = 0.0,
+    val subcategory: String? = null,
+    val format: String? = null,
+    val deities: Set<String> = emptySet(),
+    val deityConfidence: Double = 0.0,
+    val eraBucket: String? = null,
+    val locked: Boolean = false,
+) {
+    fun formatLine(): String = buildString {
+        append("category=$category conf=${"%.2f".format(Locale.US, categoryConfidence)} locked=$locked")
+        subcategory?.let { append(" subcategory=$it") }
+        format?.let { append(" format=$it") }
+        if (deities.isNotEmpty()) {
+            append(" deities=${deities.sorted().joinToString("+")} ")
+            append("deityConf=${"%.2f".format(Locale.US, deityConfidence)}")
+        }
+        eraBucket?.let { append(" era=$it") }
+    }
+}
+
 data class SessionVibeSummary(
     val anchorTitle: String = "(none)",
     val anchorArtist: String = "",
     val languages: Set<String> = emptySet(),
     val genres: Map<String, Double> = emptyMap(),
     val mood: String = "unknown",
+    val identity: SessionIdentitySummary = SessionIdentitySummary(),
+    val acceptedTierCounts: Map<String, Int> = emptyMap(),
 )
 
 data class StageFunnelCounts(
@@ -103,6 +127,8 @@ data class RefillFunnelRecord(
     val acceptedFromLibraryOrInstantCatalog: Boolean = false,
     val libraryOrInstantAcceptedCount: Int = 0,
     val widenedRetryTriggered: Boolean = false,
+    val sessionIdentity: SessionIdentitySummary = SessionIdentitySummary(),
+    val acceptedTierCounts: Map<String, Int> = emptyMap(),
 )
 
 data class QueueHealthSnapshot(
@@ -172,6 +198,7 @@ object QueueHealthMonitor {
         catalogSize: Int = InstantTrackCatalog.snapshot().size,
         isPlaying: Boolean? = null,
         nowMs: Long = System.currentTimeMillis(),
+        sessionIdentity: SessionIdentitySummary? = null,
     ) {
         val vibe = if (anchor != null) {
             val feat = featureRepository?.getCachedOrExtract(anchor)
@@ -187,6 +214,7 @@ object QueueHealthMonitor {
                 languages = langs,
                 genres = feat?.genreIds.orEmpty(),
                 mood = topMood,
+                identity = sessionIdentity ?: SessionIdentitySummary(),
             )
         } else {
             null
@@ -219,12 +247,18 @@ object QueueHealthMonitor {
                     lowRunwayStallRecordedForEpisode = false
                 }
             }
+            val preservedVibe = vibe?.copy(
+                identity = sessionIdentity ?: prev.sessionVibe.identity,
+                acceptedTierCounts = prev.sessionVibe.acceptedTierCounts,
+            ) ?: prev.sessionVibe.copy(
+                identity = sessionIdentity ?: prev.sessionVibe.identity,
+            )
             _state.value = prev.copy(
                 aheadCount = aheadCount,
                 userQueueCount = userQueueCount,
                 runwayState = runwayState ?: prev.runwayState,
                 instantCatalogSize = catalogSize,
-                sessionVibe = vibe ?: prev.sessionVibe,
+                sessionVibe = preservedVibe,
                 lowRunwaySinceMs = nextLowRunwaySince,
             )
         }
@@ -245,10 +279,16 @@ object QueueHealthMonitor {
         featureRepository: TrackFeatureRepository? = null,
         requestedLanguages: Set<String> = emptySet(),
         catalogSize: Int = InstantTrackCatalog.snapshot().size,
+        sessionIdentity: SessionIdentitySummary? = null,
+        acceptedTierCounts: Map<String, Int> = emptyMap(),
+        sessionRejectReasonCounts: Map<String, Int> = emptyMap(),
     ) {
         val seedFeat = seed?.let { featureRepository?.getCachedOrExtract(it) }
         synchronized(lock) {
             diag.rejectedReasonCounts.forEach { (reason, count) ->
+                cumulativeRejects[reason] = (cumulativeRejects[reason] ?: 0) + count
+            }
+            sessionRejectReasonCounts.forEach { (reason, count) ->
                 cumulativeRejects[reason] = (cumulativeRejects[reason] ?: 0) + count
             }
             if (diag.sourceHealth.isNotEmpty()) {
@@ -262,9 +302,14 @@ object QueueHealthMonitor {
                     languages = requestedLanguages.ifEmpty { seedFeat?.languageIds?.keys.orEmpty() },
                     genres = seedFeat?.genreIds.orEmpty(),
                     mood = seedFeat?.moodIds?.maxByOrNull { it.value }?.key ?: prev.sessionVibe.mood,
+                    identity = sessionIdentity ?: prev.sessionVibe.identity,
+                    acceptedTierCounts = acceptedTierCounts.ifEmpty { prev.sessionVibe.acceptedTierCounts },
                 )
             } else {
-                prev.sessionVibe
+                prev.sessionVibe.copy(
+                    identity = sessionIdentity ?: prev.sessionVibe.identity,
+                    acceptedTierCounts = acceptedTierCounts.ifEmpty { prev.sessionVibe.acceptedTierCounts },
+                )
             }
             _state.value = prev.copy(
                 rawPoolSize = diag.rawCandidateCount,
@@ -320,10 +365,12 @@ object QueueHealthMonitor {
         var genre = 0
         var duplicate = 0
         var notStudio = 0
+        var sessionIdentity = 0
         var other = 0
         counts.forEach { (key, count) ->
             val k = key.lowercase()
             when {
+                "session" in k -> sessionIdentity += count
                 "lang" in k -> language += count
                 "genre" in k || "type" in k || "devotional" in k || "spoken" in k || "podcast" in k -> genre += count
                 "dup" in k || "excluded" in k || "fatigued" in k -> duplicate += count
@@ -337,8 +384,15 @@ object QueueHealthMonitor {
             "genre" to genre,
             "duplicate" to duplicate,
             "not_studio" to notStudio,
+            "session_identity" to sessionIdentity,
             "other" to other,
         )
+    }
+
+    fun formatTierCounts(counts: Map<String, Int>): String = if (counts.isEmpty()) {
+        "(none)"
+    } else {
+        counts.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key}=${it.value}" }
     }
 
     fun recordLatencyPercentiles(p50Ms: Long, p95Ms: Long) {
@@ -543,6 +597,8 @@ object QueueHealthMonitor {
             }
             appendLine("Genres: $genresText")
             appendLine("Mood: ${snapshot.sessionVibe.mood}")
+            appendLine("Session Identity: ${snapshot.sessionVibe.identity.formatLine()}")
+            appendLine("Accepted Tiers: ${formatTierCounts(snapshot.sessionVibe.acceptedTierCounts)}")
             appendLine()
             appendLine("--- REJECT REASONS ---")
             appendLine("Summary: ${buckets.entries.joinToString(" | ") { "${it.key}=${it.value}" }}")
@@ -587,8 +643,13 @@ object QueueHealthMonitor {
                 funnels.removeFirst()
             }
             funnels.addLast(record)
-            _state.value = _state.value.copy(
+            val prev = _state.value
+            _state.value = prev.copy(
                 recentFunnels = funnels.toList().reversed(),
+                sessionVibe = prev.sessionVibe.copy(
+                    identity = record.sessionIdentity,
+                    acceptedTierCounts = record.acceptedTierCounts.ifEmpty { prev.sessionVibe.acceptedTierCounts },
+                ),
             )
         }
         val summary = buildString {
@@ -599,6 +660,8 @@ object QueueHealthMonitor {
             append(" contPages=${record.continuationPagesFetched} hasNext=${record.continuationHasNext}")
             append(" ${record.latencyMs}ms libOnly=${record.acceptedFromLibraryOrInstantCatalog}(${record.libraryOrInstantAcceptedCount})")
             append(" | ${record.totalFunnel.formatLine()}")
+            append(" | session=${record.sessionIdentity.formatLine()}")
+            append(" | tiers=${formatTierCounts(record.acceptedTierCounts)}")
             if (record.acceptedSourceIds.isNotEmpty()) {
                 append(" | srcs=${record.acceptedSourceIds.sorted().joinToString(",")}")
             }
@@ -661,6 +724,7 @@ object QueueHealthMonitor {
             appendLine("${idx + 1}. [${tf.format(Date(f.timestampMs))}] mode=${f.mode} decision=${f.decision}(${f.decisionReason}) latency=${f.latencyMs}ms ahead=${f.queueAheadBefore}->${f.queueAheadAfter}")
             appendLine("   anchor=${f.anchorId} stepped=$steppedText widenedRetry=${if (f.widenedRetryTriggered) "YES" else "NO"} contPages=${f.continuationPagesFetched} hasNext=${f.continuationHasNext} | title=${f.anchorTitle}")
             appendLine("   acceptedSources=${f.acceptedSourceIds.sorted().joinToString(",").ifBlank { "(none)" }} | libOrInstant=${f.acceptedFromLibraryOrInstantCatalog} ($libCount/$totalAcc = ${libPct}%)")
+            appendLine("   sessionIdentity=${f.sessionIdentity.formatLine()} | acceptedTiers=${formatTierCounts(f.acceptedTierCounts)}")
             appendLine("   ${f.totalFunnel.formatLine()}")
             if (f.perGeneratorFunnels.isNotEmpty()) {
                 f.perGeneratorFunnels.toSortedMap().values.forEach { g ->

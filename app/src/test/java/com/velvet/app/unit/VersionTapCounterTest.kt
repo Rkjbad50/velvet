@@ -1,8 +1,12 @@
 package com.velvet.app.unit
 
+import com.velvet.app.ui.SavedVersionTapCounter
+import com.velvet.app.ui.SavedVersionTapCounterSaver
 import com.velvet.app.ui.VersionTapCounter
+import com.velvet.app.ui.encodeSavedVersionTapCounter
 import com.velvet.app.ui.VersionTapEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -91,5 +95,26 @@ class VersionTapCounterTest {
         val ev = counter.onVersionTapped(1000L, isAlreadyUnlocked = true)
         assertEquals(VersionTapEvent.AlreadyEnabled, ev)
         assertEquals(0, counter.currentTapCount)
+    }
+
+    @Test
+    fun saverRestoresTapCountAndIdleTimestampAfterRecreation() {
+        val state = SavedVersionTapCounter()
+        state.onVersionTapped(1000L, isAlreadyUnlocked = false)
+        state.onVersionTapped(1200L, isAlreadyUnlocked = false)
+
+        val saved = encodeSavedVersionTapCounter(state)
+        assertNotNull(saved)
+        val restored = SavedVersionTapCounterSaver.restore(saved!!)!!
+        assertEquals(2, restored.counter.currentTapCount)
+        assertEquals(1200L, restored.lastTapTimestampMs)
+
+        // Still within the 2 s idle window: tap 3 continues instead of restarting at 1.
+        assertEquals(VersionTapEvent.Silent, restored.onVersionTapped(1400L, isAlreadyUnlocked = false))
+        assertEquals(3, restored.counter.currentTapCount)
+
+        // A gap beyond the restored deadline still resets normally.
+        assertEquals(VersionTapEvent.Silent, restored.onVersionTapped(4000L, isAlreadyUnlocked = false))
+        assertEquals(1, restored.counter.currentTapCount)
     }
 }

@@ -73,8 +73,8 @@ class VelvetApp : Application(), ImageLoaderFactory {
         val searchSongsProvider: suspend (String) -> List<com.velvet.app.data.Song> = { query ->
             val itSongs = runCatching { com.velvet.app.data.YouTubeMusicInnertube.searchSongs(query) }
                 .getOrDefault(emptyList())
-            val npSongs = if (itSongs.size < 6) {
-                kotlinx.coroutines.withTimeoutOrNull(1_300L) {
+            val npSongs = if (itSongs.size < 4) {
+                kotlinx.coroutines.withTimeoutOrNull(750L) {
                     runCatching {
                         com.velvet.app.data.YouTube.Search(query, com.velvet.app.data.YouTube.FILTER_SONGS)
                             .loadNext()
@@ -93,7 +93,13 @@ class VelvetApp : Application(), ImageLoaderFactory {
             com.velvet.app.recommendation.candidates.SeedRelatedCandidateSource(
                 relatedProvider = { seed ->
                     runCatching {
-                        StreamResolver.relatedWithContinuation(seed.id, seedHint = seed, loadNextPage = true)
+                        StreamResolver.relatedWithContinuation(
+                            videoId = seed.id,
+                            seedHint = seed,
+                            loadNextPage = true,
+                            minRawCandidates = 24,
+                            maxContinuationPages = 1,
+                        )
                     }.getOrDefault(emptyList())
                 },
             ),
@@ -101,7 +107,18 @@ class VelvetApp : Application(), ImageLoaderFactory {
                 releaseTracksProvider = searchSongsProvider,
             ),
             com.velvet.app.recommendation.candidates.ArtistCatalogueCandidateSource(
-                artistTracksProvider = { artist -> searchSongsProvider("$artist songs") },
+                artistTracksProvider = { artist ->
+                    val queryArtist = if (
+                        artist.contains(',') ||
+                        artist.contains('&') ||
+                        artist.contains("feat", ignoreCase = true)
+                    ) {
+                        com.velvet.app.playback.normalizePrimaryArtist(artist).ifBlank { artist }
+                    } else {
+                        artist
+                    }
+                    searchSongsProvider("$queryArtist songs")
+                },
             ),
             com.velvet.app.recommendation.candidates.CollaboratorCandidateSource(
                 artistTracksProvider = { artist -> searchSongsProvider("$artist songs") },
@@ -129,11 +146,11 @@ class VelvetApp : Application(), ImageLoaderFactory {
             candidatePoolBuilder = com.velvet.app.recommendation.candidates.CandidatePoolBuilder(
                 sources = sources,
                 featureRepository = trackFeatureRepository,
-                perSourceTimeoutMs = 4_000L,
-                overallDeadlineMs = 4_500L,
+                perSourceTimeoutMs = 2_200L,
+                overallDeadlineMs = 2_500L,
                 enableEarlyQuorum = true,
-                earlyQuorumMinCandidates = 40,
-                earlyQuorumGraceMs = 350L,
+                earlyQuorumMinCandidates = 18,
+                earlyQuorumGraceMs = 180L,
             ),
             userProfileRepository = userProfileRepository,
             featureRepository = trackFeatureRepository,
@@ -169,7 +186,9 @@ class VelvetApp : Application(), ImageLoaderFactory {
             rollingPool = rollingCandidatePool,
             userProfileRepository = userProfileRepository,
             urgentFallbackProvider = { anchor, snap, excludedIds ->
-                val profile = runCatching { userProfileRepository.getSnapshot(sessionId = snap.radioSessionId) }.getOrNull()
+                val profile = kotlinx.coroutines.withTimeoutOrNull(180L) {
+                    runCatching { userProfileRepository.getSnapshot(sessionId = snap.radioSessionId) }.getOrNull()
+                }
                 val seedPool = (
                     StreamResolver.peekRelated(anchor.id).orEmpty() +
                         com.velvet.app.recommendation.candidates.InstantTrackCatalog.snapshot()
@@ -215,12 +234,12 @@ class VelvetApp : Application(), ImageLoaderFactory {
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
         library = Library(filesDir)
-        val initialLangState = com.velvet.app.data.LanguageLocaleConfig.fromSelectedLanguages(library.data.value.musicLanguages)
-        // the content country & localization match user's listening language preference
+        // Interface/display metadata follows the device system locale. Music listening languages
+        // are CONTENT preferences and must never change the language of the app or its metadata.
         NewPipe.init(
             YtDownloader(http),
-            initialLangState.newPipeLocalization,
-            initialLangState.newPipeContentCountry,
+            com.velvet.app.data.AppDisplayLocale.newPipeLocalization,
+            com.velvet.app.data.AppDisplayLocale.newPipeContentCountry,
         )
         library.onRecommendationAction = { hook ->
             when (hook) {
@@ -249,14 +268,6 @@ class VelvetApp : Application(), ImageLoaderFactory {
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
             library.data.map { it.dataSaver }.distinctUntilChanged().collect { StreamResolver.dataSaver = it }
         }
-        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
-            library.data.map { it.musicLanguages }.distinctUntilChanged().drop(1).collect { langs ->
-                val state = com.velvet.app.data.LanguageLocaleConfig.fromSelectedLanguages(langs)
-                NewPipe.setPreferredLocalization(state.newPipeLocalization)
-                NewPipe.setPreferredContentCountry(state.newPipeContentCountry)
-            }
-        }
-
         var lastLangLearningDigest = ""
         CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)).launch {
             library.data.collect { data ->
@@ -276,6 +287,8 @@ class VelvetApp : Application(), ImageLoaderFactory {
             library.data.map { it.autoplay }.distinctUntilChanged().drop(1).collect { enabled ->
                 if (enabled) {
                     com.velvet.app.ui.PlayerConnection.onAutoplayToggledOn()
+                } else {
+                    com.velvet.app.ui.PlayerConnection.onAutoplayToggledOff()
                 }
             }
         }

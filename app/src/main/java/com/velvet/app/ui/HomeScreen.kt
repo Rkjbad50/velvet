@@ -12,11 +12,14 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -26,8 +29,8 @@ import com.velvet.app.data.ContextRecentsManager
 import com.velvet.app.data.Playlist
 import com.velvet.app.data.RecentItem
 import com.velvet.app.data.RecentType
-import com.velvet.app.data.isPureMusic
 import com.velvet.app.data.thumbSized
+import com.velvet.app.recommendation.identity.ReleaseAudioClassifier
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,25 +55,40 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import com.velvet.app.data.ArtistRef
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,9 +96,22 @@ import androidx.lifecycle.viewModelScope
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.AlbumRef
 import com.velvet.app.data.BrowseItem
+import com.velvet.app.data.LanguageLocaleConfig
 import com.velvet.app.data.Song
 import com.velvet.app.data.YouTube
+import com.velvet.app.data.charts.ChartCountries
+import com.velvet.app.data.charts.ChartRepository
+import com.velvet.app.data.charts.ChartResult
+import com.velvet.app.data.charts.asSong
 import com.velvet.app.data.homePlaylists
+import com.velvet.app.playback.SongIdentity
+import com.velvet.app.recommendation.home.buildMoreForYouQueryPool
+import com.velvet.app.recommendation.home.buildMoreForYouSignature
+import com.velvet.app.recommendation.home.filterMadeForYouSeeds
+import com.velvet.app.recommendation.home.filterMoreForYouAlbums
+import com.velvet.app.recommendation.home.selectMoreForYouQueries
+import com.velvet.app.recommendation.home.TrendingFeedPolicy
+import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.PlaybackAttribution
 import com.velvet.app.recommendation.model.RecommendationMode
 import com.velvet.app.recommendation.model.RecommendationSurface
@@ -110,16 +141,35 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var speedDial by mutableStateOf<List<Song>>(emptyList())
         private set
+    var jumpBackIn by mutableStateOf<List<Song>>(emptyList())
+        private set
+    var becauseYouListenedTitle by mutableStateOf<String?>(null)
+        private set
+    var becauseYouListenedTracks by mutableStateOf<List<Song>>(emptyList())
+        private set
+    var isRefreshingFeed by mutableStateOf(false)
+        private set
     var surveySeeds by mutableStateOf<List<Song>>(emptyList())
         private set
+    var trendingState by mutableStateOf<ChartResult>(ChartResult.Loading)
+        private set
+
+    private val chartRepository = ChartRepository(application.filesDir)
+    private var chartJob: Job? = null
 
     private var historyIds = emptyList<String>()
     private var loadedTasteKey: String? = null
+    private var loadedTrendingSignature: String? = null
     private var loadedMoreSignature: String? = null
     private var lastMoreLoadedAtMs: Long = 0L
+    private var attemptedMoreSignature: String? = null
+    private var lastMoreAttemptAtMs: Long = 0L
+    private var moreForYouNeedsRetry: Boolean = false
     private var moreForYouSpin: Int = 0
     private var lastDerivedKey: String? = null
+    private var lastPersonalizedFetchedAtMs: Long = 0L
     private var quickPicksJob: Job? = null
+    private var becauseJob: Job? = null
     private var trendingJob: Job? = null
     private var moreForYouJob: Job? = null
     private var derivedJob: Job? = null
@@ -132,11 +182,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val libSnapshot = VelvetApp.library.data.value
             val locale = Locale.getDefault().toLanguageTag()
             val expectedTasteKey = onboardingTasteKey(libSnapshot)
+            val bucket = TrendingFeedPolicy.bucket(System.currentTimeMillis())
+            val expectedSignature = TrendingFeedPolicy.signature(
+                locale = locale,
+                tasteKey = expectedTasteKey,
+                languageKey = trendingLanguageKey(libSnapshot.musicLanguages),
+                bucket = bucket,
+            )
             val cache = withContext(Dispatchers.IO) { feedPrefs }
             val cachedBundle = withContext(Dispatchers.IO) {
                 val snapshot = cache.all
                 val sameLocaleAndTaste = snapshot["locale"] == locale && snapshot["taste_key"] == expectedTasteKey
-                val songs = if (sameLocaleAndTaste) {
+                val sameTrendingCache = snapshot["trending_signature"] == expectedSignature
+                val songs = if (sameTrendingCache) {
                     (snapshot["songs"] as? String)?.let { encoded ->
                         runCatching { feedJson.decodeFromString(songList, encoded) }.getOrNull()
                     }.orEmpty()
@@ -151,19 +209,61 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         runCatching { feedJson.decodeFromString(songList, encoded) }.getOrNull()
                     }.orEmpty()
                 } else emptyList()
-                listOf(songs, sd, seeds, snapshot["fetched_at"] as? Long ?: 0L)
+                val qp = if (sameLocaleAndTaste) {
+                    (snapshot["quick_picks_songs"] as? String)?.let { encoded ->
+                        runCatching { feedJson.decodeFromString(songList, encoded) }.getOrNull()
+                    }.orEmpty()
+                } else emptyList()
+                val jbi = if (sameLocaleAndTaste) {
+                    (snapshot["jump_back_in_songs"] as? String)?.let { encoded ->
+                        runCatching { feedJson.decodeFromString(songList, encoded) }.getOrNull()
+                    }.orEmpty()
+                } else emptyList()
+                val bylTitle = if (sameLocaleAndTaste) snapshot["because_listened_title"] as? String else null
+                val bylSongs = if (sameLocaleAndTaste) {
+                    (snapshot["because_listened_songs"] as? String)?.let { encoded ->
+                        runCatching { feedJson.decodeFromString(songList, encoded) }.getOrNull()
+                    }.orEmpty()
+                } else emptyList()
+                val pFetchedAt = snapshot["personalized_fetched_at"] as? Long ?: 0L
+                CachedHomeSnapshot(
+                    trending = songs,
+                    speedDial = sd,
+                    surveySeeds = seeds,
+                    quickPicks = qp,
+                    jumpBackIn = jbi,
+                    becauseTitle = bylTitle,
+                    becauseSongs = bylSongs,
+                    fetchedAt = snapshot["fetched_at"] as? Long ?: 0L,
+                    personalizedFetchedAt = pFetchedAt,
+                    sameTrendingCache = sameTrendingCache,
+                )
             }
-            @Suppress("UNCHECKED_CAST")
-            val cached = cachedBundle[0] as List<Song>
-            @Suppress("UNCHECKED_CAST")
-            val cachedSpeedDial = cachedBundle[1] as List<Song>
-            @Suppress("UNCHECKED_CAST")
-            val cachedSurveySeeds = cachedBundle[2] as List<Song>
-            val fetchedAt = cachedBundle[3] as Long
+
+            val cached = cachedBundle.trending
+            val cachedSpeedDial = cachedBundle.speedDial
+            val cachedSurveySeeds = cachedBundle.surveySeeds
+            val fetchedAt = cachedBundle.fetchedAt
+            val sameTrendingCache = cachedBundle.sameTrendingCache
+            lastPersonalizedFetchedAtMs = cachedBundle.personalizedFetchedAt
 
             if (cached.isNotEmpty()) trending = cached
             if (cachedSurveySeeds.isNotEmpty()) surveySeeds = cachedSurveySeeds
             if (cachedSpeedDial.isNotEmpty()) speedDial = cachedSpeedDial.take(9)
+            val nowMs = System.currentTimeMillis()
+            val personalizedFresh = (nowMs - lastPersonalizedFetchedAtMs) in 0 until personalizedFeedMaxAge
+            if (cachedBundle.jumpBackIn.isNotEmpty()) jumpBackIn = cachedBundle.jumpBackIn
+            if (cachedBundle.quickPicks.isNotEmpty() && (personalizedFresh || cachedBundle.quickPicks.isNotEmpty())) {
+                quickPicks = cachedBundle.quickPicks
+            }
+            if (!cachedBundle.becauseTitle.isNullOrBlank() && cachedBundle.becauseSongs.isNotEmpty()) {
+                becauseYouListenedTitle = cachedBundle.becauseTitle
+                becauseYouListenedTracks = cachedBundle.becauseSongs
+            }
+            if (sameTrendingCache && cached.size >= 12) {
+                loadedTasteKey = expectedTasteKey
+                loadedTrendingSignature = expectedSignature
+            }
 
             updateDerivedShelves(
                 recent = libSnapshot.recent,
@@ -174,7 +274,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
             refreshForTaste(
                 libSnapshot = libSnapshot,
-                forceRefresh = cached.size < 12 || (System.currentTimeMillis() - fetchedAt) !in 0 until feedMaxAge,
+                forceRefresh = cached.size < 12 || !sameTrendingCache ||
+                    (System.currentTimeMillis() - fetchedAt) !in 0 until feedMaxAge,
             )
         }
     }
@@ -188,6 +289,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         append('|')
         append(lib.onboardingCompleted)
     }
+
+    private fun trendingLanguageKey(langNames: List<String>): String =
+        langNames.map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .joinToString("|")
+            .ifBlank { "default" }
 
     fun refreshAfterOnboarding() {
         val libSnapshot = VelvetApp.library.data.value
@@ -209,12 +318,23 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         forceRefresh: Boolean = false,
     ) {
         val tKey = onboardingTasteKey(libSnapshot)
-        if (!forceRefresh && tKey == loadedTasteKey && trending.size >= 12) return
+        val locale = Locale.getDefault().toLanguageTag()
+        val nowMillis = System.currentTimeMillis()
+        val bucket = TrendingFeedPolicy.bucket(nowMillis)
+        val expectedSignature = TrendingFeedPolicy.signature(
+            locale = locale,
+            tasteKey = tKey,
+            languageKey = trendingLanguageKey(libSnapshot.musicLanguages),
+            bucket = bucket,
+        )
+        if (!forceRefresh && tKey == loadedTasteKey &&
+            expectedSignature == loadedTrendingSignature && trending.size >= 12
+        ) return
         loadedTasteKey = tKey
+        loadedTrendingSignature = expectedSignature
 
         trendingJob?.cancel()
         trendingJob = viewModelScope.launch {
-            val locale = Locale.getDefault().toLanguageTag()
             val composer = VelvetApp.homeRecommendationComposerOrNull()
             val langs = libSnapshot.musicLanguages.mapNotNullTo(mutableSetOf(), ::mapLanguageToIso)
             val langNames = libSnapshot.musicLanguages.ifEmpty { listOf("Hindi", "English") }
@@ -265,13 +385,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     val supplementedRaw = if (initialVerified.size < 14) {
-                        val suppQueries = buildList {
-                            if (chosenGenres.isNotEmpty()) {
-                                val topLang = langNames.firstOrNull() ?: "Hindi"
-                                chosenGenres.take(2).forEach { add("$topLang $it top hit songs") }
-                            }
-                            langNames.take(2).forEach { add("$it top hit songs") }
-                        }.distinct().take(3)
+                        val suppQueries = TrendingFeedPolicy.buildSupplementQueries(
+                            languages = langNames,
+                            genres = chosenGenres,
+                            bucket = bucket,
+                        )
                         val extra = suppQueries.flatMap { q ->
                             runCatching {
                                 YouTube.Search(q, YouTube.FILTER_SONGS).loadNext()
@@ -301,13 +419,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val seeds = seedTask.await().let { rawSeeds ->
                     composer?.filterStrictOriginalAudio(rawSeeds) ?: rawSeeds.rankMusic()
                 }
-                val trends = trendingTask.await()
+                val rankedTrends = trendingTask.await()
+                val rotationSeed = expectedSignature.hashCode().toLong()
+                val trends = TrendingFeedPolicy.rotateTopTracks(rankedTrends, rotationSeed)
 
                 runCatching {
                     feedPrefs.edit().apply {
                         putString("locale", locale)
                         putString("taste_key", tKey)
                         if (trends.isNotEmpty()) {
+                            putString("trending_signature", expectedSignature)
                             putString("songs", feedJson.encodeToString(songList, trends))
                             putLong("fetched_at", System.currentTimeMillis())
                         }
@@ -369,26 +490,65 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Build Quick Picks from strict verified studio recommendations anchored by listening habits or survey choices. */
-    fun loadFor(recent: List<Song>, forceSurveyRefresh: Boolean = false) {
+    private fun collectCanonicalKeys(songs: List<Song>): Set<String> = buildSet {
+        songs.forEach { s ->
+            add(SongIdentity.canonicalKeyOf(s))
+            add(RecordingIdentityResolver.resolve(s).canonicalRecordingId)
+        }
+    }
+
+    fun manualRefresh() {
+        val libSnapshot = VelvetApp.library.data.value
+        val chartCountry = ChartCountries.normalize(libSnapshot.country)
+        isRefreshingFeed = true
+        lastPersonalizedFetchedAtMs = 0L
+        com.velvet.app.data.YouTubeMusicInnertube.clearSessionCaches()
+        loadChart(chartCountry)
+        refreshForTaste(libSnapshot = libSnapshot, forceRefresh = true)
+        loadFor(libSnapshot.recent, forceSurveyRefresh = true, bypassCache = true)
+        updateDerivedShelves(
+            recent = libSnapshot.recent,
+            liked = libSnapshot.liked,
+            playlistsSongs = libSnapshot.playlists.flatMap { it.songs },
+            eventCount = libSnapshot.listenEvents.size,
+        )
+        viewModelScope.launch {
+            delay(700L)
+            isRefreshingFeed = false
+        }
+    }
+
+    fun loadFor(recent: List<Song>, forceSurveyRefresh: Boolean = false, bypassCache: Boolean = false) {
         val libData = VelvetApp.library.data.value
         val hasSurveyTaste = libData.preferredArtists.isNotEmpty() || libData.preferredGenres.isNotEmpty() || surveySeeds.isNotEmpty()
         val ids = recent.map { it.id }
-        if (ids == historyIds && !forceSurveyRefresh) return
+        val cacheFresh = !bypassCache &&
+            (System.currentTimeMillis() - lastPersonalizedFetchedAtMs) in 0 until personalizedFeedMaxAge &&
+            quickPicks.size >= 8
+        if (ids == historyIds && !forceSurveyRefresh && cacheFresh) return
+        if (cacheFresh && ids == historyIds) return
         historyIds = ids
         quickPicksJob?.cancel()
+        becauseJob?.cancel()
         if (recent.isEmpty() && !hasSurveyTaste) {
             quickPicks = emptyList()
+            becauseYouListenedTitle = null
+            becauseYouListenedTracks = emptyList()
             return
         }
 
         val played = ids.toSet()
-        quickPicks = quickPicks.filterNot { it.id in played }
+        if (bypassCache) {
+            quickPicks = quickPicks.filterNot { it.id in played }
+        }
+
         quickPicksJob = viewModelScope.launch {
-            val composer = VelvetApp.homeRecommendationComposerOrNull()
+            val composer = VelvetApp.homeRecommendationComposerOrNull() ?: return@launch
             val langs = libData.musicLanguages.mapNotNullTo(mutableSetOf(), ::mapLanguageToIso)
+            val excludedFromUpper = collectCanonicalKeys(speedDial + jumpBackIn)
             val resolved = withContext(Dispatchers.IO) {
                 val profile = runCatching { VelvetApp.userProfileRepository.getSnapshot() }.getOrNull()
-                if (composer != null) {
+                runCatching {
                     composer.composeQuickPicks(
                         recent = recent,
                         liked = libData.liked,
@@ -402,14 +562,68 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         preferredArtistNames = libData.preferredArtists.toSet(),
                         preferredGenres = libData.preferredGenres,
                         tasteProfile = profile,
+                        excludedCanonicalKeys = excludedFromUpper,
                         limit = 15,
                     )
-                } else {
-                    emptyList()
-                }
+                }.getOrDefault(emptyList())
             }
             if (resolved.isNotEmpty()) {
                 quickPicks = resolved
+                val now = System.currentTimeMillis()
+                lastPersonalizedFetchedAtMs = now
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        feedPrefs.edit()
+                            .putString("quick_picks_songs", feedJson.encodeToString(songList, resolved))
+                            .putLong("personalized_fetched_at", now)
+                            .apply()
+                    }
+                }
+            }
+        }
+
+        // Independent async section loader with cross-section canonical deduplication ("Because you listened to ...")
+        becauseJob = viewModelScope.launch {
+            val composer = VelvetApp.homeRecommendationComposerOrNull() ?: return@launch
+            val langs = libData.musicLanguages.mapNotNullTo(mutableSetOf(), ::mapLanguageToIso)
+            val shelf = withContext(Dispatchers.IO) {
+                val profile = runCatching { VelvetApp.userProfileRepository.getSnapshot() }.getOrNull()
+                val excludedKeys = collectCanonicalKeys(speedDial + jumpBackIn + quickPicks)
+                runCatching {
+                    composer.composeBecauseYouListenedTo(
+                        recent = recent,
+                        liked = libData.liked,
+                        directSearchProvider = { query ->
+                            YouTube.Search(query, YouTube.FILTER_SONGS).loadNext()
+                                .filterIsInstance<BrowseItem.SongItem>()
+                                .map { it.song }
+                        },
+                        fallbackCatalog = (surveySeeds + trending).distinctBy { it.id },
+                        preferredLanguageIds = langs,
+                        tasteProfile = profile,
+                        excludedCanonicalKeys = excludedKeys,
+                        limit = 15,
+                    )
+                }.getOrNull()
+            }
+            if (shelf != null && shelf.tracks.isNotEmpty()) {
+                val existingKeys = collectCanonicalKeys(speedDial + jumpBackIn + quickPicks)
+                val dedupTracks = shelf.tracks.filterNot {
+                    SongIdentity.canonicalKeyOf(it) in existingKeys ||
+                        RecordingIdentityResolver.resolve(it).canonicalRecordingId in existingKeys
+                }
+                if (dedupTracks.size >= 3) {
+                    becauseYouListenedTitle = shelf.title
+                    becauseYouListenedTracks = dedupTracks
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            feedPrefs.edit()
+                                .putString("because_listened_title", shelf.title)
+                                .putString("because_listened_songs", feedJson.encodeToString(songList, dedupTracks))
+                                .apply()
+                        }
+                    }
+                }
             }
         }
     }
@@ -421,84 +635,84 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         genres: List<String> = VelvetApp.library.data.value.preferredGenres,
         forceRefresh: Boolean = false,
     ) {
-        val langs = languages.ifEmpty { listOf("Hindi", "English") }
+        val languageState = LanguageLocaleConfig.fromSelectedLanguages(languages)
+        val langs = languageState.selectedLanguages
         val lib = VelvetApp.library.data.value
         val followedOrRecentArtists = (artists + lib.artists.map { it.name } + lib.recent.take(5).map { it.artist })
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
-        val signature = "${langs.joinToString(",")}|${followedOrRecentArtists.take(4).joinToString(",")}|${genres.joinToString(",")}"
+        val signature = buildMoreForYouSignature(langs, followedOrRecentArtists, genres)
         val now = System.currentTimeMillis()
-        val ageMs = now - lastMoreLoadedAtMs
-        if (!forceRefresh && signature == loadedMoreSignature && moreForYou.isNotEmpty() && ageMs < TimeUnit.MINUTES.toMillis(4)) {
+        val successAge = now - lastMoreLoadedAtMs
+        if (!forceRefresh && !moreForYouNeedsRetry && signature == loadedMoreSignature &&
+            moreForYou.isNotEmpty() && successAge in 0 until moreForYouCacheMs
+        ) {
             return
         }
-        loadedMoreSignature = signature
-        lastMoreLoadedAtMs = now
-        moreForYouSpin++
+        val attemptAge = now - lastMoreAttemptAtMs
+        if (!forceRefresh && signature == attemptedMoreSignature && attemptAge in 0 until moreForYouRetryThrottleMs) {
+            return
+        }
+
+        // Attempt bookkeeping is not success state: signature/timestamp/spin commit only after a non-empty fetch.
+        attemptedMoreSignature = signature
+        lastMoreAttemptAtMs = now
+        val spin = moreForYouSpin + 1
+        val seed = (now / TimeUnit.MINUTES.toMillis(2)) + spin * 31L
 
         moreForYouJob?.cancel()
         moreForYouJob = viewModelScope.launch(Dispatchers.IO) {
-            val playlistDescriptors = listOf(
-                "Trending Now", "Top Hits", "Viral Hits", "New Releases",
-                "Essentials", "Late Night Vibes", "Acoustic Chill", "Party Hits",
+            val queryPool = buildMoreForYouQueryPool(
+                languages = langs,
+                genres = genres,
+                artists = followedOrRecentArtists,
+                seed = seed,
             )
-            val albumDescriptors = listOf("Hits", "Essentials", "New Albums", "Top Releases")
-            val seed = (now / TimeUnit.MINUTES.toMillis(2)) + moreForYouSpin * 31L
-            val rng = java.util.Random(seed)
+            val selectedSpecs = selectMoreForYouQueries(queryPool, langs, seed)
 
-            data class FetchSpec(val query: String, val filter: String)
-            val queryPool = mutableListOf<FetchSpec>()
-
-            // 1. Chosen / listening-habit languages with rotating descriptors
-            val shuffledPlDesc = playlistDescriptors.shuffled(rng)
-            val shuffledAlDesc = albumDescriptors.shuffled(rng)
-            langs.shuffled(rng).take(3).forEachIndexed { idx, lang ->
-                queryPool += FetchSpec("$lang ${shuffledPlDesc[idx % shuffledPlDesc.size]}", YouTube.FILTER_PLAYLISTS)
-                queryPool += FetchSpec("$lang ${shuffledAlDesc[idx % shuffledAlDesc.size]}", YouTube.FILTER_ALBUMS)
-            }
-
-            // 2. User-chosen genres (onboarding + taste) paired with active languages
-            if (genres.isNotEmpty()) {
-                val primaryLang = langs.first()
-                genres.shuffled(rng).take(3).forEach { genre ->
-                    queryPool += FetchSpec("$primaryLang $genre Playlist", YouTube.FILTER_PLAYLISTS)
-                    queryPool += FetchSpec("$genre Best Albums", YouTube.FILTER_ALBUMS)
-                }
-            }
-
-            // 3. Chosen / followed / recent artists mixes & albums
-            if (followedOrRecentArtists.isNotEmpty()) {
-                followedOrRecentArtists.shuffled(rng).take(3).forEach { artist ->
-                    queryPool += FetchSpec("$artist Mix", YouTube.FILTER_PLAYLISTS)
-                    queryPool += FetchSpec("$artist", YouTube.FILTER_ALBUMS)
-                }
-            }
-
-            val selectedSpecs = queryPool.distinct().shuffled(rng).take(6)
+            data class FetchedBucket(val albums: List<AlbumRef>, val hadRawItems: Boolean)
             val buckets = selectedSpecs.map { spec ->
                 async {
-                    runCatching {
-                        YouTube.Search(spec.query, spec.filter).loadNext()
-                            .filterIsInstance<BrowseItem.AlbumItem>()
-                            .map { it.album }
-                            .take(4)
-                    }.getOrDefault(emptyList())
+                    try {
+                        val rawItems = YouTube.Search(spec.query, spec.filter, languageState)
+                            .loadNext(applyLanguageFilter = false)
+                        FetchedBucket(
+                            albums = filterMoreForYouAlbums(rawItems, languageState, spec.query).take(4),
+                            hadRawItems = rawItems.isNotEmpty(),
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        FetchedBucket(albums = emptyList(), hadRawItems = false)
+                    }
                 }
             }.awaitAll()
 
             // Interleave buckets round-robin so consecutive cards showcase varied themes & genres
             val interleaved = mutableListOf<AlbumRef>()
-            val maxPerBucket = buckets.maxOfOrNull { it.size } ?: 0
+            val maxPerBucket = buckets.maxOfOrNull { it.albums.size } ?: 0
             for (pos in 0 until maxPerBucket) {
                 for (bucket in buckets) {
-                    bucket.getOrNull(pos)?.let { interleaved.add(it) }
+                    bucket.albums.getOrNull(pos)?.let { interleaved.add(it) }
                 }
             }
             val finalItems = interleaved.distinctBy { it.url }
+            val hadAnyRawItems = buckets.any { it.hadRawItems }
             if (finalItems.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
                     moreForYou = finalItems
+                    loadedMoreSignature = signature
+                    lastMoreLoadedAtMs = System.currentTimeMillis()
+                    moreForYouSpin = spin
+                    moreForYouNeedsRetry = false
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    // Raw results that all failed the language filter must not leave wrong-language cards visible;
+                    // a transport failure keeps the previous shelf and only short-throttles the retry.
+                    if (hadAnyRawItems) moreForYou = emptyList()
+                    moreForYouNeedsRetry = true
                 }
             }
         }
@@ -541,7 +755,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val langs = libData.musicLanguages.mapNotNullTo(mutableSetOf(), ::mapLanguageToIso)
             val preferredArtistSet = libData.preferredArtists.map { it.trim() }.filter { it.isNotBlank() }.toSet()
             val preferredGenres = libData.preferredGenres
-            val (computedMixes, computedSpeedDial) = withContext(Dispatchers.Default) {
+            val (computedMixes, computedSpeedDial, computedJumpBack) = withContext(Dispatchers.Default) {
                 val tasteProfile = runCatching { VelvetApp.userProfileRepository.getSnapshot() }.getOrNull()
                 val m = composer?.composeMadeForYouMixSeeds(
                     recent = recent,
@@ -549,7 +763,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     limit = 8,
                     preferredArtistNames = preferredArtistSet,
                     fallbackCatalog = (seeds + trend).distinctBy { it.id },
-                ) ?: (recent + liked + seeds).distinctBy { it.artist.lowercase() }.take(8)
+                    tasteProfile = tasteProfile,
+                ) ?: filterMadeForYouSeeds(
+                    (recent + liked + seeds).distinctBy { it.artist.lowercase() },
+                    tasteProfile,
+                ).take(8)
                 val sd = composer?.composeSpeedDial(
                     recent = recent,
                     liked = liked,
@@ -562,17 +780,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     preferredArtistNames = preferredArtistSet,
                     preferredGenres = preferredGenres,
                 ) ?: run {
-                    val userPicks = (recent + liked + playlistsSongs).distinctBy { it.id }.filter { it.isPureMusic() }.take(4)
+                    val userPicks = (recent + liked + playlistsSongs).distinctBy { it.id }
+                        .filter { ReleaseAudioClassifier.isPureMusicForGeneratedQueue(it) }.take(4)
                     val freshDiscovery = (qPicks + seeds + trend).distinctBy { it.id }
-                        .filter { fresh -> fresh.isPureMusic() && userPicks.none { it.id == fresh.id } }
+                        .filter { fresh -> ReleaseAudioClassifier.isPureMusicForGeneratedQueue(fresh) && userPicks.none { it.id == fresh.id } }
                     (userPicks + freshDiscovery).distinctBy { it.id }.take(9)
                 }
+                val computedJumpBack = composer?.composeJumpBackIn(
+                    recent = recent,
+                    liked = liked,
+                    playlistsSongs = playlistsSongs,
+                    tasteProfile = tasteProfile,
+                    excludedCanonicalKeys = collectCanonicalKeys(sd),
+                    limit = 12,
+                ).orEmpty()
                 com.velvet.app.recommendation.candidates.InstantTrackCatalog.seed(
-                    (sd + qPicks + recent + liked + trend + seeds).distinctBy { it.id },
+                    (sd + computedJumpBack + qPicks + recent + liked + trend + seeds).distinctBy { it.id },
                 )
-                m to sd
+                Triple(m, sd, computedJumpBack)
             }
             mixSeeds = computedMixes
+            jumpBackIn = computedJumpBack
             // Publish atomically so a complete 9/9 grid isn't temporarily replaced by a smaller partial grid mid-fetch
             if (computedSpeedDial.size >= minOf(9, speedDial.size) || speedDial.isEmpty() || libData.onboardingCompleted) {
                 speedDial = computedSpeedDial
@@ -585,6 +813,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                 .putString("locale", locale)
                                 .putString("taste_key", tKey)
                                 .putString("speed_dial_songs", feedJson.encodeToString(songList, computedSpeedDial))
+                                .putString("jump_back_in_songs", feedJson.encodeToString(songList, computedJumpBack))
                                 .apply()
                         }
                     }
@@ -592,18 +821,42 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun loadChart(country: String) {
+        chartJob?.cancel()
+        chartJob = viewModelScope.launch {
+            trendingState = ChartResult.Loading
+            trendingState = chartRepository.getTrending(country)
+        }
+    }
 }
 
 private fun List<Song>.rankMusic() = distinctBy { it.id }.sortedByDescending { it.preferredMusicSource }
 
+private data class CachedHomeSnapshot(
+    val trending: List<Song>,
+    val speedDial: List<Song>,
+    val surveySeeds: List<Song>,
+    val quickPicks: List<Song>,
+    val jumpBackIn: List<Song>,
+    val becauseTitle: String?,
+    val becauseSongs: List<Song>,
+    val fetchedAt: Long,
+    val personalizedFetchedAt: Long,
+    val sameTrendingCache: Boolean,
+)
+
 private val feedJson = Json { ignoreUnknownKeys = true }
 private val songList = ListSerializer(Song.serializer())
 private val feedMaxAge = TimeUnit.MINUTES.toMillis(30)
+private val personalizedFeedMaxAge = TimeUnit.MINUTES.toMillis(45)
+private val moreForYouCacheMs = TimeUnit.MINUTES.toMillis(4)
+private val moreForYouRetryThrottleMs = 30_000L
 
 /** A tile in the top shortcuts grid. */
 private class Shortcut(val title: String, val art: @Composable () -> Unit, val open: () -> Unit)
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(vm: HomeViewModel) {
     val nav = LocalNav.current
@@ -611,6 +864,8 @@ fun HomeScreen(vm: HomeViewModel) {
     val recent = data.recent
     val quickPicks = vm.quickPicks
     val trending = vm.trending
+    val regionTrending = vm.trendingState
+    val chartCountry = remember(data.country) { ChartCountries.normalize(data.country) }
     val moreForYou = vm.moreForYou
     val languages = data.musicLanguages
     val openMenu = LocalSongMenu.current
@@ -622,11 +877,28 @@ fun HomeScreen(vm: HomeViewModel) {
     val preferredGenres = data.preferredGenres
     val surveySeeds = vm.surveySeeds
 
+    LaunchedEffect(chartCountry) {
+        vm.loadChart(chartCountry)
+    }
     LaunchedEffect(recent, preferredArtists, preferredGenres, surveySeeds) {
         vm.loadFor(recent, forceSurveyRefresh = surveySeeds.isNotEmpty() || preferredArtists.isNotEmpty() || preferredGenres.isNotEmpty())
     }
     LaunchedEffect(languages, preferredArtists, preferredGenres, data.onboardingCompleted) {
         vm.refreshForTaste(data)
+    }
+    val moreForYouHabitKey = remember(recent, data.artists) {
+        (recent.take(5).map { it.artist } + data.artists.map { it.name })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("|")
+    }
+    LaunchedEffect(moreForYouHabitKey, languages, preferredArtists, preferredGenres) {
+        vm.loadMoreForYou(
+            languages = languages,
+            artists = preferredArtists,
+            genres = preferredGenres,
+        )
     }
     LaunchedEffect(recent, data.liked, playlistSongs, eventCount, quickPicks, trending, surveySeeds, languages, preferredArtists, preferredGenres) {
         vm.updateDerivedShelves(recent, data.liked, playlistSongs, eventCount)
@@ -671,6 +943,35 @@ fun HomeScreen(vm: HomeViewModel) {
     // Precomputed off Main thread inside HomeViewModel for zero tab-switch jerk
     val mixes = vm.mixSeeds
     val speedDialSongs = vm.speedDial
+    val jumpBackInSongs = vm.jumpBackIn
+    val becauseTitle = vm.becauseYouListenedTitle
+    val becauseSongs = vm.becauseYouListenedTracks
+
+    // Cross-section canonical deduplication guard at render time so no canonical song appears in 2 shelves
+    val speedDialKeys = remember(speedDialSongs) {
+        speedDialSongs.mapTo(HashSet()) { SongIdentity.canonicalKeyOf(it) }
+    }
+    val visibleJumpBackIn = remember(jumpBackInSongs, speedDialKeys) {
+        jumpBackInSongs.filterNot { SongIdentity.canonicalKeyOf(it) in speedDialKeys }
+    }
+    val jumpKeys = remember(visibleJumpBackIn, speedDialKeys) {
+        buildSet {
+            addAll(speedDialKeys)
+            visibleJumpBackIn.forEach { add(SongIdentity.canonicalKeyOf(it)) }
+        }
+    }
+    val visibleQuickPicks = remember(quickPicks, jumpKeys) {
+        quickPicks.filterNot { SongIdentity.canonicalKeyOf(it) in jumpKeys }
+    }
+    val quickPickKeys = remember(visibleQuickPicks, jumpKeys) {
+        buildSet {
+            addAll(jumpKeys)
+            visibleQuickPicks.forEach { add(SongIdentity.canonicalKeyOf(it)) }
+        }
+    }
+    val visibleBecauseSongs = remember(becauseSongs, quickPickKeys) {
+        becauseSongs.filterNot { SongIdentity.canonicalKeyOf(it) in quickPickKeys }
+    }
 
     val homeVisitRequestId = remember { UUID.randomUUID().toString() }
 
@@ -684,6 +985,59 @@ fun HomeScreen(vm: HomeViewModel) {
         }
     }
 
+    val pullState = rememberPullToRefreshState()
+    val pullScope = rememberCoroutineScope()
+    val pullThresholdPx = with(LocalDensity.current) { 78.dp.toPx() }
+    var pullDistancePx by remember { mutableFloatStateOf(0f) }
+    val pullNestedScroll = remember(vm, pullThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pullDistancePx > 0f && available.y < 0f) {
+                    val consumedY = maxOf(available.y, -pullDistancePx)
+                    pullDistancePx = (pullDistancePx + consumedY).coerceAtLeast(0f)
+                    val fraction = (pullDistancePx / pullThresholdPx).coerceIn(0f, 1.35f)
+                    pullScope.launch { pullState.snapTo(fraction) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (
+                    source == NestedScrollSource.UserInput &&
+                    available.y > 0f &&
+                    !vm.listState.canScrollBackward &&
+                    !vm.isRefreshingFeed
+                ) {
+                    pullDistancePx = (pullDistancePx + available.y * 0.5f)
+                        .coerceIn(0f, pullThresholdPx * 1.4f)
+                    val fraction = (pullDistancePx / pullThresholdPx).coerceIn(0f, 1.35f)
+                    pullScope.launch { pullState.snapTo(fraction) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (pullDistancePx >= pullThresholdPx && !vm.isRefreshingFeed) {
+                    vm.manualRefresh()
+                }
+                pullDistancePx = 0f
+                pullState.animateToHidden()
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(pullNestedScroll),
+    ) {
     LazyColumn(
         state = vm.listState,
         modifier = Modifier.fillMaxSize(),
@@ -756,11 +1110,14 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 1. Trending now
-        if (trending.isNotEmpty()) {
-            item(key = "home-trending-now") {
-                TrendingRail(trending, homeVisitRequestId)
-            }
+        // 1. Trending now (regional YouTube Music chart)
+        item(key = "home-trending-now") {
+            RegionTrendingRail(
+                state = regionTrending,
+                country = chartCountry,
+                homeVisitRequestId = homeVisitRequestId,
+                onRetry = { vm.loadChart(chartCountry) },
+            )
         }
 
         // 2. Speed Dial
@@ -817,17 +1174,64 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
+        // 2b. Jump back in (top completed high-affinity tracks, auto-hidden on cold start < 3 completed tracks)
+        if (visibleJumpBackIn.isNotEmpty()) {
+            item(key = "home-jump-back-in") {
+                PersonalizedSongRail(
+                    title = "Jump back in",
+                    shelfId = "jump_back_in",
+                    songs = visibleJumpBackIn,
+                    homeVisitRequestId = homeVisitRequestId,
+                ) { index ->
+                    PlayerConnection.play(
+                        songs = visibleJumpBackIn,
+                        startIndex = index,
+                        attribution = PlaybackAttribution(
+                            surface = RecommendationSurface.HOME_SONG_RAIL,
+                            mode = RecommendationMode.HOME_SONGS,
+                            requestId = homeVisitRequestId,
+                            shelfId = "jump_back_in",
+                            resultPosition = index,
+                        ),
+                    )
+                }
+            }
+        }
+
         // 4. Quick picks
-        if (quickPicks.isNotEmpty()) {
+        if (visibleQuickPicks.isNotEmpty()) {
             item(key = "home-quick-picks") {
-                QuickPicksRail(quickPicks, homeVisitRequestId) { index ->
+                QuickPicksRail(visibleQuickPicks, homeVisitRequestId) { index ->
                     PlayerConnection.startRadio(
-                        song = quickPicks[index],
+                        song = visibleQuickPicks[index],
                         attribution = PlaybackAttribution(
                             surface = RecommendationSurface.HOME_SONG_RAIL,
                             mode = RecommendationMode.SONG_RADIO,
                             requestId = homeVisitRequestId,
                             shelfId = "quick_picks",
+                            resultPosition = index,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // 4b. Because you listened to [Top Recent Song/Artist]
+        if (!becauseTitle.isNullOrBlank() && visibleBecauseSongs.isNotEmpty()) {
+            item(key = "home-because-you-listened") {
+                PersonalizedSongRail(
+                    title = becauseTitle,
+                    shelfId = "because_you_listened",
+                    songs = visibleBecauseSongs,
+                    homeVisitRequestId = homeVisitRequestId,
+                ) { index ->
+                    PlayerConnection.startRadio(
+                        song = visibleBecauseSongs[index],
+                        attribution = PlaybackAttribution(
+                            surface = RecommendationSurface.HOME_SONG_RAIL,
+                            mode = RecommendationMode.SONG_RADIO,
+                            requestId = homeVisitRequestId,
+                            shelfId = "because_you_listened",
                             resultPosition = index,
                         ),
                     )
@@ -842,14 +1246,16 @@ fun HomeScreen(vm: HomeViewModel) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(mixes, key = { _, seed -> "mix-" + seed.id }) { index, seed ->
                         LaunchedEffect(homeVisitRequestId, seed.id, index) {
-                            VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
-                                homeVisitRequestId = homeVisitRequestId,
-                                shelfId = "made_for_you",
-                                surface = RecommendationSurface.HOME_RADIO_RAIL,
-                                mode = RecommendationMode.HOME_RADIOS,
-                                position = index,
-                                itemId = seed.id,
-                            )
+                            withContext(Dispatchers.Default) {
+                                VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
+                                    homeVisitRequestId = homeVisitRequestId,
+                                    shelfId = "made_for_you",
+                                    surface = RecommendationSurface.HOME_RADIO_RAIL,
+                                    mode = RecommendationMode.HOME_RADIOS,
+                                    position = index,
+                                    itemId = seed.id,
+                                )
+                            }
                         }
                         MixCard("${seed.artist} Radio", seed.thumb) {
                             PlayerConnection.startArtistRadio(
@@ -875,14 +1281,16 @@ fun HomeScreen(vm: HomeViewModel) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(moreForYou, key = { _, album -> album.url }) { index, album ->
                         LaunchedEffect(homeVisitRequestId, album.url, index) {
-                            VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
-                                homeVisitRequestId = homeVisitRequestId,
-                                shelfId = "more_for_you",
-                                surface = RecommendationSurface.HOME_PLAYLIST_RAIL,
-                                mode = RecommendationMode.HOME_PLAYLISTS,
-                                position = index,
-                                itemId = album.url,
-                            )
+                            withContext(Dispatchers.Default) {
+                                VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
+                                    homeVisitRequestId = homeVisitRequestId,
+                                    shelfId = "more_for_you",
+                                    surface = RecommendationSurface.HOME_PLAYLIST_RAIL,
+                                    mode = RecommendationMode.HOME_PLAYLISTS,
+                                    position = index,
+                                    itemId = album.url,
+                                )
+                            }
                         }
                         AlbumCard(album) { nav.open(Route.Album(album)) }
                     }
@@ -898,6 +1306,14 @@ fun HomeScreen(vm: HomeViewModel) {
                 }
             }
         }
+    }
+    PullToRefreshDefaults.Indicator(
+        state = pullState,
+        isRefreshing = vm.isRefreshingFeed,
+        modifier = Modifier.align(Alignment.TopCenter),
+        color = velvetColors.accent,
+        containerColor = velvetColors.raised,
+    )
     }
 }
 
@@ -947,13 +1363,15 @@ private fun SpeedDialSection(songs: List<Song>, homeVisitRequestId: String) {
                     rowSongs.forEachIndexed { colIndex, song ->
                         val position = rowIndex * 3 + colIndex
                         LaunchedEffect(homeVisitRequestId, song.id, position) {
-                            VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
-                                homeVisitRequestId = homeVisitRequestId,
-                                shelfId = "speed_dial",
-                                surface = RecommendationSurface.HOME_SONG_RAIL,
-                                position = position,
-                                song = song,
-                            )
+                            withContext(Dispatchers.Default) {
+                                VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
+                                    homeVisitRequestId = homeVisitRequestId,
+                                    shelfId = "speed_dial",
+                                    surface = RecommendationSurface.HOME_SONG_RAIL,
+                                    position = position,
+                                    song = song,
+                                )
+                            }
                         }
                         SpeedDialSquareTile(
                             song = song,
@@ -1093,9 +1511,11 @@ private fun SpinningCdArtwork(
     size: Dp = 64.dp,
     isPlaying: Boolean = false,
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(isPlaying) {
-        if (isPlaying) {
+    LaunchedEffect(isPlaying, lifecycleOwner) {
+        if (!isPlaying) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 rotation.animateTo(
                     targetValue = rotation.value + 360f,
@@ -1110,7 +1530,7 @@ private fun SpinningCdArtwork(
         modifier = Modifier
             .size(size)
             .shadow(elevation = 6.dp, shape = CircleShape)
-            .rotate(rotation.value)
+            .graphicsLayer { rotationZ = rotation.value }
             .clip(CircleShape)
             .background(Color(0xFF141416))
             .border(1.dp, Color(0x33FFFFFF), CircleShape),
@@ -1178,10 +1598,12 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
     val openMenu = LocalSongMenu.current
     val artColor = rememberArtColor(song.thumb, fallback = velvetColors.accent)
 
-    // Breathing effect animation that pulses while song is playing and freezes when paused
+    // Breathing effect animation gated by lifecycle STARTED and drawn without per-frame Brush allocations
+    val lifecycleOwner = LocalLifecycleOwner.current
     val breathingFraction = remember { Animatable(0.25f) }
-    LaunchedEffect(isPlaying) {
-        if (isPlaying) {
+    LaunchedEffect(isPlaying, lifecycleOwner) {
+        if (!isPlaying) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 breathingFraction.animateTo(
                     targetValue = 0.9f,
@@ -1193,18 +1615,6 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                 )
             }
         }
-    }
-
-    val gradientBrush = remember(artColor, breathingFraction.value) {
-        val alphaStart = (0.30f * breathingFraction.value).coerceIn(0.06f, 0.42f)
-        val alphaMid = (0.12f * breathingFraction.value).coerceIn(0.02f, 0.20f)
-        Brush.horizontalGradient(
-            colors = listOf(
-                artColor.copy(alpha = alphaStart),
-                artColor.copy(alpha = alphaMid),
-                Color.Transparent,
-            ),
-        )
     }
 
     GlassSurface(
@@ -1225,7 +1635,20 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(gradientBrush),
+                .drawBehind {
+                    val b = breathingFraction.value
+                    val alphaStart = (0.30f * b).coerceIn(0.06f, 0.42f)
+                    val alphaMid = (0.12f * b).coerceIn(0.02f, 0.20f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                artColor.copy(alpha = alphaStart),
+                                artColor.copy(alpha = alphaMid),
+                                Color.Transparent,
+                            ),
+                        ),
+                    )
+                },
         ) {
             Row(
                 modifier = Modifier
@@ -1384,17 +1807,36 @@ private fun QuickPicksRail(
     homeVisitRequestId: String,
     onPlay: (Int) -> Unit,
 ) {
-    BrowseSection("Quick picks")
+    PersonalizedSongRail(
+        title = "Quick picks",
+        shelfId = "quick_picks",
+        songs = songs,
+        homeVisitRequestId = homeVisitRequestId,
+        onPlay = onPlay,
+    )
+}
+
+@Composable
+private fun PersonalizedSongRail(
+    title: String,
+    shelfId: String,
+    songs: List<Song>,
+    homeVisitRequestId: String,
+    onPlay: (Int) -> Unit,
+) {
+    BrowseSection(title)
     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+        itemsIndexed(songs, key = { _, song -> "$shelfId-${song.id}" }) { index, song ->
             LaunchedEffect(homeVisitRequestId, song.id, index) {
-                VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
-                    homeVisitRequestId = homeVisitRequestId,
-                    shelfId = "quick_picks",
-                    surface = RecommendationSurface.HOME_SONG_RAIL,
-                    position = index,
-                    song = song,
-                )
+                withContext(Dispatchers.Default) {
+                    VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
+                        homeVisitRequestId = homeVisitRequestId,
+                        shelfId = shelfId,
+                        surface = RecommendationSurface.HOME_SONG_RAIL,
+                        position = index,
+                        song = song,
+                    )
+                }
             }
             SongCard(song) { onPlay(index) }
         }
@@ -1427,62 +1869,123 @@ private fun SongCard(song: Song, onClick: () -> Unit) {
     }
 }
 
+private val RegionTrendingRowHeight = 196.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TrendingRail(songs: List<Song>, homeVisitRequestId: String) {
+private fun RegionTrendingRail(
+    state: ChartResult,
+    country: String,
+    homeVisitRequestId: String,
+    onRetry: () -> Unit,
+) {
     val openMenu = LocalSongMenu.current
-    BrowseSection("Trending now")
-    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        itemsIndexed(songs.chunked(3), key = { _, group -> group.first().id }) { page, group ->
-            GlassSurface(
-                modifier = Modifier.width(280.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = velvetColors.surface,
-                borderColor = velvetColors.glassBorder,
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Trending now",
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            country,
+            style = MaterialTheme.typography.labelSmall,
+            color = velvetColors.muted,
+            modifier = Modifier
+                .background(velvetColors.raised, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+        if (state is ChartResult.Ready && state.isStale) {
+            Text("Offline copy", style = MaterialTheme.typography.labelSmall, color = velvetColors.muted)
+        }
+        HorizontalDivider(Modifier.weight(1f), color = velvetColors.rule)
+    }
+
+    when (state) {
+        ChartResult.Loading -> Box(
+            Modifier.fillMaxWidth().height(RegionTrendingRowHeight),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(color = velvetColors.accent)
+        }
+
+        is ChartResult.Error -> Row(
+            Modifier
+                .fillMaxWidth()
+                .height(RegionTrendingRowHeight)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(state.message, style = MaterialTheme.typography.bodyMedium, color = velvetColors.muted)
+            TextButton(onClick = onRetry) { Text("Retry", color = velvetColors.accentText) }
+        }
+
+        is ChartResult.Ready -> {
+            val songs = remember(state.tracks) { state.tracks.map { it.asSong() } }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column {
-                    group.forEachIndexed { offset, song ->
-                        val index = page * 3 + offset
-                        LaunchedEffect(homeVisitRequestId, song.id, index) {
-                            VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
-                                homeVisitRequestId = homeVisitRequestId,
-                                shelfId = "trending",
-                                surface = RecommendationSurface.HOME_SONG_RAIL,
-                                position = index,
-                                song = song,
-                            )
-                        }
-                        if (offset > 0) HorizontalDivider(Modifier.padding(start = 64.dp, end = 12.dp), color = velvetColors.rule)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .prefetchOnTouch(song.id)
-                                .combinedClickable(
-                                    onClick = {
-                                        PlayerConnection.play(
-                                            songs = songs,
-                                            startIndex = index,
-                                            attribution = PlaybackAttribution(
-                                                surface = RecommendationSurface.HOME_SONG_RAIL,
-                                                mode = RecommendationMode.HOME_SONGS,
-                                                requestId = homeVisitRequestId,
-                                                shelfId = "trending",
-                                                resultPosition = index,
-                                            ),
+                itemsIndexed(songs.chunked(3), key = { _, group -> group.first().id }) { page, group ->
+                    GlassSurface(
+                        modifier = Modifier.width(280.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = velvetColors.surface,
+                        borderColor = velvetColors.glassBorder,
+                    ) {
+                        Column {
+                            group.forEachIndexed { offset, song ->
+                                val index = page * 3 + offset
+                                LaunchedEffect(homeVisitRequestId, song.id, index) {
+                                    withContext(Dispatchers.Default) {
+                                        VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
+                                            homeVisitRequestId = homeVisitRequestId,
+                                            shelfId = "trending_region",
+                                            surface = RecommendationSurface.HOME_SONG_RAIL,
+                                            position = index,
+                                            song = song,
                                         )
-                                    },
-                                    onLongClick = { openMenu(SongMenuRequest(song)) },
-                                )
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Artwork(song.thumb, 44.dp, corner = 10.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(song.artist, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (offset > 0) HorizontalDivider(Modifier.padding(start = 64.dp, end = 12.dp), color = velvetColors.rule)
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .prefetchOnTouch(song.id)
+                                        .combinedClickable(
+                                            onClick = {
+                                                PlayerConnection.play(
+                                                    songs = songs,
+                                                    startIndex = index,
+                                                    attribution = PlaybackAttribution(
+                                                        surface = RecommendationSurface.HOME_SONG_RAIL,
+                                                        mode = RecommendationMode.HOME_SONGS,
+                                                        requestId = homeVisitRequestId,
+                                                        shelfId = "trending_region",
+                                                        resultPosition = index,
+                                                    ),
+                                                )
+                                            },
+                                            onLongClick = { openMenu(SongMenuRequest(song)) },
+                                        )
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Artwork(song.thumb, 44.dp, corner = 10.dp)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(song.artist, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(AppIcons.Play, null, tint = velvetColors.muted, modifier = Modifier.size(18.dp))
+                                }
                             }
-                            Icon(AppIcons.Play, null, tint = velvetColors.muted, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

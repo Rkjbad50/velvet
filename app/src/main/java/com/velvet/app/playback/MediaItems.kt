@@ -31,7 +31,7 @@ fun getKnownSongArtwork(songId: String): String? =
 fun updateKnownSongArtwork(songId: String, thumbUrl: String) {
     if (songId.isBlank() || thumbUrl.isBlank()) return
     val looksSquare = CoverArtResolver.isSquareHostedThumb(thumbUrl)
-    CoverArtCache.put(songId, thumbUrl, isSquareArtwork = looksSquare)
+    CoverArtCache.put(songId, thumbUrl, isSquareArtwork = looksSquare, persist = false)
     val existing = knownSongs[songId] ?: return
     val merged = CoverArtResolver.mergeTrackArtwork(
         existingTrackThumb = existing.thumb,

@@ -53,6 +53,7 @@ class CandidatePoolBuilder(
     private data class CachedPoolEntry(
         val pool: CandidatePool,
         val storedAtMillis: Long,
+        val seedIdentifiers: Set<String> = emptySet(),
     )
 
     private val cache = BoundedCache<String, CachedPoolEntry>(50)
@@ -254,12 +255,35 @@ class CandidatePoolBuilder(
             rawCountBySource = rawCountBySource,
         )
         if (finalCandidates.isNotEmpty()) {
-            cache[cacheKey] = CachedPoolEntry(pool, retrievedAt)
+            val seedIds = buildSet {
+                request.seedSongs.forEach { s ->
+                    if (s.id.isNotBlank()) add(s.id)
+                    add(RecordingIdentityResolver.resolve(s).canonicalRecordingId)
+                }
+                request.currentSong?.let { c ->
+                    if (c.id.isNotBlank()) add(c.id)
+                    add(RecordingIdentityResolver.resolve(c).canonicalRecordingId)
+                }
+                addAll(request.seedRecordingIds)
+            }
+            cache[cacheKey] = CachedPoolEntry(pool, retrievedAt, seedIds)
         }
         pool
     }
 
     fun invalidateCache() = cache.clear()
+
+    /** Invalidates only cache entries referencing [seedId] instead of wiping the whole pool cache. */
+    fun invalidateSeed(seedId: String?) {
+        if (seedId.isNullOrBlank()) {
+            cache.clear()
+            return
+        }
+        val toRemove = cache.snapshotKeys().filter { key ->
+            key.contains(seedId) || (cache[key]?.seedIdentifiers?.contains(seedId) == true)
+        }
+        toRemove.forEach { cache.remove(it) }
+    }
 
     private fun buildCacheKey(req: RecommendationRequest): String {
         val seedKeys = if (req.seedSongs.isNotEmpty()) {

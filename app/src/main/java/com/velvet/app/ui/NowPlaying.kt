@@ -14,20 +14,17 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.IconButton
-import kotlin.math.roundToInt
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,17 +37,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.gestures.scrollBy
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
-import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,27 +65,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.RectangleShape
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import com.velvet.app.playback.QueueItem
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import com.velvet.app.playback.ShuffleMode
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -108,6 +95,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -118,11 +106,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -144,9 +134,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -154,13 +141,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -170,7 +153,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.ArtistRef
@@ -181,20 +167,24 @@ import com.velvet.app.data.formatDuration
 import com.velvet.app.playback.SleepTimer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /** Polls the live player position smoothly whenever playback controls are visible. */
 @Composable
-private fun rememberPosition(intervalMs: Long = 140): Long {
+internal fun rememberPosition(intervalMs: Long = 140): Long {
     val songId = PlayerConnection.current?.id
     val isPlaying = PlayerConnection.isPlaying
     val controller = PlayerConnection.controller
+    val lifecycleOwner = LocalLifecycleOwner.current
     var position by remember(songId) { mutableLongStateOf(PlayerConnection.positionMs()) }
-    LaunchedEffect(controller, songId, isPlaying, intervalMs) {
-        while (true) {
-            position = PlayerConnection.positionMs()
-            delay(if (isPlaying) intervalMs else maxOf(intervalMs, 240L))
+    LaunchedEffect(controller, songId, isPlaying, intervalMs, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                position = PlayerConnection.positionMs()
+                delay(if (isPlaying) intervalMs else maxOf(intervalMs, 240L))
+            }
         }
     }
     return position
@@ -237,6 +227,7 @@ fun MiniPlayer(
     val song = PlayerConnection.current ?: return
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragUpY by remember { mutableFloatStateOf(0f) }
+    val latestOnOpen by rememberUpdatedState(onOpen)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -294,18 +285,78 @@ fun MiniPlayer(
                 onClick = onOpen,
             )
             .semantics { contentDescription = "Open now playing" }
-            .swipeToSkip({ dragX }, { dragX = it })
-            .draggable(
-                orientation = Orientation.Vertical,
-                state = rememberDraggableState { delta ->
-                    dragUpY = (dragUpY + delta).coerceIn(-160f, 0f)
-                },
-                onDragStopped = { velocity ->
-                    val shouldOpen = dragUpY < -48f || velocity < -420f
-                    dragUpY = 0f
-                    if (shouldOpen) onOpen()
-                },
-            ),
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                val lockSlop = (slop * 0.65f).coerceAtLeast(8f)
+                val skipThreshold = (size.width * 0.28f).coerceIn(110f, 220f)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var mode = 0 // 0 = undecided, 1 = horizontal skip, 2 = vertical swipe-up open
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                            ?: break
+                        if (!change.pressed) {
+                            if (mode != 0) change.consume()
+                            break
+                        }
+                        if (change.isConsumed && mode == 0) break
+
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+
+                        if (mode == 0) {
+                            val adx = abs(totalDx)
+                            val ady = abs(totalDy)
+                            when {
+                                adx >= lockSlop && adx > ady * 1.15f -> {
+                                    mode = 1
+                                    change.consume()
+                                    dragX = (dragX + delta.x).coerceIn(-size.width * 0.6f, size.width * 0.6f)
+                                }
+                                ady >= lockSlop && totalDy < -lockSlop && ady >= adx -> {
+                                    mode = 2
+                                    change.consume()
+                                    dragUpY = (dragUpY + delta.y).coerceIn(-160f, 0f)
+                                }
+                                ady >= slop && totalDy > slop -> break
+                            }
+                        } else if (mode == 1) {
+                            change.consume()
+                            dragX = (dragX + delta.x).coerceIn(-size.width * 0.6f, size.width * 0.6f)
+                        } else {
+                            change.consume()
+                            dragUpY = (dragUpY + delta.y).coerceIn(-160f, 0f)
+                        }
+                    }
+
+                    when (mode) {
+                        1 -> {
+                            val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
+                            val dx = dragX
+                            dragX = 0f
+                            when {
+                                dx < -skipThreshold || (dx < -48f && velX < -520f) -> PlayerConnection.next()
+                                dx > skipThreshold || (dx > 48f && velX > 520f) -> PlayerConnection.previous()
+                            }
+                        }
+                        2 -> {
+                            val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                            val shouldOpen = dragUpY < -44f || velY < -420f
+                            dragUpY = 0f
+                            if (shouldOpen) latestOnOpen()
+                        }
+                    }
+                }
+            },
     ) {
         Row(
             Modifier
@@ -510,81 +561,82 @@ fun NowPlayingScreen(
     // this overlay sits outside the Scaffold, so set the content color it would have provided
     CompositionLocalProvider(LocalContentColor provides velvetColors.text) {
         BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                // swallow taps so they don't reach the screen underneath
-                .pointerInput(Unit) { detectTapGestures { } },
+            Modifier.fillMaxSize(),
         ) {
             PaperBackground()
             val accent = velvetColors.accent
             val isDark = velvetColors.surface.luminance() < 0.5f
             val artColor = rememberArtColor(song.thumb, fallback = accent)
             val isPlaying = PlayerConnection.isPlaying
+            val lifecycleOwner = LocalLifecycleOwner.current
 
-            // 1. Continuous monotonic breathing bloom (never snaps/resets on pause/play)
+            // 1. Continuous monotonic breathing bloom evaluated strictly inside drawBehind
+            // (zero per-frame recompositions or gradient Brush allocations across the tree).
             var breathPhase by remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(isPlaying) {
+            LaunchedEffect(isPlaying, lifecycleOwner) {
                 if (!isPlaying) return@LaunchedEffect
-                var lastNs = withFrameNanos { it }
-                while (true) {
-                    val nowNs = withFrameNanos { it }
-                    val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-                    lastNs = nowNs
-                    breathPhase = (breathPhase + dtSec * ((2f * Math.PI.toFloat()) / 5.2f)) % (2f * Math.PI.toFloat())
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    var lastNs = withFrameNanos { it }
+                    while (isActive) {
+                        val nowNs = withFrameNanos { it }
+                        val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                        lastNs = nowNs
+                        breathPhase = (breathPhase + dtSec * ((2f * Math.PI.toFloat()) / 5.2f)) % (2f * Math.PI.toFloat())
+                    }
                 }
             }
-            val breathActive by animateFloatAsState(
+            val breathActiveState = animateFloatAsState(
                 targetValue = if (isPlaying) 1f else 0f,
                 animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
                 label = "artBreathActive",
             )
-            val breathPulse = 1f + 0.18f * breathActive * kotlin.math.sin(breathPhase.toDouble()).toFloat()
 
-            val breathAlpha = (if (isDark) 0.36f else 0.20f) * breathPulse
-
-            // Dynamic top-to-bottom cover art accent gradient with breathing motion
+            // Dynamic cover art accent gradient + radial ambient bloom drawn cleanly on GPU DrawScope
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    artColor.copy(alpha = (breathAlpha * 1.15f).coerceIn(0.12f, 0.55f)),
-                                    artColor.copy(alpha = (breathAlpha * 0.65f).coerceIn(0.06f, 0.35f)),
-                                    artColor.copy(alpha = (breathAlpha * 0.25f).coerceIn(0.02f, 0.15f)),
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                )
-                            } else {
-                                listOf(
-                                    artColor.copy(alpha = (breathAlpha * 0.85f).coerceIn(0.06f, 0.26f)),
-                                    artColor.copy(alpha = (breathAlpha * 0.40f).coerceIn(0.03f, 0.14f)),
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                )
-                            },
-                            startY = 0f,
-                            endY = 1600f,
-                        )
-                    )
-            )
-
-            // Soft radial ambient bloom directly behind artwork area
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(480.dp)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                artColor.copy(alpha = (breathAlpha * 0.90f).coerceIn(0.08f, 0.45f)),
-                                artColor.copy(alpha = (breathAlpha * 0.35f).coerceIn(0.03f, 0.20f)),
+                    .drawBehind {
+                        val pulse = 1f + 0.18f * breathActiveState.value *
+                            kotlin.math.sin(breathPhase.toDouble()).toFloat()
+                        val breathAlpha = (if (isDark) 0.36f else 0.20f) * pulse
+                        val verticalColors = if (isDark) {
+                            listOf(
+                                artColor.copy(alpha = (breathAlpha * 1.15f).coerceIn(0.12f, 0.55f)),
+                                artColor.copy(alpha = (breathAlpha * 0.65f).coerceIn(0.06f, 0.35f)),
+                                artColor.copy(alpha = (breathAlpha * 0.25f).coerceIn(0.02f, 0.15f)),
                                 Color.Transparent,
+                                Color.Transparent,
+                            )
+                        } else {
+                            listOf(
+                                artColor.copy(alpha = (breathAlpha * 0.85f).coerceIn(0.06f, 0.26f)),
+                                artColor.copy(alpha = (breathAlpha * 0.40f).coerceIn(0.03f, 0.14f)),
+                                Color.Transparent,
+                                Color.Transparent,
+                            )
+                        }
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = verticalColors,
+                                startY = 0f,
+                                endY = 1600f,
                             ),
-                            radius = 700f * breathPulse,
                         )
-                    )
+                        val bloomHeight = minOf(size.height, 480.dp.toPx())
+                        val bloomRadius = (700f * pulse).coerceAtLeast(1f)
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    artColor.copy(alpha = (breathAlpha * 0.90f).coerceIn(0.08f, 0.45f)),
+                                    artColor.copy(alpha = (breathAlpha * 0.35f).coerceIn(0.03f, 0.20f)),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.5f, bloomHeight * 0.5f),
+                                radius = bloomRadius,
+                            ),
+                            size = Size(size.width, bloomHeight),
+                        )
+                    },
             )
 
             val gap = if (maxHeight < 720.dp) 6.dp else 10.dp
@@ -917,16 +969,25 @@ fun NowPlayingScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            song.artist,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 15.sp,
-                            ),
-                            color = velvetColors.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (openArtist != null) Modifier.clickable(onClick = openArtist) else Modifier,
-                        )
+                        if (song.artistCredits.any { !it.url.isNullOrBlank() }) {
+                            ArtistCreditsText(
+                                song = song,
+                                onArtistClick = { ref -> nav.open(Route.Artist(ref)) },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                color = velvetColors.muted,
+                            )
+                        } else {
+                            Text(
+                                song.artist,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                ),
+                                color = velvetColors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (openArtist != null) Modifier.clickable(onClick = openArtist) else Modifier,
+                            )
+                        }
                     }
 
                     // Heart/Favorite inside circular button with glowing theme accent border
@@ -1085,15 +1146,18 @@ private fun AudioWaveformVisualizer(
     modifier: Modifier = Modifier,
 ) {
     // Continuous phase accumulator: holds exact phase on Pause and settles wave amplitude smoothly
+    val lifecycleOwner = LocalLifecycleOwner.current
     var beatCycle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, lifecycleOwner) {
         if (!isPlaying) return@LaunchedEffect
-        var lastNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-            lastNs = nowNs
-            beatCycle = (beatCycle + dtSec * ((4f * Math.PI.toFloat()) / 2.4f)) % (4f * Math.PI.toFloat())
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastNs = withFrameNanos { it }
+            while (isActive) {
+                val nowNs = withFrameNanos { it }
+                val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                lastNs = nowNs
+                beatCycle = (beatCycle + dtSec * ((4f * Math.PI.toFloat()) / 2.4f)) % (4f * Math.PI.toFloat())
+            }
         }
     }
     val waveActivity by animateFloatAsState(
@@ -2010,937 +2074,3 @@ private fun SheetOption(label: String, onClick: () -> Unit) {
             .padding(horizontal = 22.dp, vertical = 15.dp),
     )
 }
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun QueueSheet(
-    maxHeight: Dp,
-    onDismiss: () -> Unit,
-) {
-    val density = LocalDensity.current
-    val fullHeightPx = with(density) { maxHeight.toPx() }
-    val peekHeightPx = fullHeightPx * 0.40f
-    val expandedHeightPx = fullHeightPx * 0.90f
-
-    val sheetHeightAnim = remember { Animatable(0f) }
-    val coroutineScope = rememberCoroutineScope()
-
-    val dismissWithAnimation: () -> Unit = {
-        coroutineScope.launch {
-            sheetHeightAnim.animateTo(0f, VelvetPopupMotion.exitSpring)
-            onDismiss()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        sheetHeightAnim.animateTo(
-            targetValue = peekHeightPx,
-            animationSpec = VelvetPopupMotion.enterSpring,
-        )
-    }
-
-    BackHandler(enabled = true) {
-        if (sheetHeightAnim.value > peekHeightPx + 40f) {
-            coroutineScope.launch {
-                sheetHeightAnim.animateTo(
-                    peekHeightPx,
-                    VelvetPopupMotion.enterSpring,
-                )
-            }
-        } else {
-            dismissWithAnimation()
-        }
-    }
-
-    val queueState = PlayerConnection.queueState
-    val currentItem = queueState.current?.copy(qid = "current")
-    val userQueue = queueState.userQueue
-    val upNext = queueState.upNext
-    val listState = rememberLazyListState()
-    val openMenu = LocalSongMenu.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val isQueueLocked = PlayerConnection.isQueueLocked
-    val libraryData by VelvetApp.library.data.collectAsStateWithLifecycle()
-    val isDragReorderEnabled = libraryData.queueDragReorderEnabled
-
-    var draggingQid by remember { mutableStateOf<String?>(null) }
-    var draggingIsUserQueue by remember { mutableStateOf(false) }
-    var dragStartIndex by remember { mutableIntStateOf(-1) }
-    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
-    var totalDragOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragStartVersion by remember { mutableLongStateOf(-1L) }
-    var previewUserQueue by remember { mutableStateOf<List<QueueItem>?>(null) }
-    var previewUpNext by remember { mutableStateOf<List<QueueItem>?>(null) }
-    var autoScrollJob by remember { mutableStateOf<Job?>(null) }
-
-    val haptic = LocalHapticFeedback.current
-
-    val getItemHeightPx: () -> Float = {
-        val measured = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key == draggingQid }
-            ?.size
-            ?: listState.layoutInfo.visibleItemsInfo.firstOrNull {
-                it.key != "header_now_playing" && it.key != "header_up_next" && it.key != "header_next_in_queue"
-            }?.size
-        measured?.toFloat() ?: with(density) { 62.dp.toPx() }
-    }
-
-    // Safe discard if queue mutated underneath during drag
-    LaunchedEffect(PlayerConnection.queueManager.queueVersion) {
-        if (draggingQid != null && PlayerConnection.queueManager.queueVersion != dragStartVersion) {
-            autoScrollJob?.cancel()
-            autoScrollJob = null
-            draggingQid = null
-            dragStartIndex = -1
-            dragCurrentIndex = -1
-            totalDragOffsetY = 0f
-            previewUserQueue = null
-            previewUpNext = null
-        }
-    }
-
-    val onDragStart: (String, Boolean) -> Unit = { qid, isUserQueue ->
-        if (!isQueueLocked && isDragReorderEnabled) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            draggingQid = qid
-            draggingIsUserQueue = isUserQueue
-            totalDragOffsetY = 0f
-            dragStartVersion = PlayerConnection.queueManager.queueVersion
-            if (isUserQueue) {
-                val idx = userQueue.indexOfFirst { it.qid == qid }
-                dragStartIndex = idx
-                dragCurrentIndex = idx
-                previewUserQueue = userQueue.toList()
-                previewUpNext = null
-            } else {
-                val idx = upNext.indexOfFirst { it.qid == qid }
-                dragStartIndex = idx
-                dragCurrentIndex = idx
-                previewUpNext = upNext.toList()
-                previewUserQueue = null
-            }
-        }
-    }
-
-    val onDragDelta: (Float) -> Unit = { deltaY ->
-        if (draggingQid != null && dragStartIndex >= 0) {
-            totalDragOffsetY += deltaY
-            val qid = draggingQid
-            val baseList = if (draggingIsUserQueue) userQueue else upNext
-            val rowHeightPx = getItemHeightPx().coerceAtLeast(10f)
-
-            // Hysteresis deadzone (0.55): prevents rapid jitter/thrashing when dragging near slot boundaries
-            val rawDeltaSlots = (totalDragOffsetY - (dragCurrentIndex - dragStartIndex) * rowHeightPx) / rowHeightPx
-            val targetIndex = when {
-                rawDeltaSlots > 0.55f -> (dragCurrentIndex + 1).coerceIn(0, baseList.size - 1)
-                rawDeltaSlots < -0.55f -> (dragCurrentIndex - 1).coerceIn(0, baseList.size - 1)
-                else -> dragCurrentIndex
-            }
-
-            if (targetIndex != dragCurrentIndex) {
-                dragCurrentIndex = targetIndex
-                val mutable = baseList.toMutableList()
-                val itemIdx = mutable.indexOfFirst { it.qid == qid }
-                if (itemIdx >= 0) {
-                    val item = mutable.removeAt(itemIdx)
-                    mutable.add(targetIndex, item)
-                    if (draggingIsUserQueue) {
-                        previewUserQueue = mutable.toList()
-                    } else {
-                        previewUpNext = mutable.toList()
-                    }
-                    try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    } catch (_: Exception) {}
-                }
-            }
-
-            // Viewport-edge-based auto-scroll: auto-scroll activates ONLY when the dragged item is near the viewport top or bottom edge
-            val edgeZonePx = with(density) { 56.dp.toPx() }
-            val viewportHeight = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset).toFloat()
-            val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == draggingQid }
-            val itemTopInViewport = (itemInfo?.offset?.toFloat() ?: 0f) + (totalDragOffsetY - (dragCurrentIndex - dragStartIndex) * rowHeightPx)
-            val itemBottomInViewport = itemTopInViewport + rowHeightPx
-
-            val isNearTop = itemTopInViewport < edgeZonePx && listState.canScrollBackward
-            val isNearBottom = itemBottomInViewport > (viewportHeight - edgeZonePx) && listState.canScrollForward
-
-            if (isNearTop) {
-                if (autoScrollJob == null || autoScrollJob?.isActive != true) {
-                    autoScrollJob = coroutineScope.launch {
-                        while (isActive && draggingQid != null && listState.canScrollBackward) {
-                            val curInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == draggingQid }
-                            val curTop = (curInfo?.offset?.toFloat() ?: 0f) + (totalDragOffsetY - (dragCurrentIndex - dragStartIndex) * rowHeightPx)
-                            if (curTop >= edgeZonePx) break
-                            val speed = ((edgeZonePx - curTop) / edgeZonePx).coerceIn(0.25f, 1f) * 14f
-                            listState.scrollBy(-speed)
-                            delay(16)
-                        }
-                    }
-                }
-            } else if (isNearBottom) {
-                if (autoScrollJob == null || autoScrollJob?.isActive != true) {
-                    autoScrollJob = coroutineScope.launch {
-                        while (isActive && draggingQid != null && listState.canScrollForward) {
-                            val curInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == draggingQid }
-                            val curBottom = (curInfo?.offset?.toFloat() ?: 0f) + (totalDragOffsetY - (dragCurrentIndex - dragStartIndex) * rowHeightPx) + rowHeightPx
-                            if (curBottom <= (viewportHeight - edgeZonePx)) break
-                            val speed = ((curBottom - (viewportHeight - edgeZonePx)) / edgeZonePx).coerceIn(0.25f, 1f) * 14f
-                            listState.scrollBy(speed)
-                            delay(16)
-                        }
-                    }
-                }
-            } else {
-                autoScrollJob?.cancel()
-                autoScrollJob = null
-            }
-        }
-    }
-
-    val onDragEnd: () -> Unit = {
-        autoScrollJob?.cancel()
-        autoScrollJob = null
-        val qid = draggingQid
-        val targetIndex = dragCurrentIndex
-        val startVer = dragStartVersion
-        if (qid != null && targetIndex >= 0 && !isQueueLocked && PlayerConnection.queueManager.queueVersion == startVer) {
-            PlayerConnection.reorder(qid, targetIndex)
-        }
-        draggingQid = null
-        dragStartIndex = -1
-        dragCurrentIndex = -1
-        totalDragOffsetY = 0f
-        previewUserQueue = null
-        previewUpNext = null
-    }
-
-    val onDragCancel: () -> Unit = {
-        autoScrollJob?.cancel()
-        autoScrollJob = null
-        draggingQid = null
-        dragStartIndex = -1
-        dragCurrentIndex = -1
-        totalDragOffsetY = 0f
-        previewUserQueue = null
-        previewUpNext = null
-    }
-
-    val displayUserQueue = previewUserQueue ?: userQueue
-    val displayUpNext = previewUpNext ?: upNext
-
-    val nestedScrollConnection = remember(peekHeightPx, expandedHeightPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val deltaY = available.y
-                // Upward drag: if sheet is below expanded height, expand sheet first
-                if (deltaY < 0 && sheetHeightAnim.value < expandedHeightPx - 4f) {
-                    val newHeight = (sheetHeightAnim.value - deltaY).coerceAtMost(expandedHeightPx)
-                    val consumed = newHeight - sheetHeightAnim.value
-                    coroutineScope.launch { sheetHeightAnim.snapTo(newHeight) }
-                    return Offset(0f, -consumed)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                val deltaY = available.y
-                // Downward drag: only when list is already at the very top and cannot scroll backward
-                if (deltaY > 0 && !listState.canScrollBackward && sheetHeightAnim.value > 0f) {
-                    val newHeight = (sheetHeightAnim.value - deltaY).coerceAtLeast(0f)
-                    val c = sheetHeightAnim.value - newHeight
-                    coroutineScope.launch { sheetHeightAnim.snapTo(newHeight) }
-                    return Offset(0f, c)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                // If sheet is at peek (40%) and user flings UP, expand sheet smoothly
-                if (available.y < -350f && sheetHeightAnim.value < expandedHeightPx - 4f) {
-                    sheetHeightAnim.animateTo(
-                        expandedHeightPx,
-                        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                    )
-                    return available
-                }
-                // Never intercept downward fling or flings on expanded sheet: pass directly to LazyColumn for smooth momentum!
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                // When list is at top and user flings downward with unconsumed velocity:
-                if (available.y > 600f && !listState.canScrollBackward) {
-                    val current = sheetHeightAnim.value
-                    if (current > peekHeightPx + 40f) {
-                        sheetHeightAnim.animateTo(
-                            peekHeightPx,
-                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                        )
-                    } else {
-                        dismissWithAnimation()
-                    }
-                    return available
-                }
-
-                // If sheet was left partially dragged between peek and expanded, settle to nearest target
-                val current = sheetHeightAnim.value
-                if (current > 0f && current < expandedHeightPx - 4f) {
-                    val midPoint = (peekHeightPx + expandedHeightPx) / 2f
-                    val dismissThreshold = peekHeightPx * 0.5f
-                    if (current > midPoint) {
-                        sheetHeightAnim.animateTo(
-                            expandedHeightPx,
-                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                        )
-                    } else if (current > dismissThreshold) {
-                        sheetHeightAnim.animateTo(
-                            peekHeightPx,
-                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                        )
-                    } else {
-                        dismissWithAnimation()
-                    }
-                }
-                return Velocity.Zero
-            }
-        }
-    }
-
-    val expandedHeightDp = with(density) { expandedHeightPx.coerceAtLeast(1f).toDp() }
-    val peekPaddingBottomDp = with(density) { (expandedHeightPx - peekHeightPx).coerceAtLeast(0f).toDp() }
-    val isDark = velvetColors.surface.luminance() < 0.5f
-    val maxScrim = if (isDark) 0.65f else 0.45f
-
-    Box(
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        // GPU-only backdrop scrim (zero per-frame allocation)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val p = (sheetHeightAnim.value / expandedHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    alpha = p * maxScrim
-                }
-                .background(Color.Black)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = dismissWithAnimation,
-                ),
-        )
-
-        // Pre-laid-out fixed-height Bottom Sheet translated purely on GPU so open/drag/close runs at 120Hz with zero re-layout
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(expandedHeightDp)
-                .graphicsLayer {
-                    val vis = sheetHeightAnim.value.coerceAtLeast(0f)
-                    translationY = (expandedHeightPx - vis).coerceAtLeast(0f)
-                }
-                .nestedScroll(nestedScrollConnection),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = velvetColors.surface,
-            tonalElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-            ) {
-                // Top Sheet Header: Entire area (pill + title + lock button + padding) is draggable and responsive to vertical flings
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .draggable(
-                            orientation = Orientation.Vertical,
-                            state = rememberDraggableState { delta ->
-                                val newHeight = (sheetHeightAnim.value - delta).coerceIn(0f, expandedHeightPx)
-                                coroutineScope.launch {
-                                    sheetHeightAnim.snapTo(newHeight)
-                                }
-                            },
-                            onDragStopped = { velocity ->
-                                val current = sheetHeightAnim.value
-                                val midPoint = (peekHeightPx + expandedHeightPx) / 2f
-                                val dismissThreshold = peekHeightPx * 0.5f
-
-                                if (velocity < -400f) {
-                                    sheetHeightAnim.animateTo(expandedHeightPx, VelvetPopupMotion.enterSpring)
-                                } else if (velocity > 600f) {
-                                    if (current > peekHeightPx + 40f) {
-                                        sheetHeightAnim.animateTo(peekHeightPx, VelvetPopupMotion.enterSpring)
-                                    } else {
-                                        dismissWithAnimation()
-                                    }
-                                } else {
-                                    if (current > midPoint) {
-                                        sheetHeightAnim.animateTo(expandedHeightPx, VelvetPopupMotion.enterSpring)
-                                    } else if (current > dismissThreshold) {
-                                        sheetHeightAnim.animateTo(peekHeightPx, VelvetPopupMotion.enterSpring)
-                                    } else {
-                                        dismissWithAnimation()
-                                    }
-                                }
-                            },
-                        ),
-                ) {
-                    // Tap pill handle to toggle peek / expanded
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(72.dp)
-                                .height(24.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            val target = if (sheetHeightAnim.value > peekHeightPx + 40f) peekHeightPx else expandedHeightPx
-                                            sheetHeightAnim.animateTo(
-                                                target,
-                                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                            )
-                                        }
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(velvetColors.muted.copy(alpha = 0.45f)),
-                            )
-                        }
-                    }
-
-                    Row(
-                        Modifier.padding(start = 22.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Queue", style = MaterialTheme.typography.headlineSmall, color = velvetColors.text)
-                            Text(
-                                if (isQueueLocked) "Queue locked" else "Swipe right to play next, left to remove",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isQueueLocked) velvetColors.accentText else velvetColors.muted,
-                            )
-                        }
-                        IconButton(onClick = {
-                            PlayerConnection.isQueueLocked = !PlayerConnection.isQueueLocked
-                            android.widget.Toast.makeText(
-                                context,
-                                if (PlayerConnection.isQueueLocked) "Queue Locked" else "Queue Unlocked",
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        }) {
-                            Icon(
-                                if (isQueueLocked) AppIcons.Lock else AppIcons.LockOpen,
-                                contentDescription = if (isQueueLocked) "Unlock Queue" else "Lock Queue",
-                                tint = if (isQueueLocked) velvetColors.accentText else velvetColors.muted,
-                            )
-                        }
-                    }
-                }
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        bottom = if (sheetHeightAnim.targetValue <= peekHeightPx + 10f) {
-                            peekPaddingBottomDp + 16.dp
-                        } else {
-                            16.dp
-                        },
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    if (currentItem != null) {
-                        item(key = "header_now_playing") {
-                            Text(
-                                "NOW PLAYING",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = velvetColors.accentText,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp),
-                            )
-                        }
-                        item(key = currentItem.qid) {
-                            QueueRow(
-                                item = currentItem,
-                                isCurrent = true,
-                                isQueueLocked = isQueueLocked,
-                                context = context,
-                                openMenu = openMenu,
-                            )
-                        }
-                    }
-
-                    if (displayUserQueue.isNotEmpty()) {
-                        item(key = "header_next_in_queue") {
-                            Text(
-                                "NEXT IN QUEUE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = velvetColors.accentText,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp),
-                            )
-                        }
-                        itemsIndexed(displayUserQueue, key = { _, item -> item.qid }) { index, item ->
-                            val isDraggingThis = draggingQid == item.qid
-                            val rowHeight = getItemHeightPx()
-                            val visualOffset = if (isDraggingThis) {
-                                totalDragOffsetY - (dragCurrentIndex - dragStartIndex) * rowHeight
-                            } else 0f
-                            QueueRow(
-                                item = item,
-                                isCurrent = false,
-                                isQueueLocked = isQueueLocked,
-                                context = context,
-                                openMenu = openMenu,
-                                isDragging = isDraggingThis,
-                                dragOffsetY = visualOffset,
-                                canMoveUp = index > 0,
-                                canMoveDown = index < displayUserQueue.size - 1,
-                                onMoveUp = { PlayerConnection.reorder(item.qid, index - 1) },
-                                onMoveDown = { PlayerConnection.reorder(item.qid, index + 1) },
-                                isDragEnabled = isDragReorderEnabled,
-                                onDragStart = { onDragStart(item.qid, true) },
-                                onDragDelta = onDragDelta,
-                                onDragEnd = onDragEnd,
-                                onDragCancel = onDragCancel,
-                            )
-                        }
-                    }
-
-                    if (displayUpNext.isNotEmpty()) {
-                        val sourceLabel = when {
-                            PlayerConnection.isRadioActive -> "RADIO"
-                            !PlayerConnection.currentPlaylistId.isNullOrBlank() -> "PLAYLIST"
-                            else -> "AUTOPLAY"
-                        }
-                        item(key = "header_up_next") {
-                            Text(
-                                "NEXT FROM $sourceLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = velvetColors.muted,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp),
-                            )
-                        }
-                        itemsIndexed(displayUpNext, key = { _, item -> item.qid }) { index, item ->
-                            LaunchedEffect(item.song.id, index) {
-                                VelvetApp.eventRecorderOrNull()?.recordAutoplayCandidateImpression(item.song, index)
-                            }
-                            val isDraggingThis = draggingQid == item.qid
-                            val rowHeight = getItemHeightPx()
-                            val visualOffset = if (isDraggingThis) {
-                                totalDragOffsetY - (dragCurrentIndex - dragStartIndex) * rowHeight
-                            } else 0f
-                            QueueRow(
-                                item = item,
-                                isCurrent = false,
-                                isQueueLocked = isQueueLocked,
-                                context = context,
-                                openMenu = openMenu,
-                                isDragging = isDraggingThis,
-                                dragOffsetY = visualOffset,
-                                canMoveUp = index > 0,
-                                canMoveDown = index < displayUpNext.size - 1,
-                                onMoveUp = { PlayerConnection.reorder(item.qid, index - 1) },
-                                onMoveDown = { PlayerConnection.reorder(item.qid, index + 1) },
-                                isDragEnabled = isDragReorderEnabled,
-                                onDragStart = { onDragStart(item.qid, false) },
-                                onDragDelta = onDragDelta,
-                                onDragEnd = onDragEnd,
-                                onDragCancel = onDragCancel,
-                            )
-                        }
-                    } else if (displayUserQueue.isEmpty()) {
-                        item(key = "queue_empty_hint") {
-                            val autoplayEnabled = VelvetApp.library.data.value.autoplay || PlayerConnection.isRadioActive
-                            val isLoadingAutoplay = PlayerConnection.isAutoplayLoading
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 22.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    when {
-                                        !autoplayEnabled -> "Queue is empty. Turn on Autoplay in Settings for continuous similar songs."
-                                        isLoadingAutoplay -> "Finding similar original tracks for your queue..."
-                                        else -> "Couldn't find more matching songs"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = velvetColors.muted,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (autoplayEnabled && !isLoadingAutoplay) {
-                                    TextButton(
-                                        onClick = {
-                                            PlayerConnection.checkAndExtendAutoplay(
-                                                seedId = PlayerConnection.current?.id,
-                                                force = true,
-                                            )
-                                        },
-                                    ) {
-                                        Text("Retry", color = velvetColors.accentText)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun LazyItemScope.QueueRow(
-    item: QueueItem,
-    isCurrent: Boolean,
-    isQueueLocked: Boolean,
-    context: android.content.Context,
-    openMenu: (SongMenuRequest) -> Unit,
-    isDragging: Boolean = false,
-    dragOffsetY: Float = 0f,
-    canMoveUp: Boolean = false,
-    canMoveDown: Boolean = false,
-    onMoveUp: () -> Unit = {},
-    onMoveDown: () -> Unit = {},
-    isDragEnabled: Boolean = false,
-    onDragStart: () -> Unit = {},
-    onDragDelta: (Float) -> Unit = {},
-    onDragEnd: () -> Unit = {},
-    onDragCancel: () -> Unit = {},
-) {
-    val isSmart = item.isSmartRecommended
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val swipeThresholdPx = with(density) { 85.dp.toPx() }
-    val animOffsetX = remember(item.qid) { Animatable(0f) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateItem()
-            .graphicsLayer {
-                if (isDragging) {
-                    translationY = dragOffsetY
-                    scaleX = 1.03f
-                    scaleY = 1.03f
-                    shadowElevation = 8.dp.toPx()
-                } else {
-                    translationY = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                    shadowElevation = 0f
-                }
-            }
-            .zIndex(if (isDragging) 2f else 0f)
-            .padding(horizontal = 14.dp, vertical = 3.dp),
-    ) {
-        // Spotify-style swipe underlay revealed on horizontal swipe
-        val currentOffset = animOffsetX.value
-        if (currentOffset != 0f && !isDragging) {
-            val isSwipingRight = currentOffset > 0
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isSwipingRight) Color(0xFF1DB954) else Color(0xFFE53935)),
-                contentAlignment = if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (isSwipingRight) {
-                        Icon(
-                            AppIcons.PlayNext,
-                            contentDescription = "Play Next",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            "Play Next",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                    } else {
-                        Text(
-                            "Remove",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Remove",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Foreground track row card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset(animOffsetX.value.roundToInt(), 0) }
-                .then(
-                    if (!isCurrent && !isQueueLocked) {
-                        Modifier.pointerInput(item.qid) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                var isHorizontal = false
-                                val touchSlop = viewConfiguration.touchSlop
-
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    val dx = change.position.x - down.position.x
-                                    val dy = change.position.y - down.position.y
-                                    if (kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                                        isHorizontal = true
-                                        break
-                                    }
-                                    if (kotlin.math.abs(dy) > touchSlop) {
-                                        // Vertical scroll: pass through directly to parent LazyColumn
-                                        break
-                                    }
-                                }
-
-                                if (isHorizontal) {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) {
-                                            val offset = animOffsetX.value
-                                            if (offset > swipeThresholdPx) {
-                                                PlayerConnection.moveToTop(item.qid)
-                                                android.widget.Toast.makeText(context, "Moved to top of queue", android.widget.Toast.LENGTH_SHORT).show()
-                                                coroutineScope.launch {
-                                                    animOffsetX.animateTo(
-                                                        0f,
-                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                                                    )
-                                                }
-                                            } else if (offset < -swipeThresholdPx) {
-                                                android.widget.Toast.makeText(context, "Removed from queue", android.widget.Toast.LENGTH_SHORT).show()
-                                                coroutineScope.launch {
-                                                    animOffsetX.animateTo(-1500f, tween(durationMillis = 180))
-                                                    PlayerConnection.removeItem(item.qid)
-                                                }
-                                            } else {
-                                                coroutineScope.launch {
-                                                    animOffsetX.animateTo(
-                                                        0f,
-                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                                                    )
-                                                }
-                                            }
-                                            break
-                                        }
-                                        change.consume()
-                                        val dx = change.position.x - change.previousPosition.x
-                                        coroutineScope.launch {
-                                            val target = (animOffsetX.value + dx).coerceIn(-600f, 600f)
-                                            animOffsetX.snapTo(target)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else Modifier
-                )
-                .then(
-                    if (isSmart) {
-                        Modifier
-                            .background(velvetColors.surface, RoundedCornerShape(14.dp))
-                            .background(velvetColors.accent.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                            .border(1.dp, velvetColors.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                    } else if (isCurrent) {
-                        Modifier
-                            .background(velvetColors.raised, RoundedCornerShape(14.dp))
-                            .border(1.dp, velvetColors.rule, RoundedCornerShape(14.dp))
-                    } else {
-                        Modifier.background(velvetColors.surface, RoundedCornerShape(14.dp))
-                    }
-                )
-                .clickable(
-                    enabled = !isCurrent,
-                    onClick = {
-                        if (!isDragging) {
-                            PlayerConnection.jumpToQid(item.qid)
-                        }
-                    },
-                )
-                .semantics {
-                    if (!isCurrent && !isQueueLocked) {
-                        val actions = mutableListOf<CustomAccessibilityAction>()
-                        if (canMoveUp) {
-                            actions.add(
-                                CustomAccessibilityAction("Move up") {
-                                    onMoveUp()
-                                    true
-                                },
-                            )
-                        }
-                        if (canMoveDown) {
-                            actions.add(
-                                CustomAccessibilityAction("Move down") {
-                                    onMoveDown()
-                                    true
-                                },
-                            )
-                        }
-                        if (actions.isNotEmpty()) {
-                            customActions = actions
-                        }
-                    }
-                }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(46.dp)) {
-                    Artwork(item.song.thumb, 46.dp, corner = 14.dp)
-                    if (isSmart) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(16.dp)
-                                .background(velvetColors.accent, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                AppIcons.Sparkles,
-                                contentDescription = "Smart recommendation",
-                                tint = velvetColors.onAccent,
-                                modifier = Modifier.size(10.dp),
-                            )
-                        }
-                    }
-                }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = 14.dp),
-                ) {
-                    Text(
-                        item.song.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (isCurrent) velvetColors.accentText else velvetColors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isSmart) {
-                            Text(
-                                "✨ Recommended • ",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = velvetColors.accentText,
-                            )
-                        }
-                        Text(
-                            if (isCurrent) "Now playing" else item.song.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isCurrent) velvetColors.accentText else if (isSmart) velvetColors.accentText.copy(alpha = 0.85f) else velvetColors.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (!isCurrent && !isQueueLocked) {
-                    if (isSmart) {
-                        var addedToPlaylist by remember(item.qid) { mutableStateOf(false) }
-                        DockButton(
-                            if (addedToPlaylist) Icons.Default.Check else Icons.Default.Add,
-                            "Add to playlist",
-                            tint = if (addedToPlaylist) velvetColors.accentText else velvetColors.accent,
-                        ) {
-                            val currentPid = PlayerConnection.currentPlaylistId
-                            if (currentPid != null) {
-                                VelvetApp.library.addToPlaylist(currentPid, item.song)
-                                addedToPlaylist = true
-                                android.widget.Toast.makeText(context, "Added to current playlist", android.widget.Toast.LENGTH_SHORT).show()
-                            } else {
-                                VelvetApp.library.toggleLike(item.song)
-                                addedToPlaylist = true
-                                android.widget.Toast.makeText(context, "Added to Liked Songs", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            openMenu(
-                                SongMenuRequest(
-                                    song = item.song,
-                                    queueItemId = item.qid,
-                                    onMoveUp = if (canMoveUp) onMoveUp else null,
-                                    onMoveDown = if (canMoveDown) onMoveDown else null,
-                                )
-                            )
-                        },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "Track options",
-                            tint = velvetColors.muted,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    if (isDragEnabled && !isQueueLocked && !isCurrent) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .pointerInput(item.qid) {
-                                    detectDragGestures(
-                                        onDragStart = { onDragStart() },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            onDragDelta(dragAmount.y)
-                                        },
-                                        onDragEnd = { onDragEnd() },
-                                        onDragCancel = { onDragCancel() },
-                                    )
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                AppIcons.DragHandle,
-                                contentDescription = "Hold and drag to reorder",
-                                tint = velvetColors.muted,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-

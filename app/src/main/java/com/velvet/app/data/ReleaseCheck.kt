@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 internal const val UPSTREAM_RELEASES_URL = "https://github.com/Rkjbad50/velvet/releases"
@@ -105,8 +106,34 @@ data class UpdateInfo(
 }
 
 internal object ReleaseCheck {
-    private const val APP_RELEASES_API = "https://api.github.com/repos/Rkjbad50/velvet/releases"
     private const val NEWPIPE_RELEASES_API = "https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest"
+
+    /**
+     * Maps a GitHub releases web page to its REST releases endpoint so a custom
+     * VELVET_RELEASES_URL (BuildConfig.RELEASES_URL) also drives update checks.
+     * A non-GitHub override falls back to UPSTREAM_RELEASES_URL, so the default
+     * endpoint stays identical to the historical hardcoded value.
+     */
+    internal fun releasesApiUrl(webUrl: String = BuildConfig.RELEASES_URL): String {
+        fun fromGitHubWebUrl(candidate: String): String? {
+            if (candidate.isBlank()) return null
+            val uri = runCatching { URI.create(candidate) }.getOrNull() ?: return null
+            val host = uri.host ?: return null
+            if (!host.equals("github.com", ignoreCase = true)) return null
+            val segments = uri.path.trim('/').split('/').filter { it.isNotBlank() }
+            if (segments.size < 2) return null
+            val owner = segments[0]
+            val repo = segments[1].removeSuffix(".git")
+            if (owner.isBlank() || repo.isBlank()) return null
+            return "https://api.github.com/repos/$owner/$repo/releases"
+        }
+
+        return fromGitHubWebUrl(webUrl)
+            ?: fromGitHubWebUrl(UPSTREAM_RELEASES_URL)
+            ?: throw IOException("Releases URL must be a GitHub repository URL")
+    }
+
+    private val appReleasesApi: String get() = releasesApiUrl()
 
     private val json = Json { ignoreUnknownKeys = true }
     private val sha256Regex = Regex("""(?:SHA-?256|sha256)[:\s*`]+([a-fA-F0-9]{64})""", RegexOption.IGNORE_CASE)
@@ -243,7 +270,7 @@ internal object ReleaseCheck {
         var appReleases: List<GitHubRelease> = emptyList()
         try {
             val req = Request.Builder()
-                .url(APP_RELEASES_API)
+                .url(appReleasesApi)
                 .header("Accept", "application/vnd.github+json")
                 .build()
             val call = http.newCall(req)
@@ -309,7 +336,7 @@ internal object ReleaseCheck {
             appReleases.filter { !it.prerelease && !it.tag_name.contains("-alpha", true) && !it.tag_name.contains("-beta", true) && !it.tag_name.contains("-rc", true) }
         }
 
-        val targetRelease = eligibleReleases.firstOrNull() ?: appReleases.firstOrNull()
+        val targetRelease = eligibleReleases.firstOrNull()
 
         // 3. Fetch update.json metadata if published with release
         var updatePayload: UpdatePayload? = null

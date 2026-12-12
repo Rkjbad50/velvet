@@ -9,6 +9,7 @@ import com.velvet.app.data.Song
 import com.velvet.app.data.isPureMusic
 import com.velvet.app.data.isValidVideoId
 import com.velvet.app.ui.NavState
+import com.velvet.app.ui.Navigator
 import com.velvet.app.ui.Route
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -85,6 +86,23 @@ class LogicTest {
         )
         val restored = json.decodeFromString(NavState.serializer(), json.encodeToString(NavState.serializer(), state))
         assertEquals(state, restored)
+    }
+
+    @Test
+    fun utilityRoutesIncludingHistoryAreClearedOnTabSwitchAndBack() {
+        val nav = Navigator()
+        nav.open(Route.History)
+        nav.selectTab(1)
+        nav.selectTab(0)
+        assertNull(nav.current)
+
+        // Back's root fallback must also purge utility routes left on another tab.
+        val restored = Navigator(
+            NavState(stacks = listOf(emptyList(), listOf(Route.History), emptyList())),
+        )
+        restored.back()
+        restored.selectTab(1)
+        assertNull(restored.current)
     }
 
     // ---------------------------------------------------------------- bounded cache

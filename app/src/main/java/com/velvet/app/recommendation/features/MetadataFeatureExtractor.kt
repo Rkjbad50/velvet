@@ -34,17 +34,49 @@ class MetadataFeatureExtractor(
         val titleLow = song.title.lowercase(Locale.ROOT)
         val artistNorm = normalizePrimaryArtist(song.artist)
         val albumNorm = (parsed.movie ?: song.album)?.lowercase(Locale.ROOT).orEmpty()
-        val titleAlbumText = "$titleLow ${parsed.cleanTitle} $albumNorm"
+        val descriptionLow = song.releaseDescriptionHint.orEmpty().lowercase(Locale.ROOT)
+        // One title source: raw script plus its transliteration, not two independent votes.
+        val titleEvidenceText = "$titleLow ${parsed.cleanTitle}"
+        val titleAlbumText = "$titleEvidenceText $albumNorm"
         val combinedText = "$titleAlbumText $artistNorm"
+        val provenance = mutableMapOf<String, String>()
+        provenance["release_audio"] = identity.releaseClassification.reasonCode
+
+        fun collectEvidence(
+            target: MutableMap<String, Double>,
+            text: String,
+            aliases: Map<String, Set<String>>,
+            weight: Double,
+        ) {
+            aliases.forEach { (canonical, terms) ->
+                if (containsToken(text, terms)) {
+                    target[canonical] = (target[canonical] ?: 0.0) + weight
+                }
+            }
+        }
+
+        // Evidence signals are additive across independent fields; one weak field never becomes verified.
+        val devotionalFormatIds = linkedMapOf<String, Double>()
+        val deityIds = linkedMapOf<String, Double>()
+        val formatTokens = GenreOntology.devotionalFormatTokens()
+        val deityTokens = GenreOntology.deityTokenAliases()
+        collectEvidence(devotionalFormatIds, titleEvidenceText, formatTokens, FORMAT_TITLE_WEIGHT)
+        collectEvidence(devotionalFormatIds, albumNorm, formatTokens, FORMAT_ALBUM_WEIGHT)
+        collectEvidence(devotionalFormatIds, descriptionLow, formatTokens, FORMAT_DESCRIPTION_WEIGHT)
+        collectEvidence(deityIds, titleEvidenceText, deityTokens, DEITY_TITLE_WEIGHT)
+        collectEvidence(deityIds, albumNorm, deityTokens, DEITY_ALBUM_WEIGHT)
+        collectEvidence(deityIds, descriptionLow, deityTokens, DEITY_DESCRIPTION_WEIGHT)
+        collectEvidence(deityIds, artistNorm, deityTokens, DEITY_ARTIST_WEIGHT)
+        val cappedFormatIds = devotionalFormatIds.mapValues { it.value.coerceAtMost(0.95) }
+        val cappedDeityIds = deityIds.mapValues { it.value.coerceAtMost(0.95) }
+        if (cappedDeityIds.isNotEmpty()) provenance["deity"] = "independent_text_signals"
+        if (cappedFormatIds.isNotEmpty()) provenance["devotional_format"] = "independent_text_signals"
 
         val hasExplicitTitleDevotional = containsToken(
             titleAlbumText,
             listOf("chalisa", "aarti", "arti", "mantra", "stotra", "stotram", "ashtakam", "suktam", "kavach", "jaap", "bhajan", "kirtan", "keertan", "amritwani", "vandana", "bhakti", "devotional") + DEVOTIONAL_DEITY_TERMS,
         )
         val hasExplicitSecularTitleTone = !hasExplicitTitleDevotional && containsToken(titleAlbumText, PARTY_MOOD_TERMS)
-
-        val provenance = mutableMapOf<String, String>()
-        provenance["release_audio"] = identity.releaseClassification.reasonCode
 
         // 1. MusicType (semantic form, confidence-weighted)
         val musicTypes = linkedMapOf<MusicType, Double>()
@@ -125,6 +157,9 @@ class MetadataFeatureExtractor(
             if (MusicType.BHAJAN in musicTypes) subgenreIds["bhajan"] = 0.85
             if (MusicType.MANTRA in musicTypes) subgenreIds["mantra"] = 0.90
         }
+        cappedFormatIds.forEach { (format, conf) ->
+            subgenreIds[format] = maxOf(subgenreIds[format] ?: 0.0, conf)
+        }
         if (MusicType.SUFI in musicTypes || MusicType.GHAZAL in musicTypes || MusicType.QAWALI in musicTypes) {
             genreIds[GenreOntology.SUFI_GHAZAL] = 0.86
             if (MusicType.GHAZAL in musicTypes) subgenreIds["ghazal"] = 0.88
@@ -202,6 +237,13 @@ class MetadataFeatureExtractor(
         // 3. Multi-label moods
         val moodIds = linkedMapOf<String, Double>()
         if (GenreOntology.DEVOTIONAL in genreIds) moodIds["devotional_spiritual"] = 0.88
+        if (GenreOntology.DEVOTIONAL in genreIds) {
+            val energySignals = listOf(
+                containsToken(combinedText, DEVOTIONAL_ENERGETIC_TERMS),
+                containsToken(descriptionLow, DEVOTIONAL_ENERGETIC_TERMS),
+            ).count { it }
+            if (energySignals > 0) moodIds["energetic"] = if (energySignals >= 2) 0.78 else 0.55
+        }
         if (GenreOntology.SUFI_GHAZAL in genreIds) moodIds["sufi_mystical"] = 0.85
         if (containsToken(combinedText, SAD_MOOD_TERMS)) moodIds["sad_melancholic"] = 0.82
         if (containsToken(combinedText, PARTY_MOOD_TERMS) || FAST_ARTISTS.any { artistNorm.contains(it) }) {
@@ -315,6 +357,10 @@ class MetadataFeatureExtractor(
         // 5. Era (verified release year separate from remaster year; unknown stays null)
         val verifiedYear = enrichment?.originalReleaseYear?.takeIf { it in 1900..2100 }
         val isRemasterOnly = enrichment?.isRemasterYearOnly == true
+        val albumYearHint = Regex("""\b(19[5-9]\d|20[0-2]\d)\b""")
+            .find("$albumNorm $descriptionLow")
+            ?.value
+            ?.toIntOrNull()
         val (eraYear, eraBucket, eraConf) = when {
             verifiedYear != null && !isRemasterOnly -> {
                 provenance["era"] = "verified_release_year"
@@ -323,6 +369,10 @@ class MetadataFeatureExtractor(
             verifiedYear != null && isRemasterOnly -> {
                 provenance["era"] = "remaster_year_only"
                 Triple(null, null, 0.0)
+            }
+            albumYearHint != null && verifiedYear == null && !isRemasterOnly -> {
+                provenance["era"] = "album_or_description_year"
+                Triple(albumYearHint, yearToEraBucket(albumYearHint), 0.72)
             }
             RETRO_ARTISTS.any { artistNorm.contains(it) } -> {
                 provenance["era"] = "artist_era_prior"
@@ -409,6 +459,8 @@ class MetadataFeatureExtractor(
             durationMs = song.durationSec.takeIf { it > 0L }?.times(1000L),
             genreIds = genreIds,
             subgenreIds = subgenreIds,
+            devotionalFormatIds = cappedFormatIds,
+            deityIds = cappedDeityIds,
             musicTypes = musicTypes,
             moodIds = moodIds,
             languageIds = languageIds,
@@ -468,6 +520,18 @@ class MetadataFeatureExtractor(
     }
 
     companion object {
+        private const val FORMAT_TITLE_WEIGHT = 0.50
+        private const val FORMAT_ALBUM_WEIGHT = 0.35
+        private const val FORMAT_DESCRIPTION_WEIGHT = 0.25
+        private const val DEITY_TITLE_WEIGHT = 0.45
+        private const val DEITY_ALBUM_WEIGHT = 0.35
+        private const val DEITY_DESCRIPTION_WEIGHT = 0.30
+        private const val DEITY_ARTIST_WEIGHT = 0.25
+
+        private val DEVOTIONAL_ENERGETIC_TERMS = setOf(
+            "energetic", "energy", "fast", "dhol", "drum", "dance", "utsav", "uttsav",
+            "jagran", "celebration", "high energy",
+        )
         private val DEVOTIONAL_DEITY_TERMS = setOf(
             "hanuman", "shree", "shri", "ram", "krishna", "radha", "shiv", "shiva", "mahadev",
             "ganesh", "ganpati", "durga", "gayatri", "sai", "mahakaal", "sankatmochan", "sunderkand",

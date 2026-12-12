@@ -168,4 +168,28 @@ class UpdaterTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun verifySigningCertificateFailsClosedOnEmptySignatureLists() {
+        val tempFile = File.createTempFile("velvet-cert-empty", ".tmp")
+        try {
+            val knownSig = byteArrayOf(1, 2, 3)
+            val cases = listOf(
+                emptyList<ByteArray>() to listOf(knownSig),
+                listOf(knownSig) to emptyList(),
+                emptyList<ByteArray>() to emptyList(),
+            )
+            cases.forEachIndexed { index, (installed, apk) ->
+                tempFile.writeText("case $index")
+                try {
+                    AppUpdater.verifySigningCertificate(installed, apk, tempFile)
+                    fail("Expected CertificateMismatchException for empty signature list (case $index)")
+                } catch (_: CertificateMismatchException) {
+                    assertFalse("Unverifiable APK must be deleted (case $index)", tempFile.exists())
+                }
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
 }

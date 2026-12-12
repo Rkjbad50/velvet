@@ -58,7 +58,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -101,6 +100,8 @@ import com.velvet.app.data.LoadResult
 import com.velvet.app.data.YouTube
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -109,11 +110,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        configurePreferredRefreshRate()
         setContent {
-            val data by VelvetApp.library.data.collectAsStateWithLifecycle()
-            val dark = data.isDarkTheme
-            SideEffect {
+            val library = VelvetApp.library
+            val initialDark = remember(library) { library.data.value.isDarkTheme }
+            val dark by remember(library) {
+                library.data.map { it.isDarkTheme }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = initialDark)
+            LaunchedEffect(dark) {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
@@ -136,27 +139,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        configurePreferredRefreshRate()
         PlayerConnection.onForeground()
         AppUpdater.checkInstallResult(this) { message ->
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    /** Request the highest supported panel refresh rate (90/120Hz+) without altering screen resolution. */
-    private fun configurePreferredRefreshRate() {
-        runCatching {
-            val currentDisplay = display ?: return
-            val active = currentDisplay.mode ?: return
-            val bestMode = currentDisplay.supportedModes
-                .filter { it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight }
-                .maxByOrNull { it.refreshRate }
-                ?: currentDisplay.supportedModes.maxByOrNull { it.refreshRate }
-            if (bestMode != null && bestMode.modeId != window.attributes.preferredDisplayModeId) {
-                window.attributes = window.attributes.also { attrs ->
-                    attrs.preferredDisplayModeId = bestMode.modeId
-                }
-            }
         }
     }
 
@@ -210,17 +195,10 @@ private fun AppRoot() {
     val searchVm: SearchViewModel = viewModel(key = "search")
     val context = LocalContext.current
     val hasPlayer = PlayerConnection.current != null
-    // Reserve the actual dock height or active IME height monotonically without spring bounce.
-    var dockHeight by remember { mutableStateOf(0.dp) }
-    val density = LocalDensity.current
-    val imeBottom = WindowInsets.ime.getBottom(density)
-    val navBottom = WindowInsets.navigationBars.getBottom(density)
-    val bottomRoom = resolveRootContentBottomPadding(
-        dockHeight = dockHeight,
-        imeBottomPx = imeBottom,
-        navBottomPx = navBottom,
-        densityPxPerDp = density.density,
-    )
+    // Apply dock/IME bottom room purely during the layout pass so IME animations never recompose AppRoot.
+    var dockHeightPx by remember { mutableIntStateOf(0) }
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
 
     // tell the user once if their library file had to be recovered
     LaunchedEffect(Unit) {
@@ -247,7 +225,7 @@ private fun AppRoot() {
     }
 
     val originRegistry = remember { OriginRegistry() }
-    SideEffect { nav.originProvider = originRegistry::consumeBestOrigin }
+    LaunchedEffect(nav, originRegistry) { nav.originProvider = originRegistry::consumeBestOrigin }
 
     BackHandler(enabled = nav.canGoBack) { nav.back() }
 
@@ -258,8 +236,10 @@ private fun AppRoot() {
         LocalSongMenu provides { menu = it },
         LocalContentColor provides velvetColors.text,
     ) {
-        val libraryData by VelvetApp.library.data.collectAsStateWithLifecycle()
-        val onboardingVisible = !libraryData.onboardingCompleted
+        val initialOnboardingVisible = remember { !VelvetApp.library.data.value.onboardingCompleted }
+        val onboardingVisible by remember {
+            VelvetApp.library.data.map { !it.onboardingCompleted }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = initialOnboardingVisible)
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
         val isPlayerOpen = nav.nowPlayingOpen && hasPlayer
@@ -345,7 +325,18 @@ private fun AppRoot() {
                     }
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(bottom = nonNegativeDpPadding(bottomRoom)),
+                    .layout { measurable, constraints ->
+                        val imeAboveNavPx = (imeInsets.getBottom(this) - navInsets.getBottom(this)).coerceAtLeast(0)
+                        val bottomPadPx = maxOf(dockHeightPx, imeAboveNavPx).coerceIn(0, constraints.maxHeight)
+                        val childConstraints = constraints.copy(
+                            minHeight = (constraints.minHeight - bottomPadPx).coerceAtLeast(0),
+                            maxHeight = (constraints.maxHeight - bottomPadPx).coerceAtLeast(0),
+                        )
+                        val placeable = measurable.measure(childConstraints)
+                        layout(placeable.width, (placeable.height + bottomPadPx).coerceAtMost(constraints.maxHeight)) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    },
             ) {
                 PlayerConnection.brokenStreamingBanner?.let { bannerText ->
                     Surface(
@@ -413,7 +404,7 @@ private fun AppRoot() {
                     .navigationBarsPadding(),
             ) {
                 Column(
-                    Modifier.onSizeChanged { size -> dockHeight = with(density) { size.height.toDp() } },
+                    Modifier.onSizeChanged { size -> dockHeightPx = size.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     MiniPlayer(
@@ -438,6 +429,7 @@ private fun AppRoot() {
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .absorbUnhandledMainPointers(isPlayerOpen)
                         .graphicsLayer { alpha = computePlayerSpec().scrimAlpha }
                         .background(Color.Black),
                 )
@@ -445,7 +437,6 @@ private fun AppRoot() {
                     Modifier
                         .fillMaxSize()
                         .focusGroup()
-                        .consumeBackgroundPointers(isPlayerOpen)
                         .graphicsLayer {
                             val playerSpec = computePlayerSpec()
                             translationX = playerSpec.translationX
@@ -486,24 +477,30 @@ private fun AppRoot() {
                 enter = VelvetMotion.modalFadeEnter(),
                 exit = VelvetMotion.modalFadeExit(),
             ) {
-                OnboardingSurveyScreen(
-                    initialData = libraryData,
-                    onAnalyzeStart = { languages, artists, genres ->
-                        homeVm.refreshForTaste(
-                            libraryData.copy(
-                                musicLanguages = languages,
-                                preferredArtists = artists.map { it.name },
-                                preferredGenres = genres,
-                                onboardingCompleted = true,
-                            ),
-                            forceRefresh = true,
-                        )
-                    },
-                    onComplete = { languages, artists, genres ->
-                        VelvetApp.library.completeOnboarding(languages, artists, genres)
-                        homeVm.refreshAfterOnboarding()
-                    },
-                )
+                val onboardingInitialData = remember { VelvetApp.library.data.value }
+                Box(Modifier.fillMaxSize()) {
+                    if (onboardingVisible) {
+                        Box(Modifier.fillMaxSize().absorbUnhandledMainPointers(true))
+                    }
+                    OnboardingSurveyScreen(
+                        initialData = onboardingInitialData,
+                        onAnalyzeStart = { languages, artists, genres ->
+                            homeVm.refreshForTaste(
+                                VelvetApp.library.data.value.copy(
+                                    musicLanguages = languages,
+                                    preferredArtists = artists.map { it.name },
+                                    preferredGenres = genres,
+                                    onboardingCompleted = true,
+                                ),
+                                forceRefresh = true,
+                            )
+                        },
+                        onComplete = { languages, artists, genres ->
+                            VelvetApp.library.completeOnboarding(languages, artists, genres)
+                            homeVm.refreshAfterOnboarding()
+                        },
+                    )
+                }
             }
         }
 
@@ -552,8 +549,11 @@ private fun RouteOverlayHost(
                 item.isExiting = true
                 item.job?.cancel()
                 item.job = scope.launch {
-                    item.anim.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
-                    displayed.removeAll { it.entry.uid == item.entry.uid }
+                    try {
+                        item.anim.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
+                    } finally {
+                        displayed.removeAll { it.entry.uid == item.entry.uid }
+                    }
                 }
             }
         }
@@ -591,7 +591,6 @@ private fun RouteOverlayHost(
             Modifier
                 .fillMaxSize()
                 .focusProperties { canFocus = rootFocusAllowed }
-                .consumeBackgroundPointers(!rootFocusAllowed)
                 .graphicsLayer {
                     val topActiveProgress = displayed.lastOrNull()?.anim?.value ?: 0f
                     val depthScale = 1f - 0.03f * topActiveProgress.coerceIn(0f, 1f)
@@ -608,16 +607,19 @@ private fun RouteOverlayHost(
         }
 
         displayed.forEachIndexed { index, item ->
-            val coveredByAbove by remember(index, displayed.size) {
-                derivedStateOf {
-                    (index + 1 until displayed.size).any { aboveIdx ->
-                        val above = displayed.getOrNull(aboveIdx)
-                        above != null && !above.isExiting && above.anim.value >= 0.995f
+            key(item.entry.uid) {
+                val coveredByAbove by remember(item.entry.uid, index, displayed.size) {
+                    derivedStateOf {
+                        (index + 1 until displayed.size).any { aboveIdx ->
+                            val above = displayed.getOrNull(aboveIdx)
+                            above != null && !above.isExiting && above.anim.value >= 0.995f
+                        }
                     }
                 }
-            }
-            val entryInteractive = !item.isExiting && !coveredByAbove && !isPlayerOpen && !onboardingVisible
-            key(item.entry.uid) {
+                val entryInteractive = !item.isExiting && !coveredByAbove && !isPlayerOpen && !onboardingVisible
+                if (!item.isExiting && !coveredByAbove) {
+                    Box(Modifier.fillMaxSize().absorbUnhandledMainPointers(true))
+                }
                 OriginTransformBox(
                     origin = item.entry.origin,
                     progressProvider = { item.anim.value },
@@ -628,8 +630,7 @@ private fun RouteOverlayHost(
                         .fillMaxSize()
                         .focusGroup()
                         .focusProperties { canFocus = entryInteractive }
-                        .graphicsLayer { alpha = if (coveredByAbove) 0f else 1f }
-                        .consumeBackgroundPointers(!item.isExiting),
+                        .graphicsLayer { alpha = if (coveredByAbove) 0f else 1f },
                 ) {
                     RenderDetailRoute(item.entry.route, nav)
                 }
@@ -786,7 +787,7 @@ private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-private fun Modifier.consumeBackgroundPointers(enabled: Boolean): Modifier =
+private fun Modifier.absorbUnhandledMainPointers(enabled: Boolean): Modifier =
     if (!enabled) {
         this
     } else {

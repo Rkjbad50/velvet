@@ -1030,11 +1030,12 @@ class EventRecorder(
 
         val completed = isNaturalCompletion ||
             (ratio != null && ratio >= COMPLETED_RATIO_THRESHOLD) ||
-            (dur > 0L && reportedPosMs > 0L && (dur - reportedPosMs) < 5_000L)
+            (dur > 0L && reportedPosMs > 0L && (dur - reportedPosMs) <= COMPLETED_FINAL_WINDOW_MS)
 
         val eventType = when {
             completed -> RecommendationEventType.TRACK_COMPLETED
-            effectivePlayed < EARLY_SKIP_THRESHOLD_MS -> RecommendationEventType.TRACK_SKIPPED_EARLY
+            effectivePlayed < EARLY_SKIP_THRESHOLD_MS && (ratio == null || ratio < EARLY_SKIP_MAX_RATIO) ->
+                RecommendationEventType.TRACK_SKIPPED_EARLY
             else -> RecommendationEventType.TRACK_SKIPPED_LATE
         }
 
@@ -1143,9 +1144,11 @@ class EventRecorder(
 
     companion object {
         const val BASELINE_MODEL_VERSION = "v2.7.5-heuristic-baseline"
-        const val EARLY_SKIP_THRESHOLD_MS = 30_000L
+        const val EARLY_SKIP_THRESHOLD_MS = 18_000L
+        const val EARLY_SKIP_MAX_RATIO = 0.25
         const val MEANINGFUL_LISTEN_MS = 30_000L
-        const val COMPLETED_RATIO_THRESHOLD = 0.85
+        const val COMPLETED_RATIO_THRESHOLD = 0.70
+        const val COMPLETED_FINAL_WINDOW_MS = 15_000L
 
         const val TRANSITION_AUTO = "AUTO"
         const val TRANSITION_REPEAT = "REPEAT"

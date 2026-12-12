@@ -2,6 +2,7 @@ package com.velvet.app.playback
 
 import android.content.Context
 import com.velvet.app.data.Song
+import com.velvet.app.recommendation.model.SessionContract
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +27,12 @@ data class PersistedPlaybackState(
     val history: List<Song> = emptyList(),
     val sourceList: List<Song> = emptyList(),
     val playlistId: String? = null,
+    val contextTitle: String? = null,
+    val contextType: String? = null,
     val isRadio: Boolean = false,
     val isArtistRadio: Boolean = false,
     val radioSeedSong: Song? = null,
+    val sessionContract: SessionContract? = null,
     val shuffleMode: ShuffleMode = ShuffleMode.OFF,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val savedAt: Long = System.currentTimeMillis(),
@@ -112,6 +116,7 @@ object PlaybackStateManager {
         isRadio: Boolean = false,
         isArtistRadio: Boolean = false,
         radioSeedSong: Song? = null,
+        sessionContract: SessionContract? = null,
         shuffleMode: ShuffleMode = ShuffleMode.OFF,
         repeatMode: RepeatMode = RepeatMode.OFF,
     ) {
@@ -127,6 +132,7 @@ object PlaybackStateManager {
             isRadio = isRadio,
             isArtistRadio = isArtistRadio,
             radioSeedSong = radioSeedSong,
+            sessionContract = sessionContract,
             shuffleMode = shuffleMode,
             repeatMode = repeatMode,
         )
@@ -143,7 +149,6 @@ object PlaybackStateManager {
                 FileOutputStream(tmp).use { fos ->
                     fos.write(text.toByteArray(Charsets.UTF_8))
                     fos.flush()
-                    runCatching { fos.fd.sync() }
                 }
                 if (!tmp.renameTo(file)) {
                     tmp.copyTo(file, overwrite = true)

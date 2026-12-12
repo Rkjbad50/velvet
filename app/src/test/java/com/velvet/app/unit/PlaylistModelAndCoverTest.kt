@@ -7,6 +7,7 @@ import com.velvet.app.data.LibraryData
 import com.velvet.app.data.LibraryStore
 import com.velvet.app.data.LoadResult
 import com.velvet.app.data.Playlist
+import com.velvet.app.data.isValidCoverRef
 import com.velvet.app.data.PlaylistCoverManager
 import com.velvet.app.data.PlaylistEntry
 import com.velvet.app.data.Song
@@ -152,6 +153,43 @@ class PlaylistModelAndCoverTest {
 
         library.deletePlaylist(plId)
         assertFalse("Custom cover file must be deleted when playlist is deleted", customFile3.exists())
+    }
+
+    @Test
+    fun restoredCoverRefWithPathTraversalIsRejectedBeforeFileDeletion() {
+        val rootDir = tmp.root
+        val library = Library(rootDir)
+        val outside = File(rootDir, "keep-me.txt").apply { writeText("do not delete") }
+        val incoming = LibraryData(
+            playlists = listOf(
+                Playlist(
+                    id = "crafted",
+                    name = "Crafted",
+                    songs = listOf(testSong),
+                    coverMode = CoverMode.CUSTOM_IMAGE,
+                    coverRef = "../keep-me.txt",
+                    customCover = "file://${outside.absolutePath}",
+                    updatedAt = Long.MAX_VALUE,
+                )
+            )
+        )
+
+        library.restore(incoming)
+        val restored = library.data.value.playlists.single { it.id == "crafted" }
+        assertEquals(CoverMode.AUTO, restored.coverMode)
+        assertNull(restored.coverRef)
+        assertNull(restored.customCover)
+
+        library.deletePlaylist(restored.id)
+        library.deleteCoverFile("../keep-me.txt")
+        library.deleteCoverFile("..")
+        library.deleteCoverFile("subdir/cover.jpg")
+        assertTrue("a crafted ref must never delete a file outside covers/", outside.exists())
+
+        assertFalse(isValidCoverRef("../keep-me.txt"))
+        assertFalse(isValidCoverRef(".."))
+        assertFalse(isValidCoverRef("subdir/cover.jpg"))
+        assertTrue(isValidCoverRef("cover.jpg"))
     }
 
     @Test

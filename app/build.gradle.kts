@@ -1,7 +1,7 @@
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
-import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -22,21 +22,16 @@ val compileSdkVer = libs.findVersion("compileSdk").get().requiredVersion.toInt()
 val minSdkVer = libs.findVersion("minSdk").get().requiredVersion.toInt()
 val targetSdkVer = libs.findVersion("targetSdk").get().requiredVersion.toInt()
 
-val gitCommit = try {
-    val stdout = ByteArrayOutputStream()
-    exec {
+val gitCommit = runCatching {
+    providers.exec {
         commandLine("git", "rev-parse", "--short", "HEAD")
-        standardOutput = stdout
-    }
-    stdout.toString().trim().ifBlank { "f897992" }
-} catch (_: Exception) {
-    "f897992"
-}
+    }.standardOutput.asText.get().trim()
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "f897992"
 val buildTime = Instant.now().toString()
 
 // CI passes the build number so every build installs as an update over the previous one.
-val buildNumber = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 220
-val upstreamBuildNumber = System.getenv("VELVET_UPSTREAM_BUILD")?.toIntOrNull() ?: 220
+val buildNumber = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 230
+val upstreamBuildNumber = System.getenv("VELVET_UPSTREAM_BUILD")?.toIntOrNull() ?: 230
 val keystorePath: String? = System.getenv("VELVET_KEYSTORE")
 val releaseUrl = System.getenv("VELVET_RELEASES_URL")
     ?: System.getenv("GITHUB_REPOSITORY")?.let { "https://github.com/$it/releases/latest" }
@@ -51,7 +46,7 @@ android {
         minSdk = minSdkVer
         targetSdk = targetSdkVer
         versionCode = buildNumber
-        versionName = "1.2"
+        versionName = "1.3"
         buildConfigField("int", "UPSTREAM_BUILD_NUMBER", upstreamBuildNumber.toString())
         buildConfigField("String", "RELEASES_URL", "\"${releaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
@@ -67,13 +62,24 @@ android {
     }
 
     val localKeystore = rootProject.file("keystore/velvet.jks")
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = Properties().apply {
+        if (keystorePropsFile.exists()) {
+            keystorePropsFile.inputStream().use { load(it) }
+        }
+    }
+    val hasLocalKeystoreConfig = localKeystore.exists() &&
+        (keystoreProps.getProperty("storePassword") != null || System.getenv("VELVET_KEYSTORE_PASSWORD") != null)
     signingConfigs {
         create("release") {
-            if (localKeystore.exists()) {
+            if (hasLocalKeystoreConfig) {
                 storeFile = localKeystore
-                storePassword = System.getenv("VELVET_KEYSTORE_PASSWORD") ?: "velvetapp"
-                keyAlias = System.getenv("VELVET_KEY_ALIAS") ?: "velvet"
-                keyPassword = System.getenv("VELVET_KEY_PASSWORD") ?: "velvetapp"
+                storePassword = System.getenv("VELVET_KEYSTORE_PASSWORD")
+                    ?: keystoreProps.getProperty("storePassword")
+                keyAlias = System.getenv("VELVET_KEY_ALIAS")
+                    ?: keystoreProps.getProperty("keyAlias")
+                keyPassword = System.getenv("VELVET_KEY_PASSWORD")
+                    ?: keystoreProps.getProperty("keyPassword")
             } else if (keystorePath != null) {
                 storeFile = file(keystorePath)
                 storePassword = System.getenv("VELVET_KEYSTORE_PASSWORD")
@@ -89,7 +95,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (localKeystore.exists() || keystorePath != null) {
+            signingConfig = if (hasLocalKeystoreConfig || keystorePath != null) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")

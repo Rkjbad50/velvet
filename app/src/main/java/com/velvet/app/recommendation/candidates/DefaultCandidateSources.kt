@@ -36,10 +36,11 @@ class SeedRelatedCandidateSource(
             val excludedIds = request.request.excludedProviderIds
             val primaryRaw = relatedProvider(primarySeed)
             val primaryUnexcludedCount = primaryRaw.count { it.id !in excludedIds }
-            // Expand across secondary chained session seeds in parallel whenever primary radio is sparse
-            val secondarySongs = if (seeds.size > 1 && primaryUnexcludedCount < 25) {
+            // Expand across secondary chained session seeds in parallel only when primary radio is sparse
+            val secondaryThreshold = if (request.request.mode == RecommendationMode.ARTIST_RADIO) 10 else 20
+            val secondarySongs = if (seeds.size > 1 && primaryUnexcludedCount < secondaryThreshold) {
                 coroutineScope {
-                    seeds.drop(1).map { s -> async { relatedProvider(s) } }.awaitAll().flatten()
+                    seeds.drop(1).take(2).map { s -> async { relatedProvider(s) } }.awaitAll().flatten()
                 }
             } else {
                 emptyList()

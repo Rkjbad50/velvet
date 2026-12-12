@@ -3,6 +3,7 @@ package com.velvet.app.unit
 import com.velvet.app.data.AlbumRef
 import com.velvet.app.data.BackupCodec
 import com.velvet.app.data.LibraryData
+import com.velvet.app.data.ListenEvent
 import com.velvet.app.data.Playlist
 import com.velvet.app.data.PlaylistImport
 import com.velvet.app.data.Song
@@ -104,5 +105,66 @@ class ImportBackupTest {
         assertTrue(PlaylistImport.titlesMatch("Don't Panic", "dont panic"))
         assertTrue(PlaylistImport.titlesMatch("Kesariya (From \"Brahmastra\")", "Kesariya"))
         assertFalse(PlaylistImport.titlesMatch("Yellow", "Fix You"))
+    }
+
+    @Test
+    fun mergeRestoresUserSettingsAndKeepsContentMerge() {
+        val event = ListenEvent(songGroupId = "group-1", videoId = "aaaaaaaaaaa")
+        val incoming = LibraryData(
+            liked = listOf(b),
+            isDarkTheme = false,
+            amoledMode = false,
+            accentColor = "EMBER",
+            fontPreference = "SERIF",
+            seekbarStyle = "RETRO_WAVE",
+            showPulseWave = false,
+            pulseVisualizerStyle = "NEON",
+            developerOptionsUnlocked = true,
+            selfHealingEnabled = false,
+            includePrereleases = true,
+            autoUpdateCheck = false,
+            skipNearDuplicatesInShuffle = false,
+            queueDragReorderEnabled = true,
+            playedGroupIds = listOf("group-1"),
+            listenEvents = listOf(event),
+        )
+        val merged = mergeLibraries(LibraryData(liked = listOf(a)), incoming)
+
+        assertEquals(listOf(a, b), merged.liked)
+        assertFalse(merged.isDarkTheme)
+        assertFalse(merged.amoledMode)
+        assertEquals("EMBER", merged.accentColor)
+        assertEquals("SERIF", merged.fontPreference)
+        assertEquals("RETRO_WAVE", merged.seekbarStyle)
+        assertFalse(merged.showPulseWave)
+        assertEquals("NEON", merged.pulseVisualizerStyle)
+        assertTrue(merged.developerOptionsUnlocked)
+        assertFalse(merged.selfHealingEnabled)
+        assertTrue(merged.includePrereleases)
+        assertFalse(merged.autoUpdateCheck)
+        assertFalse(merged.skipNearDuplicatesInShuffle)
+        assertTrue(merged.queueDragReorderEnabled)
+        assertEquals(listOf("group-1"), merged.playedGroupIds)
+        assertEquals(listOf(event), merged.listenEvents)
+    }
+
+    @Test
+    fun versionTagsAreNotConfidentUnlessRequested() {
+        val remix = Song("ccccccccccc", "Tum Hi Ho (Remix)", "Arijit Singh")
+        val original = Song("ddddddddddd", "Tum Hi Ho", "Arijit Singh")
+        val plain = PlaylistImport.SourceTrack("Tum Hi Ho", "Arijit Singh")
+        val requested = PlaylistImport.SourceTrack("Tum Hi Ho (Remix)", "Arijit Singh")
+
+        assertEquals("tum hi ho remix", PlaylistImport.normalize(remix.title))
+        assertEquals("kesariya", PlaylistImport.normalize("Kesariya (From \"Brahmastra\")"))
+        assertTrue("loose matching still finds the remix", PlaylistImport.titlesMatch(plain.title, remix.title))
+        assertFalse("a remix must not be silently imported as confident", PlaylistImport.isConfidentMatch(plain, remix))
+        assertTrue(PlaylistImport.isConfidentMatch(plain, original))
+        assertTrue("explicitly requested version is confident", PlaylistImport.isConfidentMatch(requested, remix))
+        assertFalse("requested remix must not match the original confidently", PlaylistImport.isConfidentMatch(requested, original))
+        val cover = Song("eeeeeeeeeee", "Tum Hi Ho (Cover)", "Arijit Singh")
+        assertFalse(PlaylistImport.isConfidentMatch(plain, cover))
+        val live = Song("fffffffffff", "Tum Hi Ho (Live at Wembley)", "Arijit Singh")
+        assertFalse(PlaylistImport.isConfidentMatch(plain, live))
     }
 }

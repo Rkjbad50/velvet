@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.velvet.app.playback
 
 import android.media.audiofx.BassBoost

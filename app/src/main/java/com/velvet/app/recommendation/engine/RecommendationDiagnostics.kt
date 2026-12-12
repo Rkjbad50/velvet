@@ -1,5 +1,6 @@
 package com.velvet.app.recommendation.engine
 
+import com.velvet.app.diagnostics.SessionIdentitySummary
 import com.velvet.app.diagnostics.StageFunnelCounts
 import com.velvet.app.recommendation.model.RecommendationMode
 import com.velvet.app.recommendation.model.SourceHealth
@@ -26,6 +27,9 @@ data class RecommendationDiagnostics(
     val recordedAtMillis: Long,
     val totalFunnel: StageFunnelCounts? = null,
     val perGeneratorFunnels: Map<String, StageFunnelCounts> = emptyMap(),
+    val sessionIdentity: SessionIdentitySummary = SessionIdentitySummary(),
+    val acceptedTierCounts: Map<String, Int> = emptyMap(),
+    val sessionRejectReasonCounts: Map<String, Int> = emptyMap(),
 )
 
 class RecommendationDiagnosticsLog(

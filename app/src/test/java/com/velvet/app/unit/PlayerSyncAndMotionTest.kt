@@ -3,7 +3,9 @@ package com.velvet.app.unit
 import androidx.media3.common.Player
 import com.velvet.app.ui.OriginTransformCalculator
 import com.velvet.app.ui.PlaybackControlSync
+import com.velvet.app.ui.QueueSheetAnchor
 import com.velvet.app.ui.SeekbarMath
+import com.velvet.app.ui.queueSheetAnchor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -110,5 +112,19 @@ class PlayerSyncAndMotionTest {
 
         assertTrue(OriginTransformCalculator.windowOpenSpring.dampingRatio >= 0.90f)
         assertTrue(OriginTransformCalculator.windowCloseSpring.dampingRatio >= 0.90f)
+    }
+
+    @Test
+    fun queueSheetSettlesToNearestAnchorWithPredictableFlingTargets() {
+        val peek = 400f
+        val expanded = 900f
+
+        assertEquals(QueueSheetAnchor.Expanded, queueSheetAnchor(800f, 0f, peek, expanded))
+        assertEquals(QueueSheetAnchor.Peek, queueSheetAnchor(500f, 0f, peek, expanded))
+        assertEquals(QueueSheetAnchor.Dismiss, queueSheetAnchor(100f, 0f, peek, expanded))
+
+        assertEquals(QueueSheetAnchor.Expanded, queueSheetAnchor(peek, -500f, peek, expanded))
+        assertEquals(QueueSheetAnchor.Peek, queueSheetAnchor(expanded, 700f, peek, expanded))
+        assertEquals(QueueSheetAnchor.Dismiss, queueSheetAnchor(peek, 700f, peek, expanded))
     }
 }

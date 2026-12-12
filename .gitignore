@@ -12,11 +12,18 @@ captures/
 
 # signing key and its passwords never go to git
 signing/
+keystore/
+keystore.properties
 *.jks
-!keystore/velvet.jks
 *.keystore
 *.p12
+*.pk8
+*.pem
 *.dpapi
+*.apk
+
+# local backup snapshots
+_local_backups/
 
 # scratch reference sources
 .ref/

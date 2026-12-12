@@ -45,6 +45,7 @@ import com.velvet.app.ui.MainActivity
 import com.velvet.app.ui.PlayerConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -70,6 +71,8 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var exo: ExoPlayer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
+    private val audioFxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val requestNumber = AtomicLong()
 
     private var retriedId: String? = null
@@ -78,6 +81,8 @@ class PlaybackService : MediaSessionService() {
     private val healingLadder = PlaybackHealingLadder()
     private var transientRetryJob: Job? = null
     private var playbackGeneration: Long = 0L
+    private var lastCustomLayoutSongId: String? = null
+    private var lastCustomLayoutLiked: Boolean? = null
     private val serviceCheckpointScheduler = PlaybackCheckpointScheduler(
         scope = scope,
         debounceMs = 300L,
@@ -117,7 +122,7 @@ class PlaybackService : MediaSessionService() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             // start after half a second of audio instead of the default 2.5 s
             .setLoadControl(
                 DefaultLoadControl.Builder()
@@ -129,7 +134,9 @@ class PlaybackService : MediaSessionService() {
         player = exo
         onAudioSession(exo.audioSessionId)
         scope.launch {
-            VelvetApp.library.data.map { it.eq }.distinctUntilChanged().collect { AudioFx.apply(it) }
+            VelvetApp.library.data.map { it.eq }.distinctUntilChanged().collect { eq ->
+                audioFxScope.launch { AudioFx.apply(eq) }
+            }
         }
         scope.launch {
             VelvetApp.library.likedIds.collect {
@@ -169,7 +176,8 @@ class PlaybackService : MediaSessionService() {
         transientRetryJob?.cancel()
         transientRetryJob = null
         scope.cancel()
-        AudioFx.release()
+        audioFxScope.cancel()
+        CoroutineScope(Dispatchers.IO).launch { runCatching { AudioFx.release() } }
         SleepTimer.cancel()
         announce(announcedSessionId, open = false)
         player = null
@@ -199,6 +207,7 @@ class PlaybackService : MediaSessionService() {
             isRadio = PlayerConnection.isRadioActive,
             isArtistRadio = PlayerConnection.isArtistRadioActive,
             radioSeedSong = PlayerConnection.radioSeedSong,
+            sessionContract = PlayerConnection.activeSessionContract,
             shuffleMode = reconciled.shuffleMode,
             repeatMode = reconciled.repeatMode,
             removedSongIds = reconciled.removedSongIds,
@@ -212,15 +221,19 @@ class PlaybackService : MediaSessionService() {
         PlaybackStateManager.saveToDirectory(filesDir, snap)
     }
 
-    /** Effects and external equalizers follow the player's real audio session. */
+    /** Effects and external equalizers follow the player's real audio session off the main thread. */
     private fun onAudioSession(sessionId: Int) {
         if (sessionId == announcedSessionId) return
-        announce(announcedSessionId, open = false)
+        val prevSession = announcedSessionId
+        announcedSessionId = sessionId
+        announce(prevSession, open = false)
         if (sessionId != C.AUDIO_SESSION_ID_UNSET) {
             announce(sessionId, open = true)
-            AudioFx.attach(sessionId, VelvetApp.library.data.value.eq)
+            val initialEq = VelvetApp.library.data.value.eq
+            audioFxScope.launch { AudioFx.attach(sessionId, initialEq) }
+        } else {
+            audioFxScope.launch { AudioFx.release() }
         }
-        announcedSessionId = sessionId
     }
 
     // Lets system / third-party equalizers attach to our audio
@@ -261,10 +274,13 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
-    private fun updateLikeButton() {
+    private fun updateLikeButton(force: Boolean = false) {
         val sess = session ?: return
         val currentSong = exo.currentMediaItem?.toSong() ?: return
         val isLiked = currentSong.id in VelvetApp.library.likedIds.value
+        if (!force && lastCustomLayoutSongId == currentSong.id && lastCustomLayoutLiked == isLiked) return
+        lastCustomLayoutSongId = currentSong.id
+        lastCustomLayoutLiked = isLiked
         val likeCommand = SessionCommand(ACTION_TOGGLE_LIKE, android.os.Bundle.EMPTY)
         val likeButton = CommandButton.Builder()
             .setSessionCommand(likeCommand)
@@ -296,7 +312,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPostConnect(mediaSession: MediaSession, controller: MediaSession.ControllerInfo) {
             super.onPostConnect(mediaSession, controller)
-            updateLikeButton()
+            updateLikeButton(force = true)
         }
 
         override fun onCustomCommand(
@@ -318,6 +334,7 @@ class PlaybackService : MediaSessionService() {
             return super.onCustomCommand(mediaSession, controller, customCommand, args)
         }
 
+        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
         override fun onPlayerCommandRequest(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -641,11 +658,17 @@ class PlaybackService : MediaSessionService() {
         private fun reloadQueue(p: ExoPlayer, resume: Boolean) {
             if (p.mediaItemCount == 0) return
             val items = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
-            val index = p.currentMediaItemIndex
-            val position = p.currentPosition
-            p.setMediaItems(items, index, position)
-            p.prepare()
-            p.playWhenReady = resume
+            if (items.isEmpty()) return
+            val rawIndex = p.currentMediaItemIndex
+            val index = if (rawIndex in items.indices) rawIndex else 0
+            val position = if (index == rawIndex) p.currentPosition.coerceAtLeast(0L) else 0L
+            runCatching {
+                p.setMediaItems(items, index, position)
+                p.prepare()
+                p.playWhenReady = resume
+            }.onFailure { err ->
+                DiagnosticsLogger.w("PlaybackService", "reloadQueue failed: ${err.message}")
+            }
         }
     }
 }

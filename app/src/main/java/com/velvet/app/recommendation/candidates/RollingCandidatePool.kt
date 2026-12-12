@@ -3,6 +3,7 @@ package com.velvet.app.recommendation.candidates
 import com.velvet.app.data.Song
 import com.velvet.app.playback.SongIdentity
 import com.velvet.app.playback.normalizePrimaryArtist
+import com.velvet.app.recommendation.identity.GenuineMusicPredicate
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 
 /**
@@ -36,6 +37,7 @@ class RollingCandidatePool(
         }
         for (song in songs) {
             if (song.id.isBlank() || song.title.isBlank()) continue
+            if (!GenuineMusicPredicate.isGenuineMusicSong(song)) continue
             if (song.id in excludedIds || song.id in entries) continue
             val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
             val grpId = SongIdentity.canonicalGroupId(song)

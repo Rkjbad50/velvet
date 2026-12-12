@@ -20,6 +20,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
+import com.velvet.app.data.charts.ChartCountries
 
 /** The file format of a VELVET backup: the library plus a little metadata. */
 @Serializable
@@ -61,9 +62,14 @@ fun mergeLibraries(current: LibraryData, incoming: LibraryData): LibraryData {
         .map { (_, versions) ->
             val newest = versions.maxBy { it.updatedAt }
             val resolvedEnt = newest.resolvedEntries()
+            val safeCoverRef = if (newest.coverMode == CoverMode.CUSTOM_IMAGE) sanitizeCoverRef(newest.coverRef) else newest.coverRef
+            val invalidCustomCover = newest.coverMode == CoverMode.CUSTOM_IMAGE && safeCoverRef == null
             newest.copy(
                 entries = resolvedEnt,
                 songs = if (newest.songs.isNotEmpty()) newest.songs else resolvedEnt.map { it.song },
+                coverRef = safeCoverRef,
+                coverMode = if (invalidCustomCover) CoverMode.AUTO else newest.coverMode,
+                customCover = if (invalidCustomCover) null else newest.customCover,
                 playCount = versions.maxOf { it.playCount },
                 lastPlayedAt = versions.maxOf { it.lastPlayedAt },
             )
@@ -81,6 +87,21 @@ fun mergeLibraries(current: LibraryData, incoming: LibraryData): LibraryData {
         autoLyrics = incoming.autoLyrics,
         autoBackup = incoming.autoBackup,
         eq = incoming.eq,
+        isDarkTheme = incoming.isDarkTheme,
+        amoledMode = incoming.amoledMode,
+        accentColor = incoming.accentColor,
+        fontPreference = incoming.fontPreference,
+        seekbarStyle = incoming.seekbarStyle,
+        showPulseWave = incoming.showPulseWave,
+        pulseVisualizerStyle = incoming.pulseVisualizerStyle,
+        developerOptionsUnlocked = incoming.developerOptionsUnlocked,
+        selfHealingEnabled = incoming.selfHealingEnabled,
+        includePrereleases = incoming.includePrereleases,
+        autoUpdateCheck = incoming.autoUpdateCheck,
+        skipNearDuplicatesInShuffle = incoming.skipNearDuplicatesInShuffle,
+        queueDragReorderEnabled = incoming.queueDragReorderEnabled,
+        playedGroupIds = (current.playedGroupIds + incoming.playedGroupIds).distinct().take(200),
+        listenEvents = (current.listenEvents + incoming.listenEvents).distinct().sortedBy { it.startedAt }.takeLast(20_000),
         musicLanguages = incoming.musicLanguages.ifEmpty { current.musicLanguages },
         onboardingCompleted = current.onboardingCompleted || incoming.onboardingCompleted,
         preferredArtists = union(current.preferredArtists, incoming.preferredArtists) { it.lowercase() },
@@ -89,6 +110,7 @@ fun mergeLibraries(current: LibraryData, incoming: LibraryData): LibraryData {
         shuffleToastShownOnce = current.shuffleToastShownOnce || incoming.shuffleToastShownOnce,
         smartShuffleToastShownOnce = current.smartShuffleToastShownOnce || incoming.smartShuffleToastShownOnce,
         allowMixedLanguagesInAutoplay = incoming.allowMixedLanguagesInAutoplay,
+        country = ChartCountries.normalize(incoming.country, fallback = current.country),
         artistLanguageMap = com.velvet.app.recommendation.vibe.ArtistLanguageMap.mergeMaps(
             current.artistLanguageMap,
             incoming.artistLanguageMap,
@@ -117,12 +139,29 @@ class Backups(private val context: Context, private val library: Library) {
 
     init {
         scope.launch {
-            // skip the value loaded at startup; back up a few seconds after changes settle
-            library.data.drop(1).debounce(3_000).collect { data ->
-                // an empty library (fresh install) must never replace a real backup
+            var lastBackupDigest: String? = null
+            // skip the value loaded at startup; coalesce library edits and avoid MediaStore storms on play ticks
+            library.data.drop(1).debounce(30_000).collect { data ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && data.autoBackup && !data.isEmptyLibrary()) {
-                    runCatching { writeToDownloads(BackupCodec.encode(data)) }.onSuccess {
-                        _lastBackupAt.value = System.currentTimeMillis()
+                    val digest = buildString {
+                        append(data.liked.size).append('|')
+                        append(data.playlists.size).append(':').append(data.playlists.sumOf { it.songs.size }).append('|')
+                        append(data.albums.size).append(':').append(data.artists.size).append('|')
+                        append(data.musicLanguages.joinToString(",")).append('|')
+                        append(data.eq.hashCode()).append('|').append(data.onboardingCompleted).append('|')
+                        append(data.isDarkTheme).append(':').append(data.accentColor).append(':')
+                        append(data.fontPreference).append(':').append(data.seekbarStyle).append(':')
+                        append(data.showPulseWave).append(':').append(data.pulseVisualizerStyle).append(':')
+                        append(data.country).append(':').append(data.autoplay).append(':')
+                        append(data.allowMixedLanguagesInAutoplay).append(':').append(data.selfHealingEnabled).append(':')
+                        append(data.dataSaver).append(':').append(data.autoLyrics).append(':')
+                        append(data.autoUpdateCheck).append(':').append(data.autoBackup)
+                    }
+                    if (digest != lastBackupDigest) {
+                        runCatching { writeToDownloads(BackupCodec.encode(data)) }.onSuccess {
+                            lastBackupDigest = digest
+                            _lastBackupAt.value = System.currentTimeMillis()
+                        }
                     }
                 }
             }

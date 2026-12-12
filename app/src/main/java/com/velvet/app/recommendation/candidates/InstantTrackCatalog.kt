@@ -5,6 +5,7 @@ import com.velvet.app.playback.SongIdentity
 import com.velvet.app.playback.normalizePrimaryArtist
 import com.velvet.app.recommendation.features.GenreOntology
 import com.velvet.app.recommendation.features.TrackFeatureRepository
+import com.velvet.app.recommendation.identity.GenuineMusicPredicate
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.CandidateSourceStatus
 import com.velvet.app.recommendation.model.MusicType
@@ -31,6 +32,7 @@ object InstantTrackCatalog {
         if (songs.isEmpty()) return
         for (song in songs) {
             if (song.id.isBlank() || song.title.isBlank()) continue
+            if (!GenuineMusicPredicate.isGenuineMusicSong(song)) continue
             val cls = RecordingIdentityResolver.resolve(song).releaseClassification
             if (!cls.isVerifiedOriginalAudio) continue
             pool[song.id] = song

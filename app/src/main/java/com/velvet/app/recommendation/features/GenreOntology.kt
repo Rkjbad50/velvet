@@ -22,12 +22,29 @@ object GenreOntology {
     const val EDM = "edm"
     const val LOFI_CHILL = "lofi_chill"
 
+    const val FORMAT_BHAJAN = "bhajan"
+    const val FORMAT_AARTI = "aarti"
+    const val FORMAT_MANTRA = "mantra"
+    const val FORMAT_CHALISA = "chalisa"
+    const val FORMAT_KIRTAN = "kirtan"
+    const val FORMAT_STOTRA = "stotra"
+
+    val DEVOTIONAL_FORMATS = setOf(
+        FORMAT_BHAJAN,
+        FORMAT_AARTI,
+        FORMAT_MANTRA,
+        FORMAT_CHALISA,
+        FORMAT_KIRTAN,
+        FORMAT_STOTRA,
+    )
+
     private val subgenreToParent = mapOf(
         "bhajan" to DEVOTIONAL,
         "aarti" to DEVOTIONAL,
         "chalisa" to DEVOTIONAL,
         "mantra" to DEVOTIONAL,
         "kirtan" to DEVOTIONAL,
+        "stotra" to DEVOTIONAL,
         "sufi" to SUFI_GHAZAL,
         "ghazal" to SUFI_GHAZAL,
         "qawwali" to SUFI_GHAZAL,
@@ -64,6 +81,10 @@ object GenreOntology {
         "hindi devotional" to DEVOTIONAL,
         "arti" to "aarti",
         "keertan" to "kirtan",
+        "stotram" to FORMAT_STOTRA,
+        "ashtakam" to FORMAT_STOTRA,
+        "ashtak" to FORMAT_STOTRA,
+        "suktam" to FORMAT_STOTRA,
         "qawali" to "qawwali",
         "sufi & ghazal" to SUFI_GHAZAL,
         "hindi film" to BOLLYWOOD,
@@ -96,6 +117,58 @@ object GenreOntology {
         "indian classical" to INDIAN_CLASSICAL,
         "south indian" to SOUTH_INDIAN,
     )
+
+    /**
+     * Evidence-only devotional vocabulary. Tokens are canonicalised, never inferred from
+     * artist popularity or from a generic devotional genre label.
+     */
+    private val devotionalFormatAliases = mapOf(
+        FORMAT_BHAJAN to setOf("bhajan", "bhajans", "भजन", "भजनो"),
+        FORMAT_AARTI to setOf("aarti", "arti", "आरती", "आरति"),
+        FORMAT_MANTRA to setOf("mantra", "mantras", "मंत्र", "मन्त्र", "jaap", "जाप"),
+        FORMAT_CHALISA to setOf("chalisa", "चालीसा", "चालिसा"),
+        FORMAT_KIRTAN to setOf("kirtan", "keertan", "कीर्तन", "कीर्तनम्"),
+        FORMAT_STOTRA to setOf(
+            "stotra", "stotram", "ashtakam", "ashtak", "suktam", "स्तोत्र", "स्तोत्रम्", "अष्टकम", "सूक्तम्",
+        ),
+    )
+
+    private val deityAliases = mapOf(
+        "hanuman" to setOf(
+            "hanuman", "hanumaan", "हनुमान", "श्री हनुमान", "sankatmochan", "संकटमोचन",
+            "sunderkand", "sundarkand", "सुंदरकांड", "सुन्दरकाण्ड",
+        ),
+        "krishna" to setOf(
+            "krishna", "krsna", "कृष्ण", "श्री कृष्ण", "kanha", "कान्हा", "govinda", "गोविंद",
+        ),
+        "shiva" to setOf(
+            "shiva", "shiv", "शिव", "श्री शिव", "mahadev", "महादेव", "mahakaal", "महाकाल",
+        ),
+        "ram" to setOf(
+            "ram", "rama", "राम", "श्री राम", "ramchandra", "रामचंद्र", "रामचन्द्र",
+        ),
+        "durga" to setOf(
+            "durga", "दुर्गा", "श्री दुर्गा", "mata durga", "maa durga",
+        ),
+        "ganesh" to setOf(
+            "ganesh", "ganpati", "गणेश", "गणपति", "श्री गणेश", "श्री गणपति",
+        ),
+    )
+
+    fun canonicalizeDevotionalFormat(raw: String): String? {
+        val norm = raw.trim().lowercase(Locale.ROOT)
+        if (norm in DEVOTIONAL_FORMATS) return norm
+        return devotionalFormatAliases.entries.firstOrNull { (_, aliases) -> norm in aliases }?.key
+    }
+
+    fun deityIdForToken(raw: String): String? {
+        val norm = raw.trim().lowercase(Locale.ROOT)
+        return deityAliases.entries.firstOrNull { (_, aliases) -> norm in aliases }?.key
+    }
+
+    fun devotionalFormatTokens(): Map<String, Set<String>> = devotionalFormatAliases
+
+    fun deityTokenAliases(): Map<String, Set<String>> = deityAliases
 
     fun canonicalize(raw: String): String? {
         val norm = raw.trim().lowercase(Locale.ROOT)

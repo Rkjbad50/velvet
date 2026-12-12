@@ -10,6 +10,7 @@ import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Thread-safe 500-line in-memory ring buffer logger with rolling persistent log file support.
@@ -27,6 +28,9 @@ object DiagnosticsLogger {
 
     private var logDir: File? = null
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+    private val writerExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "velvet-diag-writer").apply { isDaemon = true }
+    }
 
     fun attachLogDirectory(dir: File) {
         synchronized(lock) {
@@ -55,13 +59,30 @@ object DiagnosticsLogger {
             message = sanitized
         )
 
+        val entriesSnapshot: List<LogEntry>
+        val activeLogDir: File?
         synchronized(lock) {
             if (ringBuffer.size >= MAX_CAPACITY) {
                 ringBuffer.removeFirst()
             }
             ringBuffer.addLast(entry)
-            _entries.value = ringBuffer.toList()
-            appendEntryToDiskLocked(entry)
+            entriesSnapshot = ringBuffer.toList()
+            activeLogDir = logDir
+        }
+        _entries.value = entriesSnapshot
+        if (activeLogDir != null) {
+            val onMainThread = runCatching { android.os.Looper.getMainLooper()?.isCurrentThread == true }.getOrDefault(false)
+            if (onMainThread) {
+                writerExecutor.execute {
+                    synchronized(lock) {
+                        appendEntryToDiskLocked(entry)
+                    }
+                }
+            } else {
+                synchronized(lock) {
+                    appendEntryToDiskLocked(entry)
+                }
+            }
         }
 
         runCatching {

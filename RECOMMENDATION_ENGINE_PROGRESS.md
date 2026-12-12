@@ -81,7 +81,7 @@ Existing CI/CD infrastructure in `.github/workflows/build.yml` and `app/build.gr
 3. **Progressive Regression Suite:** Add focused unit/regression tests per phase cleanly into the existing `app:testReleaseUnitTest` runner without inflating build complexity.
 4. **Honest Reporting:** Report any failing or skipped CI checks explicitly; never report a phase complete with failing required checks.
 5. **Signing & Secrets Protection:** Preserve `signingConfigs.release` (`keystore/velvet.jks` fallback + `VELVET_KEYSTORE*` env vars), workflow permissions, and release asset packaging; never print credentials or tokens.
-6. **Version Freeze Compliance:** Keep `versionName = "2.7.5"` unchanged unless explicitly instructed to upgrade for an actual release; internal commits do not bump release version names.
+6. **Version Freeze Compliance:** Keep `versionName = "1.1"` unchanged unless explicitly instructed to upgrade for an actual release; internal commits do not bump release version names.
 7. **Isolated & Reversible History:** Keep phase work on isolated commits/branches with documented rollback points.
 8. **No Unauthorized Releases:** Never trigger tag pushes or GitHub Release publishing automatically without explicit user authorization.
 9. **Continuous Ledger Updates:** Record CI run IDs, workflow changes, build status, test counts, and rollback coordinates in this file after every phase.
@@ -89,6 +89,8 @@ Existing CI/CD infrastructure in `.github/workflows/build.yml` and `app/build.gr
 ---
 
 ## 3. Phase Ledger
+
+> **Historical version note:** `2.7.5` / `2.7.6` references in the phase ledger and the v2.x sections below are past-release records. The current `versionName` is `"1.1"`.
 
 ### Phase 0 — Repository Audit
 - **Status:** Completed (read-only audit reported and approved before Phase 1 coding).
@@ -100,7 +102,7 @@ Existing CI/CD infrastructure in `.github/workflows/build.yml` and `app/build.gr
 ### Phase 1 — Recommendation Event Instrumentation
 - **Status:** **Code & CI Verification Complete** (Awaiting optional physical-device testing / explicit instruction before merge to `main` or start of Phase 2).
 - **Branch / Commit:** `checkpoint/phase-1-events` (`07d8d33`) — `main` untouched at `2e3b362`.
-- **Scope Preserved:** Strictly event schema, local idempotent persistence, legacy migration, playback/UI instrumentation, and tests. Zero changes to `AutoplayPipeline`, `Weights`, `SongIdentity`, `PlayerQueueManager`, `QueueExoAdapter`, `YouTube`, `.github/workflows/build.yml`, or `versionName` (`"2.7.5"`).
+- **Scope Preserved:** Strictly event schema, local idempotent persistence, legacy migration, playback/UI instrumentation, and tests. Zero changes to `AutoplayPipeline`, `Weights`, `SongIdentity`, `PlayerQueueManager`, `QueueExoAdapter`, `YouTube`, `.github/workflows/build.yml`, or `versionName` (historically `"2.7.5"`; current baseline `"1.1"`).
 - **Files Created / Modified:**
   - Created `app/src/main/java/com/velvet/app/recommendation/model/RecommendationEvent.kt`
   - Created `app/src/main/java/com/velvet/app/recommendation/events/RecommendationEventRepository.kt`
@@ -147,7 +149,7 @@ Existing CI/CD infrastructure in `.github/workflows/build.yml` and `app/build.gr
   - Implemented `RecordingIdentityResolver` (`app/src/main/java/com/velvet/app/recommendation/identity/RecordingIdentityResolver.kt`) separating provider items, canonical recordings (distinguishing studio vs live/remix/acoustic/cover), and underlying `MusicalWorkRef` composition IDs (caught and fixed bug where trailing/parenthesized version tags leaked into `workId` during initial CI test run).
   - Introduced confidence-bearing `TrackFeatureRecord` (`AudioFeatureVector`, `MusicType`, `TempoBucket`, `featureSchemaVersion = 1`) in `app/src/main/java/com/velvet/app/recommendation/model/TrackFeatureRecord.kt`.
   - Built controlled `GenreOntology` (`app/src/main/java/com/velvet/app/recommendation/features/GenreOntology.kt`), `MetadataFeatureExtractor` (separating script vs multi-label ISO language, keeping unknown era/BPM explicitly null/zero confidence, preserving Devanagari transliteration for devotional forms), and offline `TrackFeatureRepository` + `MetadataEnrichmentProvider` abstraction (`NoOpMetadataEnrichmentProvider` active with zero live network calls).
-  - Preserved `SongIdentity`, `AutoplayPipeline`, `Weights`, `QueueManager`, `QueueExoAdapter`, `.github/workflows/build.yml`, and `versionName = "2.7.5"` unchanged.
+  - Preserved `SongIdentity`, `AutoplayPipeline`, `Weights`, `QueueManager`, `QueueExoAdapter`, `.github/workflows/build.yml`, and `versionName` unchanged (historically `"2.7.5"`; current baseline `"1.1"`).
 - **Debugging & CI/CD Verification:**
   - **Initial CI Run (`e97aa34`):** Run `45466277066` failed 1 of 258 tests (`Phase2IdentityAndFeaturesTest.identityResolver_separatesWorkVsRecordingVersionsAndPicksVerifiedOriginalAudio`) because `SongIdentity.normalizeTitle()` retained `(Live Performance)` tokens inside `workId`. Fixed in commit `34889bd` by stripping version qualifiers when resolving `MusicalWorkRef.workId` and basing `canonicalRecordingId` on `work.comparisonKey` + `versionSuffix`.
   - **Final Verified CI Run (`34889bd`):** Run `45467172451` on `checkpoint/phase-2-identity`, job `Build & Verify (CI)` (`138705069115`).
@@ -166,7 +168,7 @@ Existing CI/CD infrastructure in `.github/workflows/build.yml` and `app/build.gr
   - Implemented multi-horizon decay & signal weighting in `app/src/main/java/com/velvet/app/recommendation/profile/TasteProfileBuilder.kt`: independent long-term (90d half-life), medium-term (14d), and session (2h) profiles; exposure saturation; automatic `TRACK_REPEATED_AUTOMATICALLY` excluded from preference/novelty/overplay inflation; unconverted `SEARCH_SUBMITTED` isolated to weak short-lived `searchIntent` (promotes only after click + meaningful listen); single early skip produces mild fast-decaying item penalty without banning artists/genres; `>= 2` independent early skips in 14d trigger 30d recording fatigue.
   - Added `recordNotInterested(...)` to `app/src/main/java/com/velvet/app/recommendation/events/EventRecorder.kt` and O(1) `mutationSequence` counter to `app/src/main/java/com/velvet/app/recommendation/events/RecommendationEventRepository.kt`.
   - Built incremental watermarked `DefaultUserProfileRepository` (`app/src/main/java/com/velvet/app/recommendation/profile/UserProfileRepository.kt`), wired into `VelvetApp.kt`, and added `"Reset recommendation profile"` action row in `SettingsScreen.kt` (leaving saved liked songs & playlists untouched).
-  - Preserved `TasteEngine`, `AutoplayPipeline`, `Weights`, `.github/workflows/build.yml`, and `versionName = "2.7.5"` unchanged.
+  - Preserved `TasteEngine`, `AutoplayPipeline`, `Weights`, `.github/workflows/build.yml`, and `versionName` unchanged (historically `"2.7.5"`; current baseline `"1.1"`).
 - **CI/CD Verification:**
   - **Workflow Modified:** None (`.github/workflows/build.yml` preserved intact).
   - **GitHub Actions Run:** `45469084115` on `checkpoint/phase-3-profile` (`82781bf`), job `Build & Verify (CI)` (`138711811750`).
@@ -186,7 +188,7 @@ Existing CI/CD infrastructure in `.github/workflows/build.yml` and `app/build.gr
   - Adapted G1–G7 generators, replaced the empty G5 stub with a live ontology-backed `GenreLanguageNeighbourSource`, added `SearchIntentCandidateSource` (`G13`) and disabled-until-Tier-3 `AudioNeighbourCandidateSource` (`G8`) in `DefaultCandidateSources.kt`.
   - Built context-aware TTL-cached, deadline-bounded parallel `CandidatePoolBuilder.kt` with mode-specific quotas, per-artist pre-rank diversity caps, structured `CancellationException` propagation, and merged provenance tracking (no direct queue mutation).
   - Implemented `DefaultEligibilityPolicy` (`app/src/main/java/com/velvet/app/recommendation/filtering/EligibilityPolicy.kt`) and `DuplicateFilter` (`DuplicateFilter.kt`) enforcing Strict Original Studio Audio Only (`REJECTED_*` and `UNVERIFIED` fail closed with zero padding), content-type duration limits (allowing up to 1200s for long-form devotional/classical), explicit dislikes/fatigue, devotional integrity, and explicit language compatibility.
-  - Preserved `AutoplayPipeline`, `Weights`, `QueueManager`, `QueueExoAdapter`, `.github/workflows/build.yml`, and `versionName = "2.7.5"` unchanged.
+  - Preserved `AutoplayPipeline`, `Weights`, `QueueManager`, `QueueExoAdapter`, `.github/workflows/build.yml`, and `versionName` unchanged (historically `"2.7.5"`; current baseline `"1.1"`).
 - **Debugging & CI/CD Verification:**
   - **Attempt 1 (`e5545ed`):** Run `45470560374` failed test compilation because trailing lambda `{ ... }` bound `clock` instead of `relatedProvider` on `SeedRelatedCandidateSource`. Fixed in `20d2b85`.
   - **Attempt 2 (`20d2b85`):** Run `45471695319` failed 1 of 268 unit tests (`Phase4CandidateAndFilterTest.circuitBreakerTripsAndRecoversAfterCooldownAndCacheRespectsModeKeys`) because `SourceCircuitBreaker.recordResult(CIRCUIT_OPEN)` retained the prior `RATE_LIMITED` `SourceHealth.status` instead of surfacing `CIRCUIT_OPEN`. Fixed cleanly in `334582a`.
@@ -452,3 +454,218 @@ Focused observability-first repair of remaining device queue symptoms (**C1** re
 | **F4** | Upgraded `StreamResolver` + `PlaybackService` to prefetch stream URLs for the next **3** upcoming tracks (`N+1..N+3`) exposed live in `QueueHealthMonitor` + `QueueHealthScreen`, separated `REFILL_STALL` vs `STREAM_RESOLVE_STALL` metrics & logs, added immediate widened second-pass retry after 2 consecutive `< MIN_BATCH` (`15`) refills, and added Developer Options **A0.5 Autoplay Soak Test** (`AutoplaySoakTester`: 60 advances, real engine & network, no audio) (`F4SoakPrefetchAndStallTest`: 4 tests). | `4ad36cd`, `91b30ba`, `96740ce` • CI `46038975029` (green, `velvet-apk`) |
 | **F5** | Updated `docs/CODEBASE.md` and `RECOMMENDATION_ENGINE_PROGRESS.md` for Round 2 (`F0–F4`) and verified clean tree / CI pass before delivery. | Final `F5` push on `main` |
 
+---
+
+## 6. Session-Context-Aware Autoplay Addon (S0–S5, local branch `session-context`)
+
+### 6.1 Requirement
+The current session's musical identity must outrank long-term taste when confidence is high. Devotional sessions must distinguish format (Bhajan/Aarti/Mantra/Chalisa/Kirtan/Stotra) and deity from evidence only; uncertain metadata must never be promoted to a verified tag. Low-confidence sessions keep the pre-existing language/genre-only behaviour. Original studio audio only, recording-level dedupe, queue/session-history/dismissed dedupe, artist spacing, and no Mix Studio work remain absolute invariants.
+
+### 6.2 S0 Read-Only Audit Verdicts (measured before changes)
+- **CONFIRMED — session identity was language/genre only.** `SessionVibe` locked languages, genres, types, moods and coarse era, but had no category/subcategory confidence and no deity/format fields.
+- **CONFIRMED — no devotional deity/format vocabulary.** `TrackFeatureRecord` and `GenreOntology` had no `deityIds` / `devotionalFormatIds`; `Format`/`deity:` tags were fixed-confidence strings, not evidence-derived values.
+- **CONFIRMED — no session category ranking tiers or session-first weight profiles.** Mode weights existed, but long-term taste/artist affinity and session fit had no confidence-gated priority ladder.
+- **CONFIRMED — weak era identity and no session tier in funnel/soak output.** Queue Health showed anchor/genres/mood only; no accepted-song tier or outside-session reject bucket.
+- **CONFIRMED — repeated devotional recording in a long session.** Hanuman Chalisa fixture: one recording repeated `15` cold / `14` warm times despite `26/27` unique accepted tracks.
+- **DISPROVED — session always won.** With low or missing metadata the old path already preserved legacy behaviour; album/description year evidence existed but was not confidence-gated for session identity.
+- **DISPROVED — old stored feature records needed migration.** `featureSchemaVersion = 1` plus defaulted fields kept old JSON loading without a data migration.
+- **DISPROVED — global hard tiers or unrelated-genre mixing.** Hard studio/dedupe gates were already absolute; unrelated genres were suppressed by language/genre/type gates, not by session-tier logic.
+
+**Fixture funnel baseline (S0, cold):** devotional `fetched=55.1 elig=25.0 dedupe=23.6 lang=3.9 genre=2.9 purity=2.9 acc=2.5`; Hindi romantic `fetched=49.0 elig=27.0 dedupe=26.7 lang=26.0 genre=22.0 acc=17.3`. Hanuman Chalisa seed accepted `40/40` devotional slots cold and warm (`5/40` 90s devotional); romantic seed accepted `52/52` Hindi romantic (`80s 1/52`, `90s 12/52` cold / `10/52` warm).
+
+### 6.3 Implementation Per Phase
+| Phase | Commit | Design Delivered |
+|---|---|---|
+| **S1** | `289b7e2` | Added confidence-bearing `SessionIdentity` inside `SessionVibe` (category, subcategory, format, language, era, mood, tempo, deity) with `MIN_SESSION_IDENTITY_CONFIDENCE = 0.60` / `MIN_SESSION_DEITY_CONFIDENCE = 0.70`, recency/completion approximated by decay weights and skip counts, and a `featureProvider` test seam. |
+| **S2** | `c484e39` | Added defaulted `devotionalFormatIds` / `deityIds` maps to `TrackFeatureRecord`; extended `GenreOntology` with Bhajan/Aarti/Mantra/Chalisa/Kirtan/Stotra and controlled deity aliases (Hanuman/Hanumaan/हनुमान etc.); `MetadataFeatureExtractor` now uses independent title/album/description/artist signals with capped confidence and never invents a deity. Album/description year raises era confidence to `0.72`. |
+| **S3** | `c8fa41e` | Added `SessionRankerProfiles` in `ModeRankerConfig.kt` with category-specific weights layered over calibrated mode weights; `CandidateRanker` assigns T1/T2/T3/OUTSIDE tiers, penalises outside identity, records tier in `RankScoreBreakdown`, reduces long-term taste/artist affinity under a confident session, and leaves Artist Radio artist intent unchanged. Widened devotional refill never relaxes a verified session deity. |
+| **S4** | `0ce2947` | Propagated session category/confidence, accepted-tier counts and `outside_session_identity` candidates into `RecommendationDiagnostics`, `RefillFunnelRecord`, Queue Health text and the soak report. No eligibility or hard-rule gate was relaxed; OUTSIDE candidates are shown even when a truly empty in-identity pool must accept one. |
+| **S5** | This docs/report commit | Records requirement, final design, before/after numbers, verification scope, and the owner's device checklist. |
+
+### 6.4 Verification And Numbers After S4
+Final local run: `gradle testReleaseUnitTest` → **BUILD SUCCESSFUL**, **373 tests, 0 failures, 0 errors, 0 skipped** (S0 baseline 364; S1 +4; S2 +4; S3 +3; S4 +2).
+
+Key new/updated test names:
+- `SessionContextIdentityTest`: seed-derived category/deity confidence and Hanuman identity from S2 feature maps.
+- `SessionContextFeatureEvidenceTest`: Hanuman + Chalisa independent evidence, weak single token stays unverified, no invented deity, Devanagari/Stotra aliases, album-year era, old stored record load.
+- `SessionContextRankingTest`: devotional session beats heavy non-devotional taste with deity purity, low-confidence legacy fallback, same-era retro outranks far era.
+- `SessionContextDiagnosticsTest`: Queue Health category/confidence/tier/outside-reject lines; soak averages carry identity and tier counts.
+- Updated `F0RealYtmFunnelEvidenceTest`: real YTM devotional funnels must expose locked session category, accepted tiers and outside-identity candidates.
+- Updated `F4SoakPrefetchAndStallTest`: soak copy text must include the session identity section.
+- Existing hard-rule suites (`GoldenAcceptanceSuiteTest`, `Phase4CandidateAndFilterTest`, `Phase7EngineAndQueueTest`, `F1RemovedTrackShufflePersistenceTest`) stayed green unchanged.
+
+**F0 funnel after S4 (cold, same five real YTM fixtures):**
+- devotional: `fetched=67.0 elig=24.9 dedupe=23.6 lang=3.8 genre=2.8 purity=2.8 acc=2.6`; warm `fetched=60.6 elig=25.1 dedupe=23.8 lang=4.1 genre=3.1 purity=3.1 acc=2.8`.
+- Hindi 90s: `fetched=49.0 elig=27.0 dedupe=26.7 lang=26.0 genre=22.0 purity=22.0 acc=17.3`; warm `fetched=58.3 elig=29.0 dedupe=28.7 lang=28.0 genre=24.0 purity=24.0 acc=17.3`.
+
+Interpretation: the Hindi funnel is unchanged (no regression for the accepted baseline). The devotional funnel intentionally narrows earlier (`lang`/`genre`/`purity` after S3 tier gating) while accepted volume stays ~2.5–2.8 per refill; fixture pools are small, so OUTSIDE-tier candidates are visible in diagnostics and can only be accepted when the in-identity pool is empty. Recording-level composition dedupe and artist spacing remain enforced.
+
+### 6.5 Verification Scope
+- **PROVEN locally:** all JVM unit tests above, 5 real YTM `/next` + `cont1` fixture pairs, confidence/tier/dedupe/hard-rule assertions, old stored `TrackFeatureRecord` JSON load, release unit-test compilation.
+- **PHONE-ONLY:** actual 30-song feel, 120Hz smoothness, live YouTube Music network behaviour, background lock-screen playback, and whether the accepted OUTSIDE fallbacks feel right on a real device. Unit tests cannot prove device feel.
+- **Local-only status:** branch `session-context`; no push, tag, release, remote change or GitHub interaction. The owner's word `SYNC` is required before any GitHub action.
+
+### 6.6 Owner Device Checklist
+1. Start an energetic Hanuman bhajan: the next 30 songs are Hanuman bhajans of similar feel; no slow mantra, no other deity, no film song.
+2. Start an 80s Hindi romantic song: mostly 80s Hindi romantic; a few 70s/90s; no unrelated genre.
+3. Start a Krishna bhajan, then a Shiva aarti: each session follows its own identity.
+4. With heavy Bollywood history, start a classical or devotional song: the session stays classical/devotional.
+5. Developer options → Queue Health: copy text showing session category, confidence and each accepted tier; send it if anything feels wrong.
+6. Developer options → Autoplay Soak Test: copy the report containing the `--- SESSION IDENTITY ---` section.
+
+---
+
+## 7. Devotional Composition-Family Variety (addendum A0–A3, local branch `session-context`)
+
+### 7.1 Owner observation
+Starting **Hanuman Chalisa** produced `5–6` Chalisa renditions from different creators in one Autoplay queue. Expected Spotify-like behaviour: one canonical slot for that work; the remaining slots continue with other Hanuman aarti/bhajan/stotra/ashtak items of a similar feel.
+
+### 7.2 A0 Evidence (read-only repro before the fix)
+A scratch fixture (removed after evidence capture) printed the canonical composition keys for realistic variants:
+
+| Variant | Key before fix | `isSameCompositionTitle(seed, variant)` |
+|---|---|---|
+| `Shree Hanuman Chalisa` | `sri hanuman chalisa` | `true` |
+| `Hanuman Chalisa` | `hanuman chalisa` | `true` |
+| `जय श्री हनुमान चालीसा` | `jy sri hnuman chalisa` | **`false`** |
+| `Shri Hanuman Chalisa (Fast)` | `sri hanuman chalisa` | `true` |
+| `Hanuman Chalisa \| Hariharan` | `hanuman chalisa` | `true` |
+
+- **CONFIRMED — cause (a):** Devanagari/Latin transliteration mismatch (`hnuman` vs `hanuman`, `jy` not stripped) made the same work look like a different composition.
+- **DISPROVED — cause (b):** `allowExplicitUserIntentOverride` is never set to `true` in production code, so DuplicateFilter was not relaxed by explicit intent.
+- **CONTRIBUTING, not root cause — cause (c):** session ranking rewards same deity/format, but exact-key dedupe should still have blocked the repeats; it failed only for the script/honorific variants above.
+
+### 7.3 Fix Delivered (`70b336c`)
+`RecordingIdentityResolver.canonicalCompositionTitleKey` now maps well-known devotional works to one family key (e.g. `family:devotional:hanuman_chalisa`) using evidence-only title aliases and script/spelling/tag normalisation. Every existing dedupe hook inherits it automatically: `DuplicateFilter`, `EligibilityPolicy` last-50, `RollingCandidatePool`, `InstantTrackCatalog`, `AutoplayRefillCoordinator` commit-time checks, `SequenceOptimizer`, and `ArtistStationPolicy`. Recording identity, version gates, verified-original-audio rules, artist spacing, and explicit user replay are unchanged. The seed counts as the family's one slot, so **zero extra renditions** survive; a stricter reading than the addendum's optional empty-pool fallback, chosen to protect the reported device feel.
+
+### 7.4 Verification
+- New `DevotionalCompositionFamilyTest`: 5 tests covering family collapse across Latin/Devanagari/Fast/pipe variants, distinct Hanuman Aarti/Ashtak/Bajrang Baan and Shiv Chalisa families, zero extra Chalisa slots, cross-refill blocking via `recentSongs`, and explicit-intent replay.
+- Existing `Phase8DiversityAndInnertubeTest` and `SessionContextRankingTest` stayed green unchanged.
+- Full local run after the fix: `gradle testReleaseUnitTest` → **BUILD SUCCESSFUL**, **378 tests, 0 failures, 0 errors, 0 skipped** (previous 373; +5).
+- **PROVEN locally:** key collapse, all dedupe hooks via `DuplicateFilter` and recent-song fixtures, no unrelated-work collapse, no test weakened.
+- **PHONE-ONLY:** whether the resulting 30-song queue feels like a coherent Hanuman set, and actual channel/uploader variety on live YouTube Music data. If anything still repeats, copy Queue Health / the soak report and send it; the local proof for the family slot is in `DevotionalCompositionFamilyTest`, not a per-song Queue Health display.
+
+---
+
+## 8. Frozen Session Contract And Queue Admission Gate (local branch `session-context`)
+
+### 8.1 Owner observation and read-only audit
+Starting **Hanuman Chalisa** could still produce other Chalisa renditions plus `LIVE` / `L0fi` / unrelated-language items in Up Next, even after the composition-family key fix. A read-only audit of every queue insertion path found:
+- **CONFIRMED:** checkpoints saved before `70b336c` carry the old key, and restore had no family migration.
+- **CONFIRMED:** `appendAutoplay`, the prepared instant fast path and Smart Shuffle could add tracks without rechecking the active session identity after seed/rank changes.
+- **CONFIRMED:** `allowMixedLanguagesInAutoplay` and live library language settings could still influence a Radio/Autoplay session after it started.
+- **DISPROVED:** production `allowExplicitUserIntentOverride=true`, `SearchLanguageFilter`, and widened retry relaxing composition/devotional safety were not root causes.
+- **Held rule:** explicit user adds and explicit replay remain allowed; only generated additions are gated.
+
+### 8.2 Fix delivered
+- **`SessionContract.kt`:** immutable, defaulted, serialisable session identity (language IDs, composition key, category, devotional format, deity IDs, era, mode, session ID). Unknown evidence leaves a field unlocked; no deity or subgenre is invented.
+- **`SessionConsistency.kt`:** builds the contract from the seed, strictly matches generated candidates, and sanitises stale Radio and Autoplay checkpoints by dropping drifted generated `upNext` while keeping manual playlist/`userQueue` songs. Radio history is also contract-filtered because it seeds fresh recommendations.
+- **`QueueConsistencyGate.kt`:** last-line admission gate over a rolling 25-song window. It rejects a second devotional work family, an exact recording duplicate, and positively identified video/live/cover/remix/Lo-fi leaks. Artist spacing stays with the engine because it depends on the active mode.
+- **`PlayerQueueManager.kt`:** `setSessionContract(...)` feeds the gate into `appendRadioSongs`, `appendAutoplay` and `injectSmartRecommendations`. Manual user queue actions bypass it.
+- **`PlayerConnection.kt`:** freezes the contract on play/Radio/Artist Radio/same-song Radio refresh/Autoplay toggle, applies it to restore, background seed preparation, prepared fast path, Smart Shuffle, refill snapshot and refill commit, and persists it with the playback checkpoint.
+- **`AutoplayRefillCoordinator.kt`:** hard-gates language, devotional category/deity and category similarity from the frozen contract; widening cannot break those locks.
+- **`RecordingIdentityResolver.kt`:** known devotional work phrases are now recognised inside suffixed real uploads such as `Hanuman Chalisa Superfast`, not only exact aliases.
+- **`PlaybackStateManager.kt` / `PlaybackService.kt`:** persist and restore `sessionContract` with full backward-compatible defaults.
+
+### 8.3 Verification
+Final local run: `gradle testReleaseUnitTest` → **BUILD SUCCESSFUL**, **386 tests, 0 failures, 0 errors, 0 skipped** (previous 378: +5 contract/regression tests, +1 real-fixture test and +2 restore-sanitisation tests).
+
+Key new/updated tests:
+- `SessionContractConsistencyTest`: Bhojpuri lock rejects Hindi drift, old Radio restore purges drift, rolling 25-window allows only one devotional family, QueueManager generated-appends gate, prepared path uses frozen language instead of live settings.
+- `F0RealYtmFunnelEvidenceTest.realDevotionalFixtureRejectsSecondChalisaFamilyAndLofiLeak`: real YTM devotional `/next` + `cont1` pages must reject `Hanuman Chalisa Superfast` and a Lo-fi leak while allowing a different devotional work.
+- Existing `PlayerQueueTest`, `F1RemovedTrackShufflePersistenceTest`, `Phase2RunwayAndOffMainTest`, `DevotionalCompositionFamilyTest` and all hard-rule suites stayed green unchanged; no test was weakened, deleted or skipped.
+
+**PROVEN locally:** contract build/match/restore, all generated queue-entry paths, real-fixture family/audio leak rejection, full JVM suite, and release compilation. **PHONE-ONLY:** the actual installed build's saved queue state, exact manual taps, live YouTube titles and perceived queue feel; code proof cannot replace that check. **Local-only:** no push, tag, release, remote change or GitHub interaction.
+
+---
+
+## 9. Source Trust Tiers — A1 (local branch `session-context`)
+
+### 9.1 Requirement and interpretation
+Official music production channels are bound loosely; every other creator/uploader keeps the strict rule. This was added as the next pending phase of `VELVET_ADDENDUM_TRUST_AND_DEVOTIONAL.md`. The master hard rule still wins: a label badge alone never becomes verified studio audio, and video/lyric/visualizer/live/cover/remix/Lo-fi/karaoke/mashup/instrumental/trailer/scene/interview/podcast uploads remain rejected in Autoplay, Radio and Home.
+
+### 9.2 Delivered
+- **`OfficialSourceRegistry.kt`:** one editable single source of truth. It contains only labels confirmed by names already present in this repository's fixtures/tests (T-Series and Bhakti Sagar, Zee Music Company/Devotional, Sony Music India, Tips Official, Saregama Bhakti, Times Music, Venus, Universal Music Group). Normalised matching strips punctuation, `- Topic` and the word `official`; unknown channels stay Tier B.
+- **`SourceTrustTier` on `ReleaseClassification`:** defaulted and serialisable, so old stored records still load. Tier A comes from Topic/ATV, auto-generated distributor description, YTM catalog provenance or the registry.
+- **`ReleaseAudioClassifier.kt`:** `classify()` remains the strict legacy contract. `classifyForGeneratedQueue()` relaxes only benign single words (`film`, `part N`, `version`, `dialogue`) on Tier A; `isPureMusicForGeneratedQueue()` gives Tier A a 20-minute window, 30 minutes for evidence-backed devotional uploads, while Tier B stays at 13 minutes. Hard non-music and version exclusions are unchanged for both tiers.
+- **`RecordingIdentityResolver`, `StreamResolver`, `HomeScreen`, `GenreDiscovery`:** engine, radio discovery and Home shelves use the tier-aware helpers through the same classifier; no second trust system was introduced.
+
+### 9.3 Verification
+Full local run after A1: `gradle testReleaseUnitTest` → **BUILD SUCCESSFUL**, **current baseline in the latest test report, 0 failures/errors/skips** (+5 new `SourceTrustTierTest` cases over the pre-A1 baseline).
+
+`SourceTrustTierTest` proves: registered label = Tier A and unknown channel = Tier B; benign film/part/version words pass only on Tier A; 30-minute devotional and 20-minute official allowances; both tiers reject video/lyric/live/remix/karaoke/trailer/scene; strict legacy `classify()` still rejects `Dialogue` while generated-queue classification relaxes it on Tier A. Golden, Phase2/5/7/8, real-YTM and session-contract suites stayed green unchanged.
+
+**PROVEN locally:** registry matching, tier-aware filters, hard exclusions, full JVM suite and release compilation. **PHONE-ONLY:** which real uploaded channel names appear on the owner's device and whether long official uploads now surface. **Local-only:** no push, tag, release, remote change or GitHub interaction.
+
+
+
+---
+
+## 10. Unified Search Rebuild (local branch `session-context`)
+
+### 10.1 Requirement and interpretation
+Search had to be rebuilt from scratch: live, real-time YouTube Music sync across songs, playlists, albums, related songs and artists, with extreme-loose rules that rank and show originals/variants/videos instead of silently rejecting them. This relaxation is **Search-only**: Autoplay, Radio and Home hard rules are unchanged. Tier A/OFFICIAL rows lead the primary sections; Tier 2/`THIRD_PARTY` rows remain fully discoverable but are grouped under "More from YouTube".
+
+### 10.2 Local commits
+- `3d37e0a` � search index + loose YTM parsing: `UnifiedSearchModels.kt`, `SearchIndex.kt`, relaxed `YouTubeMusicInnertube` search/related parsers with defaulted `relaxed` flags and `@JvmOverloads` (strict callers unchanged), plus `YouTubeMusicSearchResults.kt`.
+- `2b29485` � `UnifiedSearchEngine.kt` with tier-partitioned dynamic sections and relaxed NewPipe fallback (`YouTube.searchAllRelaxed`).
+- `d7d7bed` � `SearchViewModel`/`SearchScreen` wiring: All tab uses the engine, continuation paging, and a dynamic `UnifiedResults` UI.
+
+### 10.3 Delivered
+- **`SearchIndex.kt`:** deterministic normalisation (case, punctuation, diacritics, common Indic roman aliases), token/phrase scoring, variant demotion without rejection, tier-aware ranking. Hard-rule facts are ordering signals only.
+- **`YouTubeMusicInnertube.kt`:** `searchAllLoose` / `searchAllLooseContinuation` parse one unfiltered YTM page (songs, artists, albums, playlists, continuation token); `fetchRelatedLoose` exposes the full related shelf. `relaxed = true` keeps OMV/UGC/short/unknown-uploader items. Legacy methods default to `relaxed = false`, so strict parser tests are untouched.
+- **`YouTube.kt`:** `loadNextRelaxed` / `searchAllRelaxed` keep raw queries and never apply language rejection; used only as a secondary source behind YTM.
+- **`UnifiedSearchEngine.kt`:** YTM-first merge with NewPipe fallback, dedupe by entity key, song-centric second pass that finds real albums/playlists/artists around the top hit, related songs, and ordered sections: Top result, Songs, Related songs, Playlists, Albums, Artists, More from YouTube. Tier A stays in primary sections; Tier 2 is grouped last. Continuation rows already on screen are filtered out.
+- **`SearchScreen.kt`:** keeps the public ViewModel API, filter chips and focus/IME contracts. `submit()` on the All tab calls the engine; `loadMoreUnified()` appends continuation songs. `UnifiedResults` renders dynamic sections with no fixed `take(5)`/`take(10)` caps and shows a "YouTube" source hint on Tier 2 rows. Tabbed filters still use the legacy pager path.
+- **Retracted:** no new language chip was added (`SABHI LANGUAGE CHIP HAI`); the existing language selector and pre-hints are unchanged.
+
+### 10.4 Verification
+Final local run after clean daemon restart: `gradle testReleaseUnitTest` **BUILD SUCCESSFUL, 401 tests, 0 failures, 0 errors, 0 skipped** (391 before this rebuild: +3 `UnifiedSearchEngineTest`, +5 `UnifiedSearchIndexTest`, +2 `UnifiedSearchInnertubeParserTest`). Focused runs and `SearchFocusAndImeSafetyTest` stayed green; strict `Phase8DiversityAndInnertubeTest`, `F0`/`F3` real-fixture, `OnboardingShuffleAndHomePersonalizationTest` and `SourceTrustTierTest` are unchanged and green.
+
+Two full-suite runs before the daemon restart hit unrelated timing flakes in `Phase4SessionVibeAndLanguageLockTest` (`watchdog_timeout`) and `F2LibraryAndAnchorGuardTest` (anchor choice); both passed in isolation and the clean full run was green. No test was weakened, deleted or skipped.
+
+**PROVEN locally:** normalisation/ranking, relaxed parser behavior, strict parser unchanged, tier partitioning, dynamic section assembly, continuation dedupe, full JVM suite and release compilation. **PHONE-ONLY:** live YTM response shapes on the owner's device, real query recall, and perceived ordering/speed. **Local-only:** no push, tag, release, remote change or GitHub interaction.
+
+
+---
+
+## 11. Display Language vs Content Language, Artist Subtitles, Filter Reset (local branch `session-context`)
+
+### 11.1 Owner-reported defects
+Search results and Now Playing showed the Devanagari UI label `????` where the clickable artist name used to be, and a new pre-hint search kept the previous filter tab selected.
+
+### 11.2 Root causes and fixes
+- **Display locale:** `SearchLanguageState.hl/gl` from music languages was sent as YouTube/NewPipe request locale. Added `AppDisplayLocale` (system locale only) and routed all display metadata requests through it: `UnifiedSearchEngine`, `YouTube.Search`, suggestions, fallback Innertube searches, genre tiles, and global NewPipe initialisation in `VelvetApp`. Music-language scoping and content filtering are unchanged.
+- **Artist subtitle:** `parseResponsiveSubRuns()` and `parseBylineRuns()` used position plus an English-only type-label list. They now prefer the `UC...` channel link and split navigation boundaries, so localised type labels (`Song`, `????`, ...) never become the artist. `SongRow` accepts `onArtistClick`, wired in unified, legacy and top-result rows; Now Playing already used `song.artistUrl`.
+- **Filter reset:** `SearchViewModel.clear()` and every genuinely new `submit`/`onQuery` now reset to `SearchFilter.All`; filter-switch and language-change re-submits pass `resetFilter=false`.
+
+### 11.3 Verification
+`gradle testReleaseUnitTest` after a clean daemon restart: **404 tests, 0 failures, 0 errors, 0 skipped**. New regression tests: `AppDisplayLocaleTest`, `SearchFilterResetTest`, and a localised-subtitle parser fixture. No test was weakened or skipped. **PHONE-ONLY:** live YTM response shapes and perceived metadata language.
+
+
+---
+
+## 12. Artist page redesign, individual artist credits, search subtitle safety (local branch `session-context`)
+
+### 12.1 What changed
+- `ArtistScreen.kt` now follows the owner's reference structure: cinematic hero, listeners + Follow/shuffle/play actions, "Listen to the new track", numbered "Popular" with See all/See less, "Artist Pick", "Popular releases" with See discography, "Featuring", "RADIO", and "Fans also like" as the final section. Sections with no real data are hidden; no placeholder content is invented.
+- `YouTube.artistPage()` now also fetches the channel's `CHANNELS` tab for the "Fans also like" rail. Existing popular/album/video sources are unchanged.
+- `Song.artistCredits` carries every credited artist with its own channel URL. The Innertube parser splits comma/ampersand/`and`/`feat.` credits and preserves each `UC...` link; localised labels such as `????` still never become an artist.
+- `ArtistCreditsText` renders each credit as its own clickable link in song rows, Now Playing, and the queue. Search-result rows pass `artistSubtitleClickable = false` so a song tap cannot accidentally open an artist.
+
+### 12.2 Verification
+Clean `gradle testReleaseUnitTest` after daemon stop: **408 tests, 0 failures, 0 errors, 0 skipped** (404 before this change). New coverage: `ArtistPageSectionsTest`, multi-artist parser fixture, and search-subtitle click policy. No test was weakened, deleted or skipped.
+
+### 12.3 Queued, not implemented
+Owner requested that playing a song from search results should internally shuffle 2-3 times and start with shuffle mode ON so the search order leaves the queue and a similar autoplay queue forms. This was explicitly deferred until the artist-page work was finished; it is NOT part of this change.
+
+
+---
+
+## 13. Search-result playback shuffle (local branch `session-context`)
+
+### 13.1 Change
+When a song is tapped from any Search surface (unified rows, tabbed results, or Top results), the tapped song stays first while every other search result is internally reshuffled three times before `PlayerConnection.play(..., shuffled = true, ...)`. QueueManager still owns the queue and performs its own standard shuffle, so search-result order no longer drives up-next. Attribution and `recordSearchResultClicked` are unchanged; autoplay/RecommendationEngine rules were not touched.
+
+### 13.2 Verification
+Clean `gradle testReleaseUnitTest`: **410 tests, 0 failures, 0 errors, 0 skipped** (408 before this change). New `SearchShufflePlaylistTest` proves the tapped track stays first, all ids are preserved, and the remaining tracks follow three seeded reshuffles. No test was weakened or skipped.

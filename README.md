@@ -1,48 +1,97 @@
-<div align="center">
-
 # VELVET
 
-**Minimal Material 3 Audiophile Music Player for Android**  
-*Pure original studio audio streams, zero ads, 100% local privacy.*
+[![Version](https://img.shields.io/badge/version-v1.3-orange.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
+[![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-[![Latest Release](https://img.shields.io/github/v/release/Rkjbad50/velvet?color=A855F7&label=Release&logo=github)](https://github.com/Rkjbad50/velvet/releases/latest)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/Rkjbad50/velvet/build.yml?branch=main&label=CI%20Build&logo=githubactions)](https://github.com/Rkjbad50/velvet/actions)
-[![Android](https://img.shields.io/badge/Android-12.0%2B-3DDC84?logo=android)](https://github.com/Rkjbad50/velvet)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-EF4444)](LICENSE)
-
-</div>
+An ad-free, open-source music streaming & offline playback client for Android built with Jetpack Compose and Media3.
 
 ---
 
-## Highlights in v1.2
+## Highlights in v1.3
 
-- **Refined Now Playing Cover Art Gestures**: Horizontal swipe-to-skip now requires a deliberate 60% width threshold with smooth spring gliding transitions, eliminating accidental track changes.
-- **Library Search Layout & IME Insets Fix**: Corrected window inset handling on the Library screen so the header and search bar remain fixed at the top while content resizes cleanly above the keyboard without blank black/white blocks.
-- **First-Time Personalization Survey**: 3-step onboarding (Languages, Artist Picker with verified artist profiles, and Genres) that tailors Trending Now, Speed Dial, Quick Picks, Made for You, and More for You from launch.
-- **Strict Original Studio Audio Only**: Autoplay, Song Radio, Artist Radio, Similar Songs, Smart Shuffle, and Home shelves filter fail-closed to verified studio audio (`- Topic` releases, YT Music `ATV` catalog art tracks, and OST/label studio audio)—never music videos or unverified uploads.
-- **Instant Sub-Millisecond Queue Autoplay & Resilient Live Radio**: Hybrid in-memory `InstantTrackCatalog` seeding paired with YouTube Music InnerTube (`RDAMVM` + live `FEmusic_charts` / `FEmusic_explore`) and `NewPipeExtractor v0.27.1` so queues populate instantaneously without waiting or stalling at track end.
-- **Fluid 120Hz Origin Animations**: GPU-driven `graphicsLayer` transitions across route overlays, Now Playing minimize/expand, Queue sheet drag/dismiss, dialogs, and bottom sheets for continuous frame-accurate opening and closing.
-- **Persistent Shuffle State & First-Time Toasts**: Preserves Shuffle / Smart Shuffle across app restarts when playing playlists without repetitive toast popups.
+- **Spotify-Style Queue Sheet & Gesture Lock**
+  - Strict 3-stop detents (`Closed` / `Half` / `Full`) with velocity-independent single-step transitions so normal drags expand or collapse cleanly without overshooting.
+  - Smooth horizontal row swipes (swipe to remove or play next) with subtle `6.dp` rounded edges and floating drag-handle (`≡`) reordering.
+- **Popularity-Aware Search & Pagination Stability**
+  - Prefix/honorific normalization (`Shree`, `Shri`, `Sri`, `Om`, `Jai`) combined with logarithmic play-count authority and official artist/Topic audio prioritization.
+  - Filtered generic/re-upload channels out of the Artists carousel.
+  - Fixed pagination crashes with composite list keys, page-scoped deduplication, null-safe mixed-type guards, and immutable UI state snapshots.
+- **Dynamic Radio & Anti-Duplicate Autoplay Engine**
+  - Core composition fingerprinting (`extractCompositionKey`) prevents same-song cover floods in Autoplay & Smart Queue while preserving distinct related tracks.
+  - YouTube Music dynamic radio (`RDAMVM`) integration, rolling `60`-track surfaced history penalty, and weighted probabilistic sampling for fresh queue variety on every session.
+- **System Stability & Performance**
+  - Eliminated main-thread / SystemUI stalls with throttled progress updates, pooled graphics layers, and bounded image/network concurrency.
+  - Faster progressive search results and quicker Artist Radio / Autoplay track loading.
+- **Settings & Polish**
+  - Moved **Listening languages** and **Chart region** under **Playback** in Settings.
+  - Audited Settings options and cleaned up irrelevant Developer Options toggles.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full version history.
 
 ---
 
 ## Core Features
 
-- **Audiophile Playback**: AndroidX Media3 (ExoPlayer) gapless audio, live resolution readout, and a 5-band equalizer with Bass Boost & Virtualizer.
-- **Home & Discovery**: Live regional YouTube Music charts (`Trending now`), 9-cell adaptive `Speed Dial`, `Recently played`, `Quick picks`, `Made for you`, and dynamically rotating `More for you`.
-- **Precision Queue Controls**: Expandable peek/full queue sheet, swipe-to-queue/remove, optional drag-to-reorder, queue lock, and user-playlist Smart Shuffle.
-- **Synced Lyrics & Offline Support**: Synchronized/plain lyrics via [LRCLIB](https://lrclib.net), track/playlist downloads, and full JSON library backup/restore.
-- **100% On-Device Privacy**: No accounts, ads, or external tracking; your taste profile and listening history stay locally on your device.
+- **Unified Search** — Fast, tiered search across Songs, Artists, Albums, Playlists, and YouTube results with progressive rendering and pagination.
+- **Smart Autoplay & Radio** — Language-, mood-, and artist-aware endless queue generation backed by local taste memory and skip tracking.
+- **Audio Engine & DSP** — 5-band Equalizer, **ULT Bass**, 3D sound, loudness enhancer, and self-healing stream resolution via Media3 ExoPlayer.
+- **Offline Downloads & Cache** — Persistent audio downloads, configurable streaming cache, and automatic/manual backup & restore.
+- **Rich Player Experience** — Adaptive album-art theming, pulse wave visualizer, synced/unsynced lyrics lookup, sleep timer, and Light/Dark themes.
 
 ---
 
-## Stack
+## Tech Stack
 
-- **UI**: Kotlin & Jetpack Compose (Material 3)
-- **Audio**: AndroidX Media3 (`ExoPlayer` + `MediaSessionService`)
-- **Discovery & Extraction**: [NewPipeExtractor v0.27.1](https://github.com/TeamNewPipe/NewPipeExtractor) + native YT Music InnerTube + [LRCLIB](https://lrclib.net)
-- **Imaging & Persistence**: Coil (Palette dynamic theming) & KotlinX Serialization
+- **Language:** Kotlin `2.1.0`
+- **UI:** Jetpack Compose (`BOM 2024.12.01`), Material 3
+- **Media & Audio:** AndroidX Media3 (`1.5.1`) — ExoPlayer, MediaSession, OkHttp DataSource
+- **Extraction & Networking:** NewPipeExtractor (`v0.27.1`), OkHttp (`4.12.0`), nanojson
+- **Minimum / Target SDK:** Android 12 (API `31`) / API `36`
 
 ---
 
-Download the latest APK from [**Releases**](https://github.com/Rkjbad50/velvet/releases/latest) • Licensed under [**GPL v3**](LICENSE)
+## Installation
+
+Download the latest signed APK from [**GitHub Releases**](https://github.com/Rkjbad50/velvet/releases/latest) and install it on an Android 12+ device.
+
+---
+
+## Building from Source
+
+### Prerequisites
+
+- Android SDK (`compileSdk 36`, `minSdk 31`)
+- JDK 17+
+- Gradle
+
+### Debug Build
+
+```bash
+gradle :app:assembleDebug
+```
+
+### Release Build (Bring Your Own Signing Key)
+
+Signing keys and keystores are **not** included in this repository. Provide your own keystore via environment variables or a gitignored `keystore.properties` file:
+
+```bash
+export VELVET_KEYSTORE=/path/to/your-release.jks
+export VELVET_KEYSTORE_PASSWORD=your_store_password
+export VELVET_KEY_ALIAS=your_key_alias
+export VELVET_KEY_PASSWORD=your_key_password
+
+gradle :app:assembleRelease
+```
+
+### Running Tests & Lint
+
+```bash
+gradle :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug
+```
+
+---
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE).

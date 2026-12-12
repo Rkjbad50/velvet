@@ -9,13 +9,13 @@ import java.util.Locale
  */
 object PlaylistSorter {
 
-    private val threadLocalCollator = ThreadLocal.withInitial {
+    private val threadLocalCollator: ThreadLocal<Collator> = ThreadLocal.withInitial {
         Collator.getInstance(Locale.ROOT).apply {
             strength = Collator.SECONDARY // Case- and accent-insensitive
         }
     }
 
-    private fun getCollator(): Collator = threadLocalCollator.get()
+    private fun getCollator(): Collator = requireNotNull(threadLocalCollator.get())
 
     private val LEADING_ARTICLES_REGEX = Regex("""^(?:the|a|an)\s+""", RegexOption.IGNORE_CASE)
 

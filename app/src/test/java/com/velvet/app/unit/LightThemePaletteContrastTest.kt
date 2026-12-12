@@ -6,6 +6,7 @@ import com.velvet.app.ui.VelvetAccents
 import com.velvet.app.ui.VelvetLightPalette
 import com.velvet.app.ui.createLightGlassColors
 import com.velvet.app.ui.createPitchAmoledColors
+import com.velvet.app.ui.readableOnAccent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -140,6 +141,23 @@ class LightThemePaletteContrastTest {
             val darkColors = createPitchAmoledColors(darkAccent)
             assertEquals(Color(0xFF000000), darkColors.background)
             assertEquals(darkAccent, darkColors.accentText)
+        }
+    }
+
+    @Test
+    fun accentForegroundMeetsWcagContrastForEveryAccentAndTheme() {
+        VelvetAccents.available.forEach { (name, _) ->
+            listOf(false, true).forEach { dark ->
+                val accent = VelvetAccents.colorFor(name, dark = dark)
+                val foreground = readableOnAccent(accent)
+                val ratio = contrastRatio(foreground, accent)
+                assertTrue(
+                    "$name (dark=$dark) onAccent contrast ($ratio) must be >= 4.5",
+                    ratio >= 4.5,
+                )
+                val colors = if (dark) createPitchAmoledColors(accent) else createLightGlassColors(accent)
+                assertEquals(foreground, colors.onAccent)
+            }
         }
     }
 }

@@ -129,6 +129,8 @@ class RunwayController(
     private val preparedSeedCache = ConcurrentHashMap<String, List<Song>>()
     private val refillLatenciesMs = ArrayDeque<Long>(100)
     private var activeRefillJob: Job? = null
+    private var activeRefillAnchorId: String? = null
+    private var activeRefillArtistRadio: Boolean? = null
     private var activeWarmUpJob: Job? = null
     private var periodicJob: Job? = null
 
@@ -220,18 +222,33 @@ class RunwayController(
         if (snap.upcomingSongs.size >= RunwayPolicy.REFILL_BELOW && !force && !autoPlayNext) {
             return null
         }
-        val effectiveForce = force || autoPlayNext || trigger == RunwayTrigger.MANUAL_RETRY
+        val targetAnchorId = seedId ?: snap.currentSong?.id
+        val anchorOrModeChanged =
+            (targetAnchorId != null && targetAnchorId != activeRefillAnchorId) ||
+                (activeRefillArtistRadio != null && snap.isArtistRadioActive != activeRefillArtistRadio)
+        val urgentEmptyQueue = snap.upcomingSongs.isEmpty()
+        val effectiveForce = force || autoPlayNext || trigger == RunwayTrigger.MANUAL_RETRY || urgentEmptyQueue || anchorOrModeChanged
         if (activeRefillJob?.isActive == true && !effectiveForce) {
             return activeRefillJob
         }
+        val prevArtistRadio = activeRefillArtistRadio
+        val prevAnchorId = activeRefillAnchorId
+        val shouldClearRollingPool =
+            (prevArtistRadio != null && snap.isArtistRadioActive != prevArtistRadio) ||
+                (snap.isArtistRadioActive && targetAnchorId != null && targetAnchorId != prevAnchorId)
+        activeRefillAnchorId = targetAnchorId
+        activeRefillArtistRadio = snap.isArtistRadioActive
         if (effectiveForce) {
             activeRefillJob?.cancel()
         }
 
         val job = scope.launch {
             val t0 = clock()
-            if (effectiveForce) {
-                coordinator.resetForNewSeed(seedId ?: snap.currentSong?.id)
+            if (force || anchorOrModeChanged || trigger == RunwayTrigger.MANUAL_RETRY) {
+                coordinator.resetForNewSeed(
+                    seedId = targetAnchorId,
+                    clearRollingPool = shouldClearRollingPool,
+                )
             }
             libraryIndex.updateIncremental(libraryDataProvider())
             val decision = coordinator.requestRefill(

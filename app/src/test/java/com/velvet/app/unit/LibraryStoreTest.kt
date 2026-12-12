@@ -1,6 +1,7 @@
 package com.velvet.app.unit
 
 import com.velvet.app.data.BackupCodec
+import com.velvet.app.data.Downloads
 import com.velvet.app.data.Library
 import com.velvet.app.data.LibraryData
 import com.velvet.app.data.LibraryStore
@@ -189,5 +190,36 @@ class LibraryStoreTest {
         val merged = mergeLibraries(LibraryData(), incoming)
         assertEquals(1, merged.liked.size)
         assertEquals("dQw4w9WgXcQ", merged.liked.first().id)
+    }
+
+    @Test
+    fun backupRecoveryDoesNotDeleteDownloadsAddedAfterTheBackup() {
+        val songA = Song("aaaaaaaaaaa", "Song A", "Artist")
+        val songB = Song("bbbbbbbbbbb", "Song B", "Artist")
+        val libraryDir = tmp.newFolder("library")
+
+        val first = Library(libraryDir)
+        first.completeDownload(songA)
+        first.flushBlocking()
+        LibraryStore(libraryDir).load() // records the snapshot containing only A
+
+        val second = Library(libraryDir)
+        second.completeDownload(songB)
+        second.flushBlocking()
+        File(libraryDir, "library.json").writeText("{ this is not json")
+
+        val recovered = Library(libraryDir)
+        assertTrue((recovered.loadResult as LoadResult.Loaded).fromBackup)
+        assertTrue("existing callers still see a usable library", recovered.loadedCleanly)
+        assertFalse("a stale snapshot is not trusted for file cleanup", recovered.trustedForFileCleanup)
+        assertEquals(listOf("aaaaaaaaaaa"), recovered.data.value.downloads.map { it.id })
+
+        val downloadsDir = tmp.newFolder("downloads")
+        val fileB = File(downloadsDir, songB.id).apply { writeText("offline-audio") }
+        Downloads.deleteUntrackedDownloadFiles(downloadsDir, recovered.data.value, recovered.trustedForFileCleanup)
+        assertTrue("download added after the backup must survive", fileB.exists())
+
+        Downloads.deleteUntrackedDownloadFiles(downloadsDir, recovered.data.value, trustedForFileCleanup = true)
+        assertFalse("control: a clean load still removes unknown files", fileB.exists())
     }
 }

@@ -50,6 +50,19 @@ data class Song(
     val hasSquareArtwork: Boolean = false,
     val releaseDescriptionHint: String? = null,
     val isYouTubeMusicCatalog: Boolean = false,
+    /** Every artist credited on the track, each with its own channel link when available. */
+    val artistCredits: List<ArtistCredit> = emptyList(),
+    /** Source-side popularity when the provider exposes it; 0 means unknown. */
+    val viewCount: Long = 0,
+    /** Source-side upload time in epoch millis; 0 means unknown. */
+    val uploadedAtMillis: Long = 0,
+)
+
+/** One individually clickable artist credit. */
+@Serializable
+data class ArtistCredit(
+    val name: String,
+    val url: String? = null,
 )
 
 @Serializable
@@ -248,6 +261,9 @@ class BoundedCache<K : Any, V : Any>(private val maxSize: Int) {
 
     @Synchronized
     fun clear() = map.clear()
+
+    @Synchronized
+    fun snapshotKeys(): List<K> = map.keys.toList()
 }
 
 private val NON_MUSIC_REGEX = Regex(
@@ -261,10 +277,12 @@ private val NON_MUSIC_REGEX = Regex(
 fun Song.isPureMusic(): Boolean {
     if (durationSec in 1..44) return false // Too short to be a real track (soundbite/meme)
     if (durationSec > 780) return false // Exceeds 13 minutes (likely podcast, full movie scene, or dj set)
-    val text = "$title $artist"
-    if (NON_MUSIC_REGEX.containsMatchIn(text)) return false
+    if (hasBlockedPureMusicToken()) return false
     return true
 }
+
+/** Exposes the strict non-music vocabulary so trust-tier-aware callers can relax only what they prove safe. */
+fun Song.hasBlockedPureMusicToken(): Boolean = NON_MUSIC_REGEX.containsMatchIn("$title $artist")
 
 /**
  * Ensures track is from native producer/singer/original source, filtering out

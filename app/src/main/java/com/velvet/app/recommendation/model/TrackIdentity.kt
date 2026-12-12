@@ -52,11 +52,20 @@ enum class ReleaseAudioClass(
 }
 
 @Serializable
+enum class SourceTrustTier {
+    /** Topic/ATV, auto-generated distributor release, or a registered official label channel. */
+    OFFICIAL,
+    /** Third-party creator, unknown uploader, or a channel not present in the registry. */
+    THIRD_PARTY,
+}
+
+@Serializable
 data class ReleaseClassification(
     val audioClass: ReleaseAudioClass,
     val confidence: Double,
     val evidence: Set<String> = emptySet(),
     val reasonCode: String,
+    val sourceTier: SourceTrustTier = SourceTrustTier.THIRD_PARTY,
 ) {
     val isVerifiedOriginalAudio: Boolean get() = audioClass.isVerifiedOriginalAudio
 }

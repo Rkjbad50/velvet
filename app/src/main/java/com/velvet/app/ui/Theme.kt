@@ -12,10 +12,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -31,10 +35,26 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velvet.app.R
 import com.velvet.app.VelvetApp
+import kotlin.math.max
+import kotlin.math.min
 
 internal val VelvetInk = Color(0xFF101010)
 internal val VelvetLightText = Color(0xFFFFFFFF)
 internal val VelvetAmber = Color(0xFFF59E0B)
+
+/** WCAG contrast ratio between two colors. */
+private fun contrastRatio(a: Color, b: Color): Double {
+    val la = a.luminance().toDouble()
+    val lb = b.luminance().toDouble()
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+}
+
+/**
+ * Readable foreground for accent-filled surfaces. Light accents (e.g. dark-mode Lime/Amber/Cyan)
+ * cannot carry white text, so fall back to dark ink whenever white misses 4.5:1.
+ */
+internal fun readableOnAccent(accent: Color): Color =
+    if (contrastRatio(Color.White, accent) >= 4.5) Color.White else VelvetInk
 
 /** Accent palette options for VELVET */
 object VelvetAccents {
@@ -86,12 +106,13 @@ internal data class VelvetColors(
     val muted: Color,
     val accentText: Color,
     val danger: Color,
+    val swipeAdd: Color,
     val rule: Color,
     val track: Color,
     val glassBorder: Color,
 ) {
     val accent = accentText
-    val onAccent = Color.White
+    val onAccent: Color get() = readableOnAccent(accent)
 }
 
 /** Warm creamy linen and soft ivory palette for Light Mode (no stark #FFFFFF). */
@@ -117,6 +138,7 @@ internal fun createPitchAmoledColors(accent: Color) = VelvetColors(
     muted = Color(0xFF9CA3AF),
     accentText = accent,
     danger = Color(0xFFFF5252),
+    swipeAdd = Color(0xFF1DB954),
     rule = Color(0xFF26262D),
     track = Color(0xFF2E2E38),
     glassBorder = Color(0xFF2A2A34), // Subtle solid border
@@ -132,6 +154,7 @@ internal fun createLightGlassColors(accent: Color) = VelvetColors(
     muted = VelvetLightPalette.Muted,
     accentText = accent,
     danger = Color(0xFFDC2626),
+    swipeAdd = Color(0xFF2E7D32),
     rule = VelvetLightPalette.Rule,
     track = VelvetLightPalette.Track,
     glassBorder = VelvetLightPalette.GlassBorder,
@@ -164,16 +187,16 @@ fun GlassSurface(
 private fun VelvetColors.colorScheme(dark: Boolean) =
     (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = accentText,
-        onPrimary = Color.White,
+        onPrimary = onAccent,
         primaryContainer = raised,
         onPrimaryContainer = text,
         inversePrimary = accentText,
         secondary = accentText,
-        onSecondary = Color.White,
+        onSecondary = onAccent,
         secondaryContainer = raised,
         onSecondaryContainer = text,
         tertiary = accentText,
-        onTertiary = Color.White,
+        onTertiary = onAccent,
         tertiaryContainer = raised,
         onTertiaryContainer = text,
         background = background,
@@ -245,19 +268,38 @@ private fun createTypography(family: FontFamily, isMonospace: Boolean = false) =
     labelSmall = TextStyle(fontFamily = family, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp, fontWeight = if (isMonospace) FontWeight.SemiBold else FontWeight.Normal),
 )
 
+@Immutable
+private data class VelvetThemeConfig(
+    val isDark: Boolean,
+    val accentColor: String,
+    val fontPreference: String,
+)
+
 @Composable
 fun VelvetTheme(content: @Composable () -> Unit) {
     val library = VelvetApp.library
-    val data by library.data.collectAsStateWithLifecycle()
-    val isDark = data.isDarkTheme
-    val accent = VelvetAccents.colorFor(data.accentColor, isDark)
-    val colors = if (isDark) createPitchAmoledColors(accent) else createLightGlassColors(accent)
-    val fontName = data.fontPreference
-    val typography = createTypography(getFontFamily(fontName), isMonospace = fontName.equals("MONOSPACE", ignoreCase = true))
+    val initialConfig = remember(library) {
+        library.data.value.let { VelvetThemeConfig(it.isDarkTheme, it.accentColor, it.fontPreference) }
+    }
+    val config by remember(library) {
+        library.data
+            .map { VelvetThemeConfig(it.isDarkTheme, it.accentColor, it.fontPreference) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialConfig)
+    val isDark = config.isDark
+    val colors = remember(config.isDark, config.accentColor) {
+        val accent = VelvetAccents.colorFor(config.accentColor, config.isDark)
+        if (config.isDark) createPitchAmoledColors(accent) else createLightGlassColors(accent)
+    }
+    val typography = remember(config.fontPreference) {
+        val fontName = config.fontPreference
+        createTypography(getFontFamily(fontName), isMonospace = fontName.equals("MONOSPACE", ignoreCase = true))
+    }
+    val colorScheme = remember(colors, isDark) { colors.colorScheme(dark = isDark) }
 
     CompositionLocalProvider(LocalVelvetColors provides colors) {
         MaterialTheme(
-            colorScheme = colors.colorScheme(dark = isDark),
+            colorScheme = colorScheme,
             typography = typography,
             content = content,
         )

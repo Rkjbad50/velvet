@@ -1,5 +1,6 @@
 package com.velvet.app.data
 
+import com.velvet.app.recommendation.identity.GenuineMusicPredicate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -35,23 +36,25 @@ object YouTube {
         LanguageLocaleConfig.fromSelectedLanguages(com.velvet.app.VelvetApp.library.data.value.musicLanguages)
     }.getOrNull()
 
-    /** A paged search bound to an active [SearchLanguageState] for consistent locale & filtering. */
+    /** A paged search using [SearchLanguageState] only for content scoping/filtering, never for display locale. */
     class Search(
         private val query: String,
         private val filter: String,
         private val languageState: SearchLanguageState? = null,
     ) {
+        private val rawQuery: String = query
         private val effectiveQuery: String = if (languageState != null && filter != FILTER_ARTISTS) {
             SearchLanguageFilter.scopeSearchQuery(query, languageState)
         } else query
 
         private val extractor: SearchExtractor =
             service.getSearchExtractor(effectiveQuery, listOf(filter), "").apply {
-                if (languageState != null) {
-                    runCatching {
-                        forceLocalization(languageState.newPipeLocalization)
-                        forceContentCountry(languageState.newPipeContentCountry)
-                    }
+                // Display metadata always follows the device system locale. `languageState` is a
+                // CONTENT preference: it scopes and filters music, it never changes the language
+                // in which YouTube writes titles, artists and subtitles.
+                runCatching {
+                    forceLocalization(AppDisplayLocale.newPipeLocalization)
+                    forceContentCountry(AppDisplayLocale.newPipeContentCountry)
                 }
             }
         private var nextPage: Page? = null
@@ -60,7 +63,8 @@ object YouTube {
         var hasMore = true
             private set
 
-        fun loadNext(): List<BrowseItem> {
+        /** [applyLanguageFilter] defaults to true; Home passes false so it can distinguish a fully rejected page from a transport failure. */
+        fun loadNext(applyLanguageFilter: Boolean = true): List<BrowseItem> {
             val isFirstPage = !started
             val pageResult = runCatching {
                 val page = if (!started) {
@@ -81,8 +85,8 @@ object YouTube {
                         hasMore = false
                         YouTubeMusicInnertube.searchArtists(
                             query = effectiveQuery,
-                            glOverride = languageState?.gl,
-                            hlOverride = languageState?.hl,
+                            glOverride = AppDisplayLocale.gl(),
+                            hlOverride = AppDisplayLocale.hl(),
                         ).map { BrowseItem.ArtistItem(it) }
                     } else {
                         items
@@ -93,8 +97,8 @@ object YouTube {
                         hasMore = false
                         YouTubeMusicInnertube.searchSongs(
                             query = effectiveQuery,
-                            glOverride = languageState?.gl,
-                            hlOverride = languageState?.hl,
+                            glOverride = AppDisplayLocale.gl(),
+                            hlOverride = AppDisplayLocale.hl(),
                         ).map { BrowseItem.SongItem(it) }
                     } else {
                         items
@@ -115,9 +119,56 @@ object YouTube {
                     items
                 }
             }
-            return if (languageState != null) {
+            return if (languageState != null && applyLanguageFilter) {
                 SearchLanguageFilter.filterBrowseItems(rawItems, languageState, explicitQuery = query)
             } else rawItems
+        }
+
+        /**
+         * Search-only page load: keeps every real YouTube item and uses the raw query instead of a
+         * language-prefixed one. Ranking, not rejection, decides what appears first.
+         */
+        fun loadNextRelaxed(): List<BrowseItem> {
+            val isFirstPage = !started
+            val page = runCatching {
+                if (!started) {
+                    extractor.fetchPage()
+                    started = true
+                    extractor.initialPage
+                } else {
+                    extractor.getPage(nextPage ?: return emptyList())
+                }
+            }.getOrNull()
+            if (page != null) {
+                nextPage = page.nextPage
+                hasMore = page.hasNextPage()
+            }
+            var items = page?.items?.mapNotNull { it.toBrowseItem(isAlbum = filter == FILTER_ALBUMS) }.orEmpty()
+            if (items.isEmpty() && isFirstPage) {
+                hasMore = false
+                items = when (filter) {
+                    FILTER_ARTISTS -> YouTubeMusicInnertube.searchArtists(
+                        query = rawQuery,
+                        glOverride = AppDisplayLocale.gl(),
+                        hlOverride = AppDisplayLocale.hl(),
+                        relaxed = true,
+                    ).map { BrowseItem.ArtistItem(it) }
+                    FILTER_SONGS -> YouTubeMusicInnertube.searchSongs(
+                        query = rawQuery,
+                        glOverride = AppDisplayLocale.gl(),
+                        hlOverride = AppDisplayLocale.hl(),
+                        relaxed = true,
+                    ).map { BrowseItem.SongItem(it) }
+                    else -> items
+                }
+            }
+            return items.distinctBy { item ->
+                when (item) {
+                    is BrowseItem.SongItem -> "s-${item.song.id}"
+                    is BrowseItem.ArtistItem -> "a-${item.artist.url}"
+                    is BrowseItem.AlbumItem -> "l-${item.album.url}"
+                }
+            }
         }
     }
 
@@ -154,16 +205,34 @@ object YouTube {
         )
     }
 
+    /** Unified Search source: strict filters and language rejection do not apply here. */
+    suspend fun searchAllRelaxed(
+        query: String,
+        languageState: SearchLanguageState? = activeLanguageState(),
+    ): TopResults = coroutineScope {
+        fun section(filter: String) = async(Dispatchers.IO) {
+            runCatching { Search(query, filter, languageState).loadNextRelaxed() }.getOrDefault(emptyList())
+        }
+        val songs = section(FILTER_SONGS)
+        val artists = section(FILTER_ARTISTS)
+        val albums = section(FILTER_ALBUMS)
+        val playlists = section(FILTER_PLAYLISTS)
+        TopResults(
+            songs = songs.await().filterIsInstance<BrowseItem.SongItem>().map { it.song }.distinctBy { it.id },
+            artists = artists.await().filterIsInstance<BrowseItem.ArtistItem>().map { it.artist }.distinctBy { it.url },
+            albums = albums.await().filterIsInstance<BrowseItem.AlbumItem>().map { it.album }.distinctBy { it.url },
+            playlists = playlists.await().filterIsInstance<BrowseItem.AlbumItem>().map { it.album }.distinctBy { it.url },
+        )
+    }
+
     fun suggestions(
         query: String,
         languageState: SearchLanguageState? = activeLanguageState(),
     ): List<String> {
         val extractor = service.suggestionExtractor.apply {
-            if (languageState != null) {
-                runCatching {
-                    forceLocalization(languageState.newPipeLocalization)
-                    forceContentCountry(languageState.newPipeContentCountry)
-                }
+            runCatching {
+                forceLocalization(AppDisplayLocale.newPipeLocalization)
+                forceContentCountry(AppDisplayLocale.newPipeContentCountry)
             }
         }
         val raw = extractor.suggestionList(query)
@@ -205,6 +274,7 @@ object YouTube {
         val popular: List<Song>,
         val albums: List<AlbumRef>,
         val videos: List<Song>,
+        val related: List<ArtistRef>,
     )
 
     suspend fun artistPage(url: String, nameHint: String): ArtistPage = coroutineScope {
@@ -245,6 +315,25 @@ object YouTube {
                     .mapNotNull { (it as? StreamInfoItem)?.toSong() }.take(12)
             }.getOrDefault(emptyList())
         }
+        val related = async(Dispatchers.IO) {
+            runCatching {
+                val tab = channel?.tabs?.firstOrNull { it.contentFilters.contains(ChannelTabs.CHANNELS) }
+                    ?: return@runCatching emptyList<ArtistRef>()
+                ChannelTabInfo.getInfo(service, tab).relatedItems
+                    .mapNotNull { it as? ChannelInfoItem }
+                    .map {
+                        ArtistRef(
+                            url = it.url,
+                            name = cleanArtist(it.name),
+                            thumb = biggest(it.thumbnails),
+                            subscribers = it.subscriberCount,
+                        )
+                    }
+                    .filter { it.url != url && it.name != name }
+                    .distinctBy { it.url }
+                    .take(10)
+            }.getOrDefault(emptyList())
+        }
 
         ArtistPage(
             artist = ArtistRef(
@@ -257,6 +346,7 @@ object YouTube {
             popular = popular.await(),
             albums = albums.await(),
             videos = videos.await(),
+            related = related.await(),
         )
     }
 
@@ -267,12 +357,15 @@ object YouTube {
     suspend fun albumPage(url: String, hint: AlbumRef?): AlbumPage = withContext(Dispatchers.IO) {
         val normalized = url.replace("music.youtube.com", "www.youtube.com")
         val info = PlaylistInfo.getInfo(service, normalized)
-        val songs = info.relatedItems.mapNotNull { it.toSong() }.toMutableList()
+        val songs = info.relatedItems.mapNotNull { it.toSong() }
+            .filterNot { GenuineMusicPredicate.isNonMusicCollectionItem(it) }
+            .toMutableList()
         var next = info.nextPage
         var pages = 0
         while (Page.isValid(next) && pages < MAX_PLAYLIST_PAGES) {
             val more = runCatching { PlaylistInfo.getMoreItems(service, normalized, next) }.getOrNull() ?: break
             songs += more.items.mapNotNull { it.toSong() }
+                .filterNot { GenuineMusicPredicate.isNonMusicCollectionItem(it) }
             next = more.nextPage
             pages++
         }
@@ -368,6 +461,8 @@ object YouTube {
             isUploaderVerified = isUploaderVerified,
             rawUploaderName = rawUploader,
             hasSquareArtwork = hasSquareThumb(thumbnails),
+            viewCount = viewCount.takeIf { it > 0L } ?: 0L,
+            uploadedAtMillis = uploadDate?.instant?.toEpochMilli() ?: 0L,
         )
     }
 

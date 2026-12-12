@@ -7,6 +7,7 @@ import com.velvet.app.data.Song
 import com.velvet.app.data.YouTubeMusicInnertube
 import com.velvet.app.diagnostics.DiagnosticsLogger
 import com.velvet.app.diagnostics.QueueHealthMonitor
+import com.velvet.app.playback.QueueConsistencyGate
 import com.velvet.app.playback.QueueManager
 import com.velvet.app.recommendation.candidates.CandidatePoolBuilder
 import com.velvet.app.recommendation.candidates.InstantTrackCatalog
@@ -215,6 +216,26 @@ class F0RealYtmFunnelEvidenceTest {
     }
 
     @Test
+    fun realDevotionalFixtureRejectsSecondChalisaFamilyAndLofiLeak() {
+        val spec = specs.first { it.key == "devotional" }
+        val (page1, page2) = loadFixturePages(spec)
+        val fixtureSongs = (page1.songs + page2.songs).distinctBy { it.id }
+        val chalisaVariant = fixtureSongs.first { it.title.contains("Hanuman Chalisa", ignoreCase = true) }
+        val lofiLeak = fixtureSongs.first { it.title.contains("Lofi", ignoreCase = true) }
+        val otherWork = fixtureSongs.first { it.title == "Achyutam Keshavam" }
+        val blockedIds = setOf(chalisaVariant.id, lofiLeak.id, otherWork.id)
+        val window = listOf(spec.seed) + fixtureSongs.filterNot { it.id in blockedIds }.take(23)
+
+        val accepted = QueueConsistencyGate.filter(listOf(chalisaVariant, lofiLeak, otherWork), window)
+
+        assertEquals(
+            "real YTM page must allow a different devotional work but no second Chalisa family or Lofi leak",
+            listOf(otherWork.id),
+            accepted.map { it.id },
+        )
+    }
+
+    @Test
     fun realYtmFixturesThroughEngineMeasureColdAndLibraryFunnelNumbers() = runBlocking {
         val phoneLibrary = buildSimulatedUserPhoneLibrary()
         val featureRepo = TrackFeatureRepository()
@@ -307,6 +328,24 @@ class F0RealYtmFunnelEvidenceTest {
                 val funnels = QueueHealthMonitor.recentFunnels(30).reversed()
                 assertTrue("${spec.key} (warm=$warmLibrary) must record at least 1 refill funnel", funnels.isNotEmpty())
                 val activeFunnels = funnels.filter { it.decision != "SKIP" }.ifEmpty { funnels }
+                if (spec.key == "devotional") {
+                    assertTrue(
+                        "Devotional funnel must carry the locked session category",
+                        activeFunnels.all { it.sessionIdentity.category == "devotional" },
+                    )
+                    assertTrue("Accepted tiers must be recorded", activeFunnels.any { it.acceptedTierCounts.isNotEmpty() })
+                    assertTrue(
+                        "Outside-session identity candidates must be visible in funnel data",
+                        activeFunnels.any { it.rejectReasonCounts.containsKey("outside_session_identity") },
+                    )
+                    val plain = QueueHealthMonitor.formatLastFunnelsPlainText(30)
+                    assertTrue(plain.contains("sessionIdentity=category=devotional"))
+                    assertTrue(plain.contains("acceptedTiers="))
+                    val snapshot = QueueHealthMonitor.state.value
+                    assertEquals("devotional", snapshot.sessionVibe.identity.category)
+                    assertTrue(snapshot.sessionVibe.identity.locked)
+                    assertTrue(snapshot.rejectReasonCounts.containsKey("outside_session_identity"))
+                }
                 val n = activeFunnels.size.toDouble()
                 val avgFetched = activeFunnels.sumOf { it.totalFunnel.fetched } / n
                 val avgElig = activeFunnels.sumOf { it.totalFunnel.afterEligibility } / n

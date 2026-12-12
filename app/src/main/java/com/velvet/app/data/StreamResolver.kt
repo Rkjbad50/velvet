@@ -7,6 +7,7 @@ import com.velvet.app.diagnostics.LastErrorTracker
 import com.velvet.app.diagnostics.QueueHealthMonitor
 import com.velvet.app.diagnostics.StreamPrefetchEntry
 import com.velvet.app.diagnostics.StreamPrefetchStatus
+import com.velvet.app.recommendation.identity.ReleaseAudioClassifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -60,7 +62,12 @@ object StreamResolver {
     // keyed by "<id>|hi" or "<id>|lo": each quality has its own entry, so a slow lookup started
     // before a quality switch can only ever publish into its own slot
     private val cache = BoundedCache<String, Resolved>(300)
-    private val locks = BoundedCache<String, Any>(300)
+    // Fixed striped monitors so a lock object can never be evicted by LRU while another thread holds it.
+    private val stripedLocks = Array(64) { Any() }
+    private fun lockFor(key: String): Any = stripedLocks[(key.hashCode() and 0x7FFFFFFF) % stripedLocks.size]
+    private val relatedFallbackExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "velvet-stream-rel").apply { isDaemon = true }
+    }
     private val relatedCache = BoundedCache<String, List<Song>>(100)
     private val nextContinuationTokens = BoundedCache<String, String>(120)
     private val prefetchInFlight = Collections.synchronizedSet(mutableSetOf<String>())
@@ -293,7 +300,7 @@ object StreamResolver {
         val startTime = System.currentTimeMillis()
         var clientName = "Unknown"
         try {
-            synchronized(locks.getOrPut(k) { Any() }) {
+            synchronized(lockFor(k)) {
                 peek(videoId, saver)?.let { cachedAfterLock ->
                     if (!isPrefetch) {
                         val waitedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
@@ -408,7 +415,7 @@ object StreamResolver {
         if (!loadNextPage) {
             relatedCache[videoId]?.let { return it }
         }
-        synchronized(locks.getOrPut("rel|$videoId") { Any() }) {
+        synchronized(lockFor("rel|$videoId")) {
             fun isDistinctFromSeed(seed: Song?, cand: Song): Boolean {
                 if (cand.id == videoId) return false
                 if (seed == null) return true
@@ -443,7 +450,7 @@ object StreamResolver {
                 nextContinuationTokens[videoId] = tok
             }
             val firstFiltered = firstPage.songs
-                .filter { cand -> cand.isPureMusic() && cand.isOriginalMusicAudio() && isDistinctFromSeed(seedHint, cand) }
+                .filter { cand -> ReleaseAudioClassifier.isPureMusicForGeneratedQueue(cand) && cand.isOriginalMusicAudio() && isDistinctFromSeed(seedHint, cand) }
                 .distinctBy { it.id }
 
             val extraContSongs = if (
@@ -474,14 +481,16 @@ object StreamResolver {
 
             // 2. Parallel supplement when InnerTube radio panel was sparse (< 6 verified distinct tracks)
             val parallelStartMs = System.currentTimeMillis()
-            val streamInfoFuture = CompletableFuture.supplyAsync {
-                runCatching { YouTube.streamInfo(videoId) }.getOrNull()
-            }
+            val streamInfoFuture = CompletableFuture.supplyAsync(
+                { runCatching { YouTube.streamInfo(videoId) }.getOrNull() },
+                relatedFallbackExecutor,
+            )
             val seedArtistHint = seedHint?.artist?.removeSuffix(" - Topic")?.trim().orEmpty()
             val catalogSearchFuture: CompletableFuture<List<Song>>? = if (seedArtistHint.isNotBlank()) {
-                CompletableFuture.supplyAsync {
-                    runCatching { YouTubeMusicInnertube.searchSongs("$seedArtistHint songs") }.getOrDefault(emptyList())
-                }
+                CompletableFuture.supplyAsync(
+                    { runCatching { YouTubeMusicInnertube.searchSongs("$seedArtistHint songs") }.getOrDefault(emptyList()) },
+                    relatedFallbackExecutor,
+                )
             } else {
                 null
             }
@@ -490,7 +499,7 @@ object StreamResolver {
             val effectiveSeed = seedHint ?: info?.let { runCatching { YouTube.songFrom(it) }.getOrNull() }
             val newPipeRelated = info?.relatedItems
                 ?.mapNotNull { (it as? StreamInfoItem)?.toSong() }
-                ?.filter { it.isPureMusic() && it.isOriginalMusicAudio() && isDistinctFromSeed(effectiveSeed, it) }
+                ?.filter { ReleaseAudioClassifier.isPureMusicForGeneratedQueue(it) && it.isOriginalMusicAudio() && isDistinctFromSeed(effectiveSeed, it) }
                 ?.sortedByDescending { it.preferredMusicSource || it.isTopicRelease }
                 .orEmpty()
 
@@ -498,7 +507,7 @@ object StreamResolver {
             val catalogSongs = runCatching {
                 catalogSearchFuture?.get(remainingBudgetMs, TimeUnit.MILLISECONDS)
             }.getOrNull().orEmpty().filter {
-                it.isPureMusic() && it.isOriginalMusicAudio() && isDistinctFromSeed(effectiveSeed, it)
+                ReleaseAudioClassifier.isPureMusicForGeneratedQueue(it) && it.isOriginalMusicAudio() && isDistinctFromSeed(effectiveSeed, it)
             }
 
             val finalRelated = (innertubeRelated + newPipeRelated + catalogSongs)
@@ -531,7 +540,7 @@ object StreamResolver {
                 break
             }
             val fresh = nextPage.songs.filter { cand ->
-                cand.isPureMusic() &&
+                ReleaseAudioClassifier.isPureMusicForGeneratedQueue(cand) &&
                     cand.isOriginalMusicAudio() &&
                     isDistinct(cand) &&
                     alreadyPresentIds.add(cand.id)

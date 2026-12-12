@@ -337,14 +337,15 @@ object AppUpdater {
      * If certificates differ: deletes [apkFile] and throws [CertificateMismatchException].
      */
     fun verifySigningCertificate(context: Context, apkFile: File): Boolean {
-        val installed = getInstalledSignatures(context)
-        val apk = getApkSignatures(context, apkFile)
+        return verifySigningCertificate(getInstalledSignatures(context), getApkSignatures(context, apkFile), apkFile)
+    }
 
-        // If running in pure JVM test environment without valid PackageInfo, skip safely
-        if (installed.isEmpty() || apk.isEmpty()) {
-            return true
-        }
-
+    /**
+     * Fail-closed signature policy: an unreadable or empty signature list must never
+     * approve an APK. Kept as an internal overload so the policy is JVM-testable
+     * without mocking Android's private package-manager APIs.
+     */
+    internal fun verifySigningCertificate(installed: List<ByteArray>, apk: List<ByteArray>, apkFile: File): Boolean {
         return verifyCertificates(installed, apk, apkFile)
     }
 

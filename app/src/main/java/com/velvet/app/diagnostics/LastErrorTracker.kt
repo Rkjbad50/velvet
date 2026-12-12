@@ -1,6 +1,8 @@
 package com.velvet.app.diagnostics
 
+import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,7 @@ object LastErrorTracker {
     @Volatile var lastResolvedClient: String? = null
     @Volatile var lastResolveDurationMs: Long? = null
 
+    @OptIn(UnstableApi::class)
     fun record(
         error: Throwable,
         videoId: String? = null,

@@ -25,9 +25,12 @@ import com.velvet.app.recommendation.engine.QueueRefillSnapshot
 import com.velvet.app.recommendation.engine.RefillDecision
 import com.velvet.app.recommendation.engine.RunwayPolicy
 import com.velvet.app.recommendation.engine.RunwayTrigger
+import com.velvet.app.recommendation.filtering.SessionConsistency
+import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.PlaybackAttribution
 import com.velvet.app.recommendation.model.RecommendationMode
 import com.velvet.app.recommendation.model.RecommendationSurface
+import com.velvet.app.recommendation.model.SessionContract
 import com.velvet.app.data.StreamResolver
 import com.velvet.app.data.YouTube
 import com.velvet.app.data.isDuplicateOf
@@ -40,6 +43,7 @@ import com.velvet.app.playback.PlaybackCheckpointScheduler
 import com.velvet.app.playback.PlaybackService
 import com.velvet.app.playback.PlaybackStateManager
 import com.velvet.app.playback.PlaylistStart
+import com.velvet.app.playback.QueueConsistencyGate
 import com.velvet.app.playback.QueueExoAdapter
 import com.velvet.app.playback.QueueItem
 import com.velvet.app.playback.QueueManager
@@ -99,6 +103,8 @@ object PlayerConnection {
     }
     var currentPlaylistId by mutableStateOf<String?>(null)
         private set
+    var currentPlaybackContext by mutableStateOf<PlaybackContext?>(null)
+        private set
     var isRadioActive by mutableStateOf(false)
         private set
     var isArtistRadioActive by mutableStateOf(false)
@@ -106,6 +112,8 @@ object PlayerConnection {
     var radioSeedSong by mutableStateOf<Song?>(null)
         private set
     var activeRadioSessionId by mutableStateOf<String?>(null)
+        private set
+    var activeSessionContract by mutableStateOf<SessionContract?>(null)
         private set
     var radioBannerState by mutableStateOf<RadioBannerState?>(null)
         private set
@@ -147,6 +155,45 @@ object PlayerConnection {
      */
     val isUserPlaylistActive: Boolean
         get() = currentPlaylistId != null && VelvetApp.library.data.value.playlists.any { it.id == currentPlaylistId }
+
+    /** Human-readable (eyebrow, title) describing the active playback source for Spotify-style Queue headers. */
+    fun playbackSourceSummary(): Pair<String, String> {
+        if (isArtistRadioActive) {
+            val artist = radioSeedSong?.artist?.takeIf { it.isNotBlank() } ?: current?.artist?.takeIf { it.isNotBlank() } ?: "Artist"
+            return "PLAYING FROM ARTIST RADIO" to "$artist Radio"
+        }
+        if (isRadioActive) {
+            val seedTitle = radioSeedSong?.title?.takeIf { it.isNotBlank() } ?: current?.title?.takeIf { it.isNotBlank() } ?: "Song"
+            return "PLAYING FROM RADIO" to "$seedTitle Radio"
+        }
+        val ctx = currentPlaybackContext
+        if (ctx != null && ctx.title.isNotBlank()) {
+            val eyebrow = when (ctx.type) {
+                RecentType.ALBUM -> "PLAYING FROM ALBUM"
+                RecentType.ARTIST -> "PLAYING FROM ARTIST"
+                RecentType.LOCAL_PLAYLIST, RecentType.REMOTE_PLAYLIST -> "PLAYING FROM PLAYLIST"
+                RecentType.GENRE_MIX, RecentType.UNKNOWN -> "PLAYING FROM"
+            }
+            return eyebrow to ctx.title
+        }
+        val pid = currentPlaylistId
+        if (!pid.isNullOrBlank()) {
+            val playlistName = runCatching {
+                VelvetApp.library.data.value.playlists.find { it.id == pid }?.name?.takeIf { it.isNotBlank() }
+            }.getOrNull() ?: "Playlist"
+            return "PLAYING FROM PLAYLIST" to playlistName
+        }
+        val albumName = current?.album?.takeIf { it.isNotBlank() }
+        if (queueState.sourceList.size > 1 && albumName != null) {
+            return "PLAYING FROM ALBUM" to albumName
+        }
+        val isAutoplay = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(false)
+        return if (isAutoplay) {
+            "PLAYING FROM AUTOPLAY" to "Autoplay"
+        } else {
+            "PLAYING FROM QUEUE" to "Your Queue"
+        }
+    }
 
     /**
      * Returns true if the session belonging to [playlistId] is currently active in the queue.
@@ -453,6 +500,8 @@ object PlayerConnection {
     // ── Connection plumbing ──────────────────────────────────────────────────
     private var appContext: Context? = null
     private var started = false
+    private var reconnectAttempts = 0
+    private var reconnectJob: kotlinx.coroutines.Job? = null
     private var future: ListenableFuture<MediaController>? = null
     private val pending = ArrayDeque<(MediaController) -> Unit>()
 
@@ -474,6 +523,8 @@ object PlayerConnection {
 
     fun disconnect() {
         started = false
+        reconnectJob?.cancel()
+        reconnectJob = null
         nextTapCoalescer.cancel()
         checkpointScheduler.flushNow()
         checkpointScheduler.stop()
@@ -503,7 +554,15 @@ object PlayerConnection {
                     if (this@PlayerConnection.controller === controller) {
                         this@PlayerConnection.controller = null
                         future = null
-                        ensureConnected()
+                        if (started) {
+                            reconnectJob?.cancel()
+                            val delayMs = minOf(400L * (1 shl reconnectAttempts.coerceAtMost(4)), 6_000L)
+                            reconnectAttempts++
+                            reconnectJob = runwayMainScope.launch {
+                                kotlinx.coroutines.delay(delayMs)
+                                ensureConnected()
+                            }
+                        }
                     }
                 }
             })
@@ -513,6 +572,7 @@ object PlayerConnection {
             if (future !== f) { MediaController.releaseFuture(f); return@addListener }
             val c = runCatching { f.get() }.getOrNull()
             if (c == null) { future = null; error = "Couldn't connect to the player"; return@addListener }
+            reconnectAttempts = 0
             c.addListener(listener)
             controller = c
             if (c.mediaItemCount == 0) {
@@ -528,16 +588,20 @@ object PlayerConnection {
     private var trackStartedAt: Long = System.currentTimeMillis()
     private var lastRecordedEventSongId: String? = null
 
-    fun recordCurrentPlaybackEnd(endReason: com.velvet.app.data.ListenEndReason? = null) {
+    fun recordCurrentPlaybackEnd(
+        endReason: com.velvet.app.data.ListenEndReason? = null,
+        adaptUpcomingQueue: Boolean = true,
+    ) {
         val song = current ?: return
         if (song.id == lastRecordedEventSongId && endReason == null) return
         val posMs = controller?.currentPosition ?: savedInitialPositionMs
         val dur = if (durationMs > 0) durationMs else (song.durationSec.toLong() * 1000L)
         val pct = if (dur > 0) (posMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
 
-        val reason = endReason ?: if (pct >= 0.85f || (dur > 0 && dur - posMs < 5000L)) {
+        val isCompletedThreshold = pct >= 0.70f || (dur > 0L && posMs > 0L && (dur - posMs) <= 15_000L)
+        val reason = endReason ?: if (isCompletedThreshold) {
             com.velvet.app.data.ListenEndReason.COMPLETED
-        } else if (posMs < 30_000L) {
+        } else if (posMs < 18_000L && (dur <= 0L || pct < 0.25f)) {
             com.velvet.app.data.ListenEndReason.SKIP_EARLY
         } else {
             com.velvet.app.data.ListenEndReason.SKIP_LATE
@@ -569,13 +633,28 @@ object PlayerConnection {
             liked = isLiked,
         )
         VelvetApp.library.recordListenEvent(event)
-        if (isRadioActive) {
-            when (reason) {
-                com.velvet.app.data.ListenEndReason.COMPLETED,
-                com.velvet.app.data.ListenEndReason.REPLAY -> VelvetApp.radioSessionManagerOrNull()?.onTrackCompletedOrLiked(song)
-                com.velvet.app.data.ListenEndReason.SKIP_EARLY -> VelvetApp.radioSessionManagerOrNull()?.onTrackSkippedEarly(song)
-                else -> Unit
+        when (reason) {
+            com.velvet.app.data.ListenEndReason.COMPLETED,
+            com.velvet.app.data.ListenEndReason.REPLAY ->
+                VelvetApp.radioSessionManagerOrNull()?.onTrackCompletedOrLiked(song)
+            com.velvet.app.data.ListenEndReason.SKIP_EARLY -> {
+                VelvetApp.radioSessionManagerOrNull()?.onTrackSkippedEarly(song)
+                if (adaptUpcomingQueue) {
+                    com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                        "ALGO-DEBUG",
+                        "SkipAdapt earlySkip='${song.title}' posMs=$posMs durMs=$dur pct=${(pct * 100).toInt()}%",
+                    )
+                    val pruned = queueManager.pruneAutoSuggestedOnEarlySkip(song)
+                    if (pruned > 0) {
+                        syncQueueState()
+                        syncToExoPlayer(isRadio = isRadioActive)
+                        if (VelvetApp.library.data.value.autoplay || isRadioActive) {
+                            requestRunwayRefill(RunwayTrigger.QUEUE_MUTATION, seedId = song.id, force = true)
+                        }
+                    }
+                }
             }
+            else -> Unit
         }
         lastRecordedEventSongId = song.id
         trackStartedAt = System.currentTimeMillis()
@@ -799,9 +878,6 @@ object PlayerConnection {
         if (p.isPlaying && exoCurrent != null && exoCurrent.id == current?.id && posSync.positionMs > 0L) {
             VelvetApp.eventRecorderOrNull()?.onPlaybackProgress(exoCurrent.id, posSync.positionMs, durationMs)
         }
-        if (!p.isPlaying && !exoPlayIntended && posSync.positionMs > 0L) {
-            persistState()
-        }
     }
 
     private fun buildPersistedStateOrNull(): PersistedPlaybackState? {
@@ -823,9 +899,12 @@ object PlayerConnection {
             history = reconciled.history.map { it.song },
             sourceList = reconciled.sourceList.map { it.song },
             playlistId = currentPlaylistId,
+            contextTitle = currentPlaybackContext?.title,
+            contextType = currentPlaybackContext?.type?.name,
             isRadio = isRadioActive,
             isArtistRadio = isArtistRadioActive,
             radioSeedSong = radioSeedSong,
+            sessionContract = activeSessionContract,
             shuffleMode = reconciled.shuffleMode,
             repeatMode = reconciled.repeatMode,
             removedSongIds = reconciled.removedSongIds,
@@ -854,20 +933,48 @@ object PlayerConnection {
             val song = saved.song
             current = song
             currentPlaylistId = saved.playlistId
+            currentPlaybackContext = saved.contextTitle?.takeIf { it.isNotBlank() }?.let { title ->
+                val resolvedType = saved.contextType?.let { typeName ->
+                    runCatching { RecentType.valueOf(typeName) }.getOrNull()
+                } ?: RecentType.UNKNOWN
+                PlaybackContext(
+                    id = saved.playlistId ?: title,
+                    type = resolvedType,
+                    title = title,
+                )
+            }
             isRadioActive = saved.isRadio
             isArtistRadioActive = saved.isRadio && saved.isArtistRadio
             radioSeedSong = saved.radioSeedSong ?: if (saved.isRadio) song else null
+
+            val libData = VelvetApp.library.data.value
+            val featureRepo = currentFeatureRepository()
+            val artistMap = currentArtistLanguageMap()
+            val contractForSaved = saved.sessionContract ?: if (saved.isRadio || libData.autoplay) {
+                val seed = saved.radioSeedSong ?: saved.song
+                val mode = when {
+                    saved.isArtistRadio -> RecommendationMode.ARTIST_RADIO
+                    saved.isRadio -> RecommendationMode.SONG_RADIO
+                    else -> RecommendationMode.AUTOPLAY_REFILL
+                }
+                SessionConsistency.buildContract(seed, mode, featureRepo, artistMap, saved.savedAt)
+            } else null
+            val sanitizedSaved = SessionConsistency.sanitizeRestored(saved, contractForSaved, featureRepo, artistMap)
+            applySessionContract(
+                if (sanitizedSaved.isRadio) sanitizedSaved.sessionContract ?: contractForSaved else contractForSaved,
+            )
+
             savedInitialPositionMs = saved.positionMs
             durationMs = if (saved.durationMs > 0L) saved.durationMs else (song.durationSec * 1000L)
 
-            val resolvedSavedShuffle = if (saved.shuffleMode != ShuffleMode.OFF) {
-                saved.shuffleMode
-            } else if (saved.upNext.isEmpty() && saved.sourceList.isEmpty()) {
+            val resolvedSavedShuffle = if (sanitizedSaved.shuffleMode != ShuffleMode.OFF) {
+                sanitizedSaved.shuffleMode
+            } else if (sanitizedSaved.upNext.isEmpty() && sanitizedSaved.sourceList.isEmpty()) {
                 persistedShuffleEnum()
             } else {
                 ShuffleMode.OFF
             }
-            val effectiveSaved = saved.copy(shuffleMode = resolvedSavedShuffle)
+            val effectiveSaved = sanitizedSaved.copy(shuffleMode = resolvedSavedShuffle)
             DismissedTrackRegistry.restore(
                 videoIds = effectiveSaved.removedSongIds,
                 groupIds = effectiveSaved.removedGroupIds,
@@ -922,7 +1029,7 @@ object PlayerConnection {
         val outgoingPos = controller?.currentPosition ?: savedInitialPositionMs
         val outgoingDur = durationMs
         if (current != null) {
-            recordCurrentPlaybackEnd(endReason = null)
+            recordCurrentPlaybackEnd(endReason = null, adaptUpcomingQueue = false)
         }
         if (context != null) {
             VelvetApp.library.addContextRecent(context)
@@ -931,15 +1038,39 @@ object PlayerConnection {
         activeParentAlbumArt = albumFallback
         val preparedSongs = com.velvet.app.playback.CoverArtResolver.applyInitialKnownArtwork(songs, albumFallback)
         currentPlaylistId = playlistId
+        currentPlaybackContext = context
         isRadioActive = radio
         isArtistRadioActive = if (radio) isArtistRadio else false
         radioSeedSong = if (radio) (preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()) else null
         if (!radio) {
             activeRadioSessionId = null
-            VelvetApp.radioSessionManagerOrNull()?.clearSession()
+            val freshSeed = preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()
+            if (freshSeed != null) {
+                VelvetApp.radioSessionManagerOrNull()?.startSession(
+                    anchor = freshSeed,
+                    mode = attribution.mode ?: RecommendationMode.AUTOPLAY_REFILL,
+                    sessionId = UUID.randomUUID().toString(),
+                )
+            } else {
+                VelvetApp.radioSessionManagerOrNull()?.clearSession()
+            }
             dismissRadioBanner()
         } else {
             activeRadioSessionId = attribution.recommendationSessionId ?: activeRadioSessionId
+        }
+        val sessionSeed = preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()
+        val shouldFreezeSession = radio ||
+            VelvetApp.library.data.value.autoplay ||
+            attribution.mode != null
+        if (shouldFreezeSession && sessionSeed != null) {
+            val mode = if (radio) {
+                if (isArtistRadio) RecommendationMode.ARTIST_RADIO else RecommendationMode.SONG_RADIO
+            } else {
+                attribution.mode ?: RecommendationMode.AUTOPLAY_REFILL
+            }
+            applySessionContract(freezeSessionContract(sessionSeed, mode))
+        } else {
+            applySessionContract(null)
         }
         val isUserPlaylist = playlistId != null && VelvetApp.library.data.value.playlists.any { it.id == playlistId }
         val start = playlistId?.let { PlaylistStart(it, UUID.randomUUID().toString()) }
@@ -1016,7 +1147,11 @@ object PlayerConnection {
 
         if (isAutoplayOn) {
             queueManager.current?.id?.let {
-                requestRunwayRefill(RunwayTrigger.TRACK_CHANGE, seedId = it)
+                requestRunwayRefill(
+                    trigger = RunwayTrigger.TRACK_CHANGE,
+                    seedId = it,
+                    force = queueManager.upNext.isEmpty(),
+                )
             }
             // Prefetch next upcoming track off main without competing on current anchor
             queueManager.upNext.firstOrNull()?.song?.let {
@@ -1085,7 +1220,11 @@ object PlayerConnection {
                     listOfNotNull(queueManager.current) +
                     queueManager.userQueue.map { it.song }
                 )
-                val langIds = mapLanguagesToIso(VelvetApp.library.data.value.musicLanguages)
+                val libData = VelvetApp.library.data.value
+                val (langIds, _) = frozenLanguagePolicy(
+                    fallback = mapLanguagesToIso(libData.musicLanguages),
+                    fallbackAllowMixed = libData.allowMixedLanguagesInAutoplay,
+                )
                 val candidates = mutableListOf<Song>()
                 for (seed in seeds.take(3)) {
                     val result = VelvetApp.recommendationEngine.nextSimilar(
@@ -1101,28 +1240,28 @@ object PlayerConnection {
                     candidates.addAll(result.candidates.map { it.song })
                 }
 
-                val sorted = candidates
+                val distinct = candidates
                     .filterNot { com.velvet.app.playback.DismissedTrackRegistry.isDismissed(it) }
                     .distinctBy { it.id }
-                    .take(12)
+                val gated = filterGeneratedCandidates(distinct, currentSong).take(12)
 
-                    withContext(Dispatchers.Main) {
-                        if (queueManager.shuffleMode == ShuffleMode.SMART && sorted.isNotEmpty()) {
-                            VelvetApp.eventRecorderOrNull()?.registerAutoplayCandidates(
-                                requestId = UUID.randomUUID().toString(),
-                                candidates = sorted,
-                                mode = RecommendationMode.AUTOPLAY_REFILL,
-                                sourceId = "smart_shuffle",
-                            )
-                            queueManager.injectSmartRecommendations(sorted)
-                            syncQueueState()
-                            syncToExoPlayer()
-                        }
+                withContext(Dispatchers.Main) {
+                    if (queueManager.shuffleMode == ShuffleMode.SMART && gated.isNotEmpty()) {
+                        VelvetApp.eventRecorderOrNull()?.registerAutoplayCandidates(
+                            requestId = UUID.randomUUID().toString(),
+                            candidates = gated,
+                            mode = RecommendationMode.AUTOPLAY_REFILL,
+                            sourceId = "smart_shuffle",
+                        )
+                        queueManager.injectSmartRecommendations(gated)
+                        syncQueueState()
+                        syncToExoPlayer()
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1185,6 +1324,56 @@ object PlayerConnection {
             syncToExoPlayer()
             requestRunwayRefill(RunwayTrigger.QUEUE_MUTATION)
         }
+    }
+
+    /** Clear all manually user-queued items ("Next in queue"), preserving current and upcoming context. */
+    fun clearUserQueue(): Boolean {
+        if (isQueueLocked) return false
+        val cleared = queueManager.clearUserQueue()
+        if (cleared) {
+            syncQueueState()
+            syncToExoPlayer()
+            requestRunwayRefill(RunwayTrigger.QUEUE_MUTATION)
+        }
+        return cleared
+    }
+
+    /** Batch-remove multiple queued tracks by [qids] in one atomic queue update. */
+    fun removeItems(qids: Collection<String>): Int {
+        if (isQueueLocked || qids.isEmpty()) return 0
+        val removed = queueManager.removeItems(qids)
+        if (removed.isNotEmpty()) {
+            for (item in removed) {
+                if (!DismissedTrackRegistry.isDismissed(item.song)) {
+                    DismissedTrackRegistry.recordDismissal(item)
+                }
+                VelvetApp.eventRecorderOrNull()?.recordQueueRemoved(
+                    song = item.song,
+                    wasModelRecommended = item.isSmartRecommended,
+                )
+            }
+            syncQueueState()
+            syncToExoPlayer()
+            requestRunwayRefill(RunwayTrigger.QUEUE_MUTATION)
+        }
+        return removed.size
+    }
+
+    /** Move selected upcoming items into the bottom of userQueue ("Next in queue"). */
+    fun moveToUserQueue(qids: Collection<String>): Int {
+        if (isQueueLocked || qids.isEmpty()) return 0
+        val targetSet = qids.toSet()
+        val movedSongs = queueManager.upNext.filter { it.qid in targetSet }.map { it.song }
+        val movedCount = queueManager.moveToUserQueue(targetSet)
+        if (movedCount > 0) {
+            for (song in movedSongs) {
+                VelvetApp.eventRecorderOrNull()?.recordQueueAdded(song, RecommendationSurface.PLAYER_NEXT)
+            }
+            syncQueueState()
+            syncToExoPlayer()
+            requestRunwayRefill(RunwayTrigger.QUEUE_MUTATION)
+        }
+        return movedCount
     }
 
     /** Remove a queue item by qid. */
@@ -1302,6 +1491,7 @@ object PlayerConnection {
         isRadioActive = true
         isArtistRadioActive = false
         currentPlaylistId = null
+        currentPlaybackContext = null
         triggerRadioBanner(song.title)
         val radioSessionId = VelvetApp.eventRecorderOrNull()?.recordRadioStarted(
             seed = song,
@@ -1314,9 +1504,9 @@ object PlayerConnection {
             mode = RecommendationMode.SONG_RADIO,
             sessionId = radioSessionId ?: UUID.randomUUID().toString(),
         )
-        VelvetApp.recommendationEngineOrNull()?.invalidateCandidateCache(song.id)
 
         if (current?.id == song.id) {
+            applySessionContract(freezeSessionContract(song, RecommendationMode.SONG_RADIO))
             com.velvet.app.playback.DismissedTrackRegistry.clear()
             queueManager.clearUpcoming(clearRemoved = true)
             syncQueueState()
@@ -1341,6 +1531,7 @@ object PlayerConnection {
         isRadioActive = true
         isArtistRadioActive = true
         currentPlaylistId = null
+        currentPlaybackContext = null
         triggerRadioBanner("${seed.artist} Radio")
         val radioSessionId = VelvetApp.eventRecorderOrNull()?.recordRadioStarted(
             seed = seed,
@@ -1354,7 +1545,6 @@ object PlayerConnection {
             sessionId = radioSessionId ?: UUID.randomUUID().toString(),
             selectedArtistId = seed.artist,
         )
-        VelvetApp.recommendationEngineOrNull()?.invalidateCandidateCache(seed.id)
         play(
             listOf(seed),
             radio = true,
@@ -1453,7 +1643,26 @@ object PlayerConnection {
     }
 
     fun onAutoplayToggledOn() {
+        queueManager.setAutoplay(true)
+        if (activeSessionContract == null) {
+            (current ?: queueManager.current)?.let { seed ->
+                applySessionContract(freezeSessionContract(seed, RecommendationMode.AUTOPLAY_REFILL))
+            }
+        }
         requestRunwayRefill(RunwayTrigger.AUTOPLAY_TOGGLED)
+    }
+
+    fun onAutoplayToggledOff() {
+        queueManager.setAutoplay(false)
+        if (isRadioActive) return
+        isAutoplayLoading = false
+        refillStallStartedAtMs = null
+        refillStallAnchorId = null
+        val removed = queueManager.clearAutoSuggestedUpcoming()
+        if (removed > 0) {
+            syncQueueState()
+            syncToExoPlayer()
+        }
     }
 
     fun onNetworkRegained() {
@@ -1468,6 +1677,10 @@ object PlayerConnection {
         val st = queueManager.state
         val ver = queueManager.queueVersion
         val activeSong = st.current?.song ?: current
+        val (preferredLanguages, allowMixed) = frozenLanguagePolicy(
+            fallback = mapLanguagesToIso(libData.musicLanguages),
+            fallbackAllowMixed = libData.allowMixedLanguagesInAutoplay,
+        )
         return QueueRefillSnapshot(
             currentSong = activeSong,
             upcomingSongs = st.upNext.map { it.song },
@@ -1480,8 +1693,9 @@ object PlayerConnection {
             isArtistRadioActive = isArtistRadioActive,
             radioSeedSong = radioSeedSong,
             radioSessionId = activeRadioSessionId,
-            preferredLanguageIds = mapLanguagesToIso(libData.musicLanguages),
-            allowMixedLanguages = libData.allowMixedLanguagesInAutoplay,
+            sessionContract = activeSessionContract,
+            preferredLanguageIds = preferredLanguages,
+            allowMixedLanguages = allowMixed,
             artistLanguageMap = libData.artistLanguageMap,
             fallbackAnchorPool = st.history
                 .asReversed()
@@ -1489,7 +1703,7 @@ object PlayerConnection {
                 .distinctBy { it.id }
                 .filterNot { it.id == activeSong?.id }
                 .take(10),
-            seedSongsOverride = if (isRadioActive) {
+            seedSongsOverride = if (isRadioActive || libData.autoplay) {
                 val anchor = radioSeedSong ?: activeSong
                 if (anchor != null) VelvetApp.radioSessionManagerOrNull()?.evolvedSeedSongs(anchor).orEmpty() else emptyList()
             } else emptyList(),
@@ -1502,6 +1716,54 @@ object PlayerConnection {
     private fun mapLanguagesToIso(languages: List<String>): Set<String> =
         com.velvet.app.data.LanguageLocaleConfig.mapLanguagesToIso(languages)
 
+    private fun currentFeatureRepository(): com.velvet.app.recommendation.features.TrackFeatureRepository =
+        runCatching { VelvetApp.trackFeatureRepository }.getOrNull()
+            ?: com.velvet.app.recommendation.features.TrackFeatureRepository()
+
+    private fun currentArtistLanguageMap(): Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile> =
+        runCatching { VelvetApp.library.data.value.artistLanguageMap }.getOrDefault(emptyMap())
+
+    private fun freezeSessionContract(seed: Song, mode: RecommendationMode): SessionContract {
+        val contract = SessionConsistency.buildContract(
+            seed = seed,
+            mode = mode,
+            featureRepository = currentFeatureRepository(),
+            artistLanguageMap = currentArtistLanguageMap(),
+        )
+        val sessionId = activeRadioSessionId
+        return if (isRadioActive && sessionId != null) {
+            contract.copy(sessionId = sessionId)
+        } else contract
+    }
+
+    private fun applySessionContract(contract: SessionContract?) {
+        activeSessionContract = contract
+        queueManager.setSessionContract(contract, currentFeatureRepository(), currentArtistLanguageMap())
+    }
+
+    private fun frozenLanguagePolicy(fallback: Set<String>, fallbackAllowMixed: Boolean): Pair<Set<String>, Boolean> {
+        val contract = activeSessionContract
+        if (contract != null && contract.languageIds.isNotEmpty()) {
+            return contract.languageIds to false
+        }
+        return fallback to fallbackAllowMixed
+    }
+
+    private fun filterGeneratedCandidates(candidates: List<Song>, seed: Song): List<Song> {
+        val window = listOfNotNull(current, queueManager.current) +
+            queueManager.history +
+            queueManager.upNext.map { it.song } +
+            queueManager.userQueue.map { it.song }
+        val consistent = QueueConsistencyGate.filter(candidates, window)
+        val contract = activeSessionContract ?: return consistent
+        return SessionConsistency.filter(
+            candidates = consistent,
+            contract = contract,
+            featureRepository = currentFeatureRepository(),
+            artistLanguageMap = currentArtistLanguageMap(),
+        ).filterNot { RecordingIdentityResolver.isSameCompositionTitle(seed, it) }
+    }
+
     internal fun computeInstantAutoplayMatches(
         seed: Song,
         libData: com.velvet.app.data.LibraryData,
@@ -1510,6 +1772,7 @@ object PlayerConnection {
         allowArtistHeavy: Boolean,
         cachedRelated: List<Song> = emptyList(),
         limit: Int = 6,
+        sessionContract: SessionContract? = null,
     ): List<Song> {
         val activeIds = buildSet {
             add(seed.id)
@@ -1526,19 +1789,30 @@ object PlayerConnection {
         val libraryPool = (libData.liked + libData.recent + libData.playlists.flatMap { it.songs })
             .distinctBy { it.id }
         val extraPool = (cachedRelated + libraryPool).distinctBy { it.id }
-        return com.velvet.app.recommendation.candidates.InstantTrackCatalog.matchSimilar(
+        val effectiveContract = sessionContract ?: activeSessionContract
+        val (languages, allowMixed) = if (effectiveContract != null && effectiveContract.languageIds.isNotEmpty()) {
+            effectiveContract.languageIds to false
+        } else {
+            mapLanguagesToIso(libData.musicLanguages) to libData.allowMixedLanguagesInAutoplay
+        }
+        val matches = com.velvet.app.recommendation.candidates.InstantTrackCatalog.matchSimilar(
             seed = seed,
             extraPool = extraPool,
             excludedIds = activeIds,
             excludedRecIds = activeRecIds,
-            preferredLanguageIds = mapLanguagesToIso(libData.musicLanguages),
+            preferredLanguageIds = languages,
             featureRepository = featureRepository,
             allowArtistHeavy = allowArtistHeavy,
             limit = limit,
-            allowMixedLanguages = libData.allowMixedLanguagesInAutoplay,
+            allowMixedLanguages = allowMixed,
             artistLanguageMap = libData.artistLanguageMap,
             recentSessionSongs = activeSongs + queueManager.history.takeLast(50),
         )
+        return if (effectiveContract == null) {
+            matches
+        } else {
+            SessionConsistency.filter(matches, effectiveContract, featureRepository, libData.artistLanguageMap)
+        }
     }
 
     /**
@@ -1556,7 +1830,10 @@ object PlayerConnection {
             st.history.forEach { add(it.song.id) }
         }
         val libData = VelvetApp.library.data.value
-        val langIds = mapLanguagesToIso(libData.musicLanguages)
+        val (langIds, allowMixed) = frozenLanguagePolicy(
+            fallback = mapLanguagesToIso(libData.musicLanguages),
+            fallbackAllowMixed = libData.allowMixedLanguagesInAutoplay,
+        )
         runway.prepareSeedInBackground(
             seed = seed,
             libraryDataProvider = { VelvetApp.library.data.value },
@@ -1564,7 +1841,7 @@ object PlayerConnection {
             preferredLanguageIds = langIds,
             allowArtistHeavy = isArtistRadioActive,
             extraPoolProvider = { StreamResolver.peekRelated(seed.id).orEmpty() },
-            allowMixedLanguages = libData.allowMixedLanguagesInAutoplay,
+            allowMixedLanguages = allowMixed,
             artistLanguageMap = libData.artistLanguageMap,
         )
     }
@@ -1588,11 +1865,12 @@ object PlayerConnection {
             dismissedFilter = { DismissedTrackRegistry.isDismissed(it) },
             limit = 6,
         )
-        if (prepared.isEmpty()) {
+        val accepted = filterGeneratedCandidates(prepared, seed)
+        if (accepted.isEmpty()) {
             scheduleBackgroundSeedPrep(seed)
             return false
         }
-        queueManager.appendAutoplay(prepared)
+        queueManager.appendAutoplay(accepted)
         return true
     }
 
@@ -1707,7 +1985,7 @@ object PlayerConnection {
             queueManager.upNext.forEach { add(it.song.id) }
             queueManager.userQueue.forEach { add(it.song.id) }
         }
-        val filtered = candidateSongs.filter {
+        val filtered = filterGeneratedCandidates(candidateSongs, targetSeed).filter {
             it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it)
         }
         var committedAppendedCount = 0

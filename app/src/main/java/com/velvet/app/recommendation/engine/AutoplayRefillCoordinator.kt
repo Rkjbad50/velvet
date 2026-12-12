@@ -4,6 +4,7 @@ import com.velvet.app.data.Song
 import com.velvet.app.playback.RepeatMode
 import com.velvet.app.playback.SongIdentity
 import com.velvet.app.recommendation.features.TrackFeatureRepository
+import com.velvet.app.recommendation.identity.GenuineMusicPredicate
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.RecommendationMode
 import com.velvet.app.recommendation.model.RecommendationResult
@@ -66,6 +67,7 @@ data class QueueRefillSnapshot(
     val randomSeed: Long? = null,
     val sessionSkippedArtistCounts: Map<String, Int> = emptyMap(),
     val sessionSkippedGenreCounts: Map<String, Int> = emptyMap(),
+    val sessionContract: com.velvet.app.recommendation.model.SessionContract? = null,
 )
 
 sealed class RefillDecision {
@@ -109,6 +111,8 @@ class AutoplayRefillCoordinator(
     private val stateMutex = Mutex()
     private val warmUpMutex = Mutex()
     private var state = RefillState()
+    private var lastRefillMode: RecommendationMode? = null
+    private var lastArtistAnchorId: String? = null
 
     fun mergeIntoRollingPool(
         songs: List<Song>,
@@ -129,7 +133,11 @@ class AutoplayRefillCoordinator(
 
     suspend fun currentState(): RefillState = stateMutex.withLock { state }
 
-    suspend fun resetForNewSeed(seedId: String? = null) {
+    suspend fun resetForNewSeed(seedId: String? = null, clearRollingPool: Boolean = false) {
+        if (clearRollingPool) {
+            rollingPool.clear()
+            com.velvet.app.diagnostics.QueueHealthMonitor.recordRollingPoolSize(0)
+        }
         stateMutex.withLock {
             state = state.copy(
                 status = RefillStatus.IDLE,
@@ -340,6 +348,9 @@ class AutoplayRefillCoordinator(
         capture.engineDiag?.rejectedReasonCounts?.forEach { (k, v) -> rejects[k] = (rejects[k] ?: 0) + v }
         capture.steppedDiag?.rejectedReasonCounts?.forEach { (k, v) -> rejects["stepped:$k"] = (rejects["stepped:$k"] ?: 0) + v }
         capture.widenedDiag?.rejectedReasonCounts?.forEach { (k, v) -> rejects["widened:$k"] = (rejects["widened:$k"] ?: 0) + v }
+        listOfNotNull(capture.engineDiag, capture.steppedDiag, capture.widenedDiag).forEach { diag ->
+            diag.sessionRejectReasonCounts.forEach { (k, v) -> rejects[k] = (rejects[k] ?: 0) + v }
+        }
         if (capture.dismissedDropCount > 0) {
             rejects["dismissed_in_session"] = capture.dismissedDropCount
         }
@@ -366,6 +377,9 @@ class AutoplayRefillCoordinator(
             acceptedFromLibraryOrInstantCatalog = capture.libraryOrInstantAcceptedCount > 0,
             libraryOrInstantAcceptedCount = capture.libraryOrInstantAcceptedCount,
             widenedRetryTriggered = capture.widenedRetryTriggered,
+            sessionIdentity = activeDiag?.sessionIdentity
+                ?: com.velvet.app.diagnostics.SessionIdentitySummary(),
+            acceptedTierCounts = activeDiag?.acceptedTierCounts.orEmpty(),
         )
         com.velvet.app.diagnostics.QueueHealthMonitor.recordRefillFunnel(funnelRecord)
         onFunnelRecorded?.invoke(funnelRecord)
@@ -391,6 +405,21 @@ class AutoplayRefillCoordinator(
 
         val (generation, priorShortStreak) = stateMutex.withLock {
             val now = clock()
+            val modeChanged = lastRefillMode != null && lastRefillMode != mode
+            val artistSeedChanged = mode == RecommendationMode.ARTIST_RADIO &&
+                lastArtistAnchorId != null &&
+                lastArtistAnchorId != anchor.id
+            if (modeChanged || artistSeedChanged) {
+                rollingPool.clear()
+                com.velvet.app.diagnostics.QueueHealthMonitor.recordRollingPoolSize(0)
+            }
+            lastRefillMode = mode
+            if (mode == RecommendationMode.ARTIST_RADIO) {
+                lastArtistAnchorId = anchor.id
+            } else if (modeChanged) {
+                lastArtistAnchorId = null
+            }
+
             if (!initialSnapshot.isAutoplayEnabled && !initialSnapshot.isRadioActive) {
                 state = state.copy(status = RefillStatus.PAUSED)
                 return RefillDecision.Skip("autoplay_disabled")
@@ -419,7 +448,7 @@ class AutoplayRefillCoordinator(
                 return RefillDecision.Skip("anchor_exhausted")
             }
 
-            if (state.status == RefillStatus.IN_FLIGHT && !force) {
+            if (state.status == RefillStatus.IN_FLIGHT && !force && sameAnchor && !isUrgent) {
                 return RefillDecision.Skip("already_in_flight")
             }
             if (!force && !autoPlayNext && !isUrgent && now < state.backoffUntilMillis) {
@@ -474,7 +503,9 @@ class AutoplayRefillCoordinator(
                 allowMixedLanguages = initialSnapshot.allowMixedLanguages,
             )
             val profileSnapshot = runCatching {
-                userProfileRepository?.getSnapshot(sessionId = initialSnapshot.radioSessionId)
+                withTimeoutOrNull(250L) {
+                    userProfileRepository?.getSnapshot(sessionId = initialSnapshot.radioSessionId)
+                }
             }.getOrNull()
 
             // F3 Local-first RAM drain: satisfy up to neededCount from warm RollingCandidatePool before slow network fetches
@@ -483,14 +514,14 @@ class AutoplayRefillCoordinator(
             val tailArtists = (listOfNotNull(initialSnapshot.currentSong) + initialSnapshot.upcomingSongs)
                 .takeLast(2)
                 .map { com.velvet.app.playback.normalizePrimaryArtist(it.artist) }
-            val preDrainTake = if (mode != RecommendationMode.ARTIST_RADIO && rollingPool.size() > 0) {
+            val preDrainTake = if (rollingPool.size() > 0) {
                 capture.rollingPoolFetched = maxOf(capture.rollingPoolFetched, rollingPool.size())
                 rollingPool.drainEligible(
                     maxCount = neededCount,
                     excludedIds = initialExclIds + initialSnapshot.excludedProviderIds,
                     excludedRecIds = initialExclIds,
                     excludedCompositionKeys = initialSeenComps,
-                    avoidBackToBackArtists = true,
+                    avoidBackToBackArtists = mode != RecommendationMode.ARTIST_RADIO,
                     initialRecentArtists = tailArtists,
                 ) { song ->
                     !dismissedFilter(song) &&
@@ -512,8 +543,11 @@ class AutoplayRefillCoordinator(
 
             if (remainingNeeded > 0 || (force && preDrainTake.isEmpty())) {
                 val chainedSeeds = buildChainedSeeds(anchor, initialSnapshot, mode)
-                // Bypass stale candidate pool cache when paging forward on the same anchor or forcing
-                if (state.lastAnchorId == anchor.id || force) {
+                // Only bypass cached candidate pool when this anchor already ran dry/short on a follow-up page.
+                val sameAnchorDryOrShort =
+                    state.lastAnchorId == anchor.id &&
+                        (state.emptyStreakForCurrentAnchor > 0 || priorShortStreak > 0)
+                if (sameAnchorDryOrShort) {
                     engine.invalidateCandidateCache(anchor.id)
                 }
                 try {
@@ -1177,12 +1211,47 @@ class AutoplayRefillCoordinator(
         mode: RecommendationMode,
     ): Boolean {
         if (song.id.isBlank() || song.title.isBlank()) return false
-        if (song.durationSec in 0L..44L) return false
+        if (!GenuineMusicPredicate.isGenuineMusicSong(song)) return false
         val identity = RecordingIdentityResolver.resolve(song)
         if (!identity.releaseClassification.isVerifiedOriginalAudio) return false
         if (RecordingIdentityResolver.isSameCompositionTitle(anchor, song)) return false
 
         val feat = featureRepository.getCachedOrExtract(song)
+        val contract = snapshot.sessionContract
+        if (contract != null && contract.languageIds.isNotEmpty()) {
+            // Frozen session language is a hard gate. Unlike the old "unknown language"
+            // fallback, an unproven candidate may not widen a locked radio/autoplay session.
+            val (candLangs, candLangConf) = com.velvet.app.recommendation.vibe.SessionVibe.resolveSongLanguage(
+                song = song,
+                features = feat,
+                artistLanguageMap = snapshot.artistLanguageMap,
+            )
+            if (candLangConf < 0.65 || candLangs.isEmpty() || candLangs.none { it in contract.languageIds }) {
+                return false
+            }
+        }
+        if (contract != null && contract.category == com.velvet.app.recommendation.features.GenreOntology.DEVOTIONAL) {
+            val candDevotional = com.velvet.app.recommendation.features.GenreOntology.DEVOTIONAL in feat.genreIds
+            if (!candDevotional) return false
+            if (contract.deityIds.isNotEmpty()) {
+                val candDeities = feat.deityIds.filterValues { conf ->
+                    conf >= com.velvet.app.recommendation.vibe.SessionIdentity.MIN_SESSION_DEITY_CONFIDENCE
+                }.keys
+                if (candDeities.none { it in contract.deityIds }) return false
+            }
+        } else if (contract?.category != null) {
+            val candTop = feat.genreIds.maxByOrNull { it.value }
+            val candCategory = candTop?.let { (raw, confidence) ->
+                if (confidence >= 0.60) {
+                    com.velvet.app.recommendation.features.GenreOntology.parentOf(
+                        com.velvet.app.recommendation.features.GenreOntology.canonicalize(raw) ?: raw,
+                    )
+                } else null
+            }
+            if (candCategory != null &&
+                com.velvet.app.recommendation.features.GenreOntology.similarity(contract.category, candCategory) < 0.40
+            ) return false
+        }
         val allowedVibeLangs = lockedVibe.effectiveAllowedLanguages
         if (allowedVibeLangs.isNotEmpty()) {
             val (candLangs, candLangConf) = com.velvet.app.recommendation.vibe.SessionVibe.resolveSongLanguage(
@@ -1209,6 +1278,21 @@ class AutoplayRefillCoordinator(
                 val candDevOrClass = com.velvet.app.recommendation.features.GenreOntology.DEVOTIONAL in feat.genreIds ||
                     com.velvet.app.recommendation.model.MusicType.CLASSICAL in feat.musicTypes
                 if (!candDevOrClass || candHasParty) return false
+
+                // Fixed-order widening never relaxes language or a verified session deity.
+                val sessionIdentity = lockedVibe.identity
+                if (sessionIdentity.category == com.velvet.app.recommendation.features.GenreOntology.DEVOTIONAL &&
+                    sessionIdentity.deityConfidence >=
+                    com.velvet.app.recommendation.vibe.SessionIdentity.MIN_SESSION_DEITY_CONFIDENCE &&
+                    sessionIdentity.deityIds.isNotEmpty()
+                ) {
+                    val candDeities = feat.deityIds
+                        .filterValues { conf ->
+                            conf >= com.velvet.app.recommendation.vibe.SessionIdentity.MIN_SESSION_DEITY_CONFIDENCE
+                        }
+                        .keys
+                    if (candDeities.none { it in sessionIdentity.deityIds }) return false
+                }
             }
             val seedType = seedFeat.musicTypes.maxByOrNull { it.value }?.key
                 ?: com.velvet.app.recommendation.model.MusicType.UNKNOWN

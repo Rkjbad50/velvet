@@ -1,6 +1,8 @@
 package com.velvet.app.recommendation.ranking
 
+import com.velvet.app.recommendation.features.GenreOntology
 import com.velvet.app.recommendation.model.RecommendationMode
+import com.velvet.app.recommendation.vibe.SessionIdentity
 
 /**
  * Calibrated, normalised weights for a single recommendation mode.
@@ -21,6 +23,8 @@ data class RankerWeights(
     val artistAffinityFit: Double,
     val qualityFit: Double,
     val noveltyFit: Double,
+    /** Session identity priority; 0.0 keeps the legacy mode-only behaviour. */
+    val sessionFit: Double = 0.0,
     val penaltyScale: Double = 1.0,
     val modelVersion: String = PHASE5_MODEL_VERSION,
 ) {
@@ -141,6 +145,77 @@ object ModeRankerConfigs {
             qualityFit = 0.07,
             noveltyFit = 0.09,
             penaltyScale = 1.0,
+        )
+    }
+}
+
+/** Fit of a candidate to the locked current-session identity. */
+enum class SessionFitTier {
+    T1,
+    T2,
+    T3,
+    OUTSIDE,
+    UNKNOWN,
+}
+
+/**
+ * Session-category weight profiles layered on top of the calibrated mode weights.
+ * Explicit Artist Radio keeps its artist intent; low-confidence sessions keep legacy weights.
+ */
+object SessionRankerProfiles {
+
+    private data class Profile(
+        val sessionFit: Double,
+        val genreFit: Double? = null,
+        val moodFit: Double? = null,
+        val eraFit: Double? = null,
+        val typeFit: Double? = null,
+        val tempoEnergyFit: Double? = null,
+    )
+
+    fun apply(base: RankerWeights, identity: SessionIdentity?, mode: RecommendationMode): RankerWeights {
+        if (mode == RecommendationMode.ARTIST_RADIO || identity == null || !identity.isSessionLocked) {
+            return base.copy(sessionFit = 0.0)
+        }
+        val profile = when {
+            identity.category == GenreOntology.DEVOTIONAL -> Profile(
+                sessionFit = 0.34,
+                genreFit = 0.42,
+                moodFit = 0.20,
+                tempoEnergyFit = 0.16,
+            )
+            identity.category == GenreOntology.BOLLYWOOD &&
+                identity.subcategory in setOf("bollywood_retro", "bollywood_90s", "bollywood_romantic") -> Profile(
+                sessionFit = 0.26,
+                genreFit = 0.40,
+                moodFit = 0.18,
+                eraFit = 0.16,
+            )
+            identity.category == GenreOntology.INDIAN_CLASSICAL -> Profile(
+                sessionFit = 0.24,
+                typeFit = 0.30,
+                genreFit = 0.40,
+            )
+            identity.subcategory in setOf("punjabi_bhangra", "bollywood_party") ||
+                identity.mood == "party_celebratory" -> Profile(
+                sessionFit = 0.24,
+                tempoEnergyFit = 0.24,
+                genreFit = 0.38,
+                moodFit = 0.20,
+            )
+            else -> Profile(sessionFit = 0.12, genreFit = 0.38)
+        }
+        return base.copy(
+            typeFit = profile.typeFit ?: base.typeFit,
+            genreFit = profile.genreFit ?: base.genreFit,
+            moodFit = profile.moodFit ?: base.moodFit,
+            eraFit = profile.eraFit ?: base.eraFit,
+            tempoEnergyFit = profile.tempoEnergyFit ?: base.tempoEnergyFit,
+            // Long-term taste and artist affinity stay secondary to a confident session identity.
+            personalTasteFit = base.personalTasteFit * 0.35,
+            artistAffinityFit = base.artistAffinityFit * 0.35,
+            noveltyFit = base.noveltyFit * 0.60,
+            sessionFit = profile.sessionFit,
         )
     }
 }

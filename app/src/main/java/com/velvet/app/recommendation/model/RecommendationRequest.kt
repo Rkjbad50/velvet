@@ -39,6 +39,7 @@ data class RecommendationRequest(
     val sessionVibe: com.velvet.app.recommendation.vibe.SessionVibe? = null,
     val artistLanguageMap: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile> = emptyMap(),
     val randomSeed: Long? = null,
+    val recentSurfacedKeys: Set<String> = emptySet(),
     val sessionSkippedArtistCounts: Map<String, Int> = emptyMap(),
     val sessionSkippedGenreCounts: Map<String, Int> = emptyMap(),
     val createdAtMillis: Long = System.currentTimeMillis(),

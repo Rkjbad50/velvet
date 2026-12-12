@@ -1,5 +1,7 @@
 package com.velvet.app.recommendation.ranking
 
+import com.velvet.app.diagnostics.DiagnosticsLogger
+import com.velvet.app.playback.canonicalKey
 import com.velvet.app.playback.normalizePrimaryArtist
 import com.velvet.app.recommendation.features.GenreOntology
 import com.velvet.app.recommendation.model.CandidateTrack
@@ -13,6 +15,7 @@ import com.velvet.app.recommendation.model.ReleaseAudioClass
 import com.velvet.app.recommendation.model.TempoBucket
 import com.velvet.app.recommendation.model.TrackFeatureRecord
 import com.velvet.app.recommendation.profile.UserTasteSnapshot
+import com.velvet.app.recommendation.vibe.SessionIdentity
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -47,7 +50,8 @@ class DefaultCandidateRanker(
         seedFeatures: TrackFeatureRecord?,
     ): List<RankedCandidate> {
         if (candidates.isEmpty()) return emptyList()
-        val weights = configProvider(request.mode)
+        val sessionIdentity = request.sessionVibe?.identity
+        val weights = SessionRankerProfiles.apply(configProvider(request.mode), sessionIdentity, request.mode)
         val seedSong = request.primarySeed
         val seedRecId = seedFeatures?.canonicalRecordingId
 
@@ -55,6 +59,7 @@ class DefaultCandidateRanker(
 
         val scored = candidates.map { cand ->
             val feat = cand.features
+            val sessionTier = computeSessionTier(feat, sessionIdentity)
             val rawType = computeMusicTypeFit(seedFeatures, feat)
             val rawGenre = computeGenreFit(seedFeatures, feat, request)
             val rawMood = computeMoodFit(seedFeatures, feat, request)
@@ -114,7 +119,16 @@ class DefaultCandidateRanker(
                 scale = weights.penaltyScale,
                 req = request,
                 rawSelectedArtist = rawSelectedArtist,
-            )
+            ).toMutableMap()
+            if (weights.sessionFit > 0.0 && sessionTier == SessionFitTier.OUTSIDE) {
+                penalties["outside_session_identity"] = 0.30 * weights.sessionFit * weights.penaltyScale
+            }
+            if (request.recentSurfacedKeys.isNotEmpty()) {
+                val surfacedKey = canonicalKey(cand.song.title, cand.song.artist)
+                if (surfacedKey.isNotBlank() && surfacedKey in request.recentSurfacedKeys) {
+                    penalties["recently_surfaced"] = 0.25 * weights.penaltyScale
+                }
+            }
             val totalPenalties = penalties.values.sum()
 
             val wType = rawType * weights.typeFit
@@ -130,6 +144,7 @@ class DefaultCandidateRanker(
             val wArtist = rawSelectedArtist * weights.selectedArtistWeight + rawPersonalArtist * weights.artistAffinityFit
             val wQuality = rawQuality * weights.qualityFit
             val wNovelty = rawNovelty * weights.noveltyFit
+            val wSession = tierBonus(sessionTier) * weights.sessionFit
 
             val completeness = feat?.metadataCompleteness ?: 0.25
             val confMult = (0.70 + 0.30 * completeness).coerceIn(0.70, 1.0)
@@ -141,7 +156,8 @@ class DefaultCandidateRanker(
                 0.04 * popScore + 0.02 * recencyScore
             } else 0.0
             val rawPositiveSum = wType + wGenre + wMood + wAudio + wTempo + wLang + wEra +
-                wContext + wPersonal + wSearch + wArtist + wQuality + wNovelty + freshnessBonus + artistRadioOrderBonus
+                wContext + wPersonal + wSearch + wArtist + wQuality + wNovelty + wSession +
+                freshnessBonus + artistRadioOrderBonus
             val total = sanitize((rawPositiveSum * confMult) - totalPenalties)
 
             val breakdown = RankScoreBreakdown(
@@ -158,12 +174,16 @@ class DefaultCandidateRanker(
                 artistAffinityFit = sanitize(wArtist),
                 qualityFit = sanitize(wQuality),
                 noveltyFit = sanitize(wNovelty + freshnessBonus),
+                sessionTier = sessionTier.name,
                 penalties = penalties.mapValues { (_, v) -> sanitize(v) },
                 confidenceMultiplier = sanitize(confMult),
                 total = total,
             )
 
-            val reasons = buildReasons(cand, rawType, rawGenre, rawMood, rawTempo, rawSelectedArtist, rawPersonalTaste, rawQuality, penalties, breakdown, freshnessBonus)
+            val reasons = buildReasons(cand, rawType, rawGenre, rawMood, rawTempo, rawSelectedArtist, rawPersonalTaste, rawQuality, penalties, breakdown, freshnessBonus) +
+                if (sessionTier != SessionFitTier.UNKNOWN) {
+                    listOf(RecommendationReason("SESSION_TIER_${sessionTier.name}", "Session identity fit tier", wSession))
+                } else emptyList()
 
             RankedCandidate(
                 candidate = cand,
@@ -173,13 +193,101 @@ class DefaultCandidateRanker(
             )
         }
 
-        // Deterministic sort: highest score -> verified quality tier -> multi-source count -> lexical ID
-        return scored.sortedWith(
+        val sorted = scored.sortedWith(
             compareByDescending<RankedCandidate> { it.rankScore }
                 .thenByDescending { it.candidate.identity.releaseClassification.audioClass.qualityTier }
                 .thenByDescending { it.candidate.sourceEvidence.size }
                 .thenBy { it.candidate.song.id },
         )
+        if (sorted.isNotEmpty()) {
+            val topPreview = sorted.take(5).joinToString(" | ") { rc ->
+                "${rc.candidate.song.title} [score=${"%.3f".format(Locale.ROOT, rc.rankScore)}, pen=${rc.breakdown.penalties.keys.joinToString(",")}]"
+            }
+            DiagnosticsLogger.i(
+                "ALGO-DEBUG",
+                "AutoplayRank seed='${seedSong?.title.orEmpty().take(30)}' mode=${request.mode.name} cands=${candidates.size} top5: $topPreview",
+            )
+        }
+        return sorted
+    }
+
+    private fun topCategory(feat: TrackFeatureRecord?): String? =
+        feat?.genreIds?.maxByOrNull { it.value }?.key
+            ?.let { GenreOntology.canonicalize(it) ?: it.lowercase(Locale.ROOT) }
+
+    private fun eraIndex(bucket: String?): Int? = when (bucket) {
+        "1950_1979" -> 0
+        "1980_1999" -> 1
+        "2000_2009" -> 2
+        "2010_plus" -> 3
+        else -> null
+    }
+
+    private fun tierBonus(tier: SessionFitTier): Double = when (tier) {
+        SessionFitTier.T1 -> 1.0
+        SessionFitTier.T2 -> 0.55
+        SessionFitTier.T3 -> 0.20
+        SessionFitTier.OUTSIDE -> -0.60
+        SessionFitTier.UNKNOWN -> 0.0
+    }
+
+    /**
+     * Strict evidence-only session tiers. Missing feature evidence is never promoted to T1,
+     * and a confident devotional deity/format from another identity is never placed in T1/T2.
+     */
+    private fun computeSessionTier(
+        cand: TrackFeatureRecord?,
+        identity: SessionIdentity?,
+    ): SessionFitTier {
+        if (cand == null || identity == null || !identity.isSessionLocked) return SessionFitTier.UNKNOWN
+        val candCategory = topCategory(cand) ?: return SessionFitTier.UNKNOWN
+        val sessionCategory = identity.category ?: return SessionFitTier.UNKNOWN
+        if (candCategory != sessionCategory) {
+            val similarity = GenreOntology.similarity(sessionCategory, candCategory)
+            return if (similarity > 0.0 && similarity >= 0.40) {
+                SessionFitTier.T3
+            } else {
+                SessionFitTier.OUTSIDE
+            }
+        }
+
+        if (sessionCategory == GenreOntology.DEVOTIONAL) {
+            val sessionDeities = identity.deityIds
+            val candDeities = cand.deityIds
+                .filterValues { it >= SessionIdentity.MIN_SESSION_DEITY_CONFIDENCE }
+                .keys
+            val deityMismatch = sessionDeities.isNotEmpty() &&
+                (candDeities.isEmpty() || candDeities.none { it in sessionDeities })
+            val sessionFormat = identity.format?.takeIf {
+                identity.formatConfidence >= SessionIdentity.MIN_SESSION_IDENTITY_CONFIDENCE
+            }
+            val candFormats = cand.devotionalFormatIds
+                .filterValues { it >= SessionIdentity.MIN_SESSION_IDENTITY_CONFIDENCE }
+                .keys
+            val formatMatch = sessionFormat != null && sessionFormat in candFormats
+            return when {
+                deityMismatch -> SessionFitTier.OUTSIDE
+                formatMatch -> SessionFitTier.T1
+                sessionFormat != null -> SessionFitTier.T2
+                else -> SessionFitTier.T1
+            }
+        }
+
+        val sessionSub = identity.subcategory?.takeIf {
+            identity.subcategoryConfidence >= SessionIdentity.MIN_SESSION_IDENTITY_CONFIDENCE
+        }
+        val candSub = cand.subgenreIds.maxByOrNull { it.value }?.key
+            ?.let { GenreOntology.canonicalize(it) ?: it }
+        val sameSub = sessionSub != null && sessionSub == candSub
+        val sessionEra = eraIndex(identity.eraBucket)
+        val candEra = eraIndex(cand.eraBucket)
+        val eraOk = sessionEra == null || candEra == null || sessionEra == candEra ||
+            abs(sessionEra - candEra) <= 1
+        return when {
+            sameSub && eraOk -> SessionFitTier.T1
+            sessionSub != null && !eraOk -> SessionFitTier.T2
+            else -> SessionFitTier.T2
+        }
     }
 
     private fun computeMusicTypeFit(seed: TrackFeatureRecord?, cand: TrackFeatureRecord?): Double {
@@ -380,13 +488,14 @@ class DefaultCandidateRanker(
         ) 0.55 else 0.0
 
         val sourceAgreement = (cand.sourceEvidence.size.toDouble() / maxSourceCount.toDouble()).coerceIn(0.0, 1.0)
+        val multiSeedConsensus = if (cand.sourceIds.size >= 2 || cand.sourceEvidence.distinctBy { it.evidenceCode }.size >= 2) 0.15 else 0.0
         val bestRankBonus = cand.sourceEvidence
             .mapNotNull { it.rank }
             .minOrNull()
             ?.let { r -> (1.0 / (1.0 + r * 0.25)) }
             ?: 0.5
 
-        return (sameAlbum + 0.25 * sourceAgreement + 0.20 * bestRankBonus).coerceIn(0.0, 1.0)
+        return (sameAlbum + 0.25 * sourceAgreement + multiSeedConsensus + 0.20 * bestRankBonus).coerceIn(0.0, 1.0)
     }
 
     private fun computePersonalTasteFit(
@@ -440,10 +549,12 @@ class DefaultCandidateRanker(
     }
 
     private fun computeNoveltyFit(cand: CandidateTrack, profile: UserTasteSnapshot): Double {
-        val seenBefore = cand.identity.canonicalRecordingId in profile.longTerm.recordingWeights ||
-            cand.identity.canonicalRecordingId in profile.explicit.likedRecordingIds
+        val recId = cand.identity.canonicalRecordingId
+        val seenBefore = recId in profile.longTerm.recordingWeights ||
+            recId in profile.mediumTerm.recordingWeights ||
+            recId in profile.explicit.likedRecordingIds
         return if (!seenBefore) {
-            profile.noveltyPreference.coerceIn(0.0, 1.0)
+            (profile.noveltyPreference.coerceIn(0.0, 1.0) + 0.08).coerceAtMost(1.0)
         } else {
             (1.0 - profile.noveltyPreference).coerceIn(0.0, 1.0) * 0.35
         }
@@ -477,6 +588,9 @@ class DefaultCandidateRanker(
         if (recId in profile.fatigue.dailyOverplayedRecordingIds) {
             map["daily_overplay"] = 0.28 * scale
         }
+        if (recId in profile.fatigue.earlySkipped14dRecordingIds || cand.song.id in profile.fatigue.earlySkipped14dProviderIds) {
+            map["early_skip_14d"] = 0.50 * scale
+        }
         profile.fatigue.singleSkipPenalties[recId]?.let { p ->
             if (p > 0.0) map["recent_single_skip"] = (p * 0.6).coerceAtMost(0.20) * scale
         }
@@ -485,6 +599,10 @@ class DefaultCandidateRanker(
         } ?: 0.0
         if (artistPenalty < 0.0) {
             map["repeated_artist_skip"] = abs(artistPenalty).coerceAtMost(0.35) * scale
+        }
+        val negLongArtist = profile.longTerm.artistAffinity(cand.song.artist)
+        if (rawSelectedArtist == 0.0 && negLongArtist < -0.15) {
+            map["negative_artist_affinity"] = maxOf(0.30, abs(negLongArtist) * 0.45) * scale
         }
         if (rawSelectedArtist == 0.0) {
             val candArtistKeys = if (feat != null) {

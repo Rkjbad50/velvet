@@ -1,11 +1,21 @@
 package com.velvet.app.recommendation.home
 
+import com.velvet.app.data.AlbumRef
+import com.velvet.app.data.BrowseItem
+import com.velvet.app.data.LanguageLocaleConfig
+import com.velvet.app.data.SearchLanguageFilter
+import com.velvet.app.data.SearchLanguageState
 import com.velvet.app.data.Song
+import com.velvet.app.data.YouTube
+import com.velvet.app.diagnostics.DiagnosticsLogger
 import com.velvet.app.playback.SongIdentity
+import com.velvet.app.playback.SongIdentity.TrackLanguageHint
+import com.velvet.app.playback.SongIdentity.TrackVariantType
 import com.velvet.app.playback.normalizePrimaryArtist
 import com.velvet.app.recommendation.engine.RecommendationEngine
 import com.velvet.app.recommendation.features.GenreOntology
 import com.velvet.app.recommendation.features.TrackFeatureRepository
+import com.velvet.app.recommendation.identity.GenuineMusicPredicate
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.MusicType
 import com.velvet.app.recommendation.model.RecommendationMode
@@ -13,6 +23,7 @@ import com.velvet.app.recommendation.model.RecommendationRequest
 import com.velvet.app.recommendation.model.VersionKind
 import com.velvet.app.recommendation.profile.UserProfileRepository
 import com.velvet.app.recommendation.profile.UserTasteSnapshot
+import java.util.Random
 import java.util.UUID
 
 data class PersonalizedMix(
@@ -20,6 +31,116 @@ data class PersonalizedMix(
     val genreHint: String?,
     val songs: List<Song>,
 )
+
+data class BecauseYouListenedShelf(
+    val anchorSong: Song?,
+    val title: String,
+    val tracks: List<Song>,
+)
+
+data class PersonalizedHomeBundle(
+    val jumpBackIn: List<Song>,
+    val quickPicks: List<Song>,
+    val becauseYouListened: BecauseYouListenedShelf?,
+)
+
+data class MoreForYouQuery(val query: String, val filter: String)
+
+/** Cache key for More for you: every habit artist invalidates the shelf when listening changes. */
+fun buildMoreForYouSignature(
+    languages: List<String>,
+    artists: List<String>,
+    genres: List<String>,
+): String = buildString {
+    append(languages.joinToString(","))
+    append('|')
+    append(artists.joinToString(","))
+    append('|')
+    append(genres.joinToString(","))
+}
+
+/** Pure query generation: every selected language stays in the pool, rotation comes from [seed]. */
+fun buildMoreForYouQueryPool(
+    languages: List<String>,
+    genres: List<String>,
+    artists: List<String>,
+    seed: Long,
+): List<MoreForYouQuery> {
+    val selectedLanguages = LanguageLocaleConfig.fromSelectedLanguages(languages).selectedLanguages
+    val rng = Random(seed)
+    val playlistDescriptors = listOf(
+        "Trending Now", "Top Hits", "Viral Hits", "New Releases",
+        "Essentials", "Late Night Vibes", "Acoustic Chill", "Party Hits",
+    )
+    val albumDescriptors = listOf("Hits", "Essentials", "New Albums", "Top Releases")
+    val shuffledPlaylistDescriptors = playlistDescriptors.shuffled(rng)
+    val shuffledAlbumDescriptors = albumDescriptors.shuffled(rng)
+
+    return buildList {
+        selectedLanguages.forEachIndexed { idx, lang ->
+            add(MoreForYouQuery("$lang ${shuffledPlaylistDescriptors[idx % shuffledPlaylistDescriptors.size]}", YouTube.FILTER_PLAYLISTS))
+            add(MoreForYouQuery("$lang ${shuffledAlbumDescriptors[idx % shuffledAlbumDescriptors.size]}", YouTube.FILTER_ALBUMS))
+        }
+        genres.shuffled(rng).take(3).forEachIndexed { idx, genre ->
+            val lang = selectedLanguages[idx % selectedLanguages.size]
+            add(MoreForYouQuery("$lang $genre Playlist", YouTube.FILTER_PLAYLISTS))
+            add(MoreForYouQuery("$lang $genre Best Albums", YouTube.FILTER_ALBUMS))
+        }
+        artists.shuffled(rng).take(3).forEach { artist ->
+            add(MoreForYouQuery("$artist Mix", YouTube.FILTER_PLAYLISTS))
+            add(MoreForYouQuery("$artist", YouTube.FILTER_ALBUMS))
+        }
+    }
+}
+
+/** Picks one query per chosen language first, then fills remaining slots round-robin. */
+fun selectMoreForYouQueries(
+    pool: List<MoreForYouQuery>,
+    languages: List<String>,
+    seed: Long,
+    maxQueries: Int = 6,
+): List<MoreForYouQuery> {
+    if (maxQueries <= 0 || pool.isEmpty()) return emptyList()
+    val rng = Random(seed)
+    val selectedLanguages = LanguageLocaleConfig.fromSelectedLanguages(languages).selectedLanguages
+    val byLanguage = selectedLanguages.associateWith { lang ->
+        pool.filter { it.query.contains(lang, ignoreCase = true) }.toMutableList()
+    }
+    val selected = mutableListOf<MoreForYouQuery>()
+    val used = mutableSetOf<MoreForYouQuery>()
+    for (lang in selectedLanguages.shuffled(rng)) {
+        if (selected.size >= maxQueries) break
+        val candidate = byLanguage[lang]?.firstOrNull { used.add(it) }
+        if (candidate != null) selected += candidate
+    }
+    for (query in pool.shuffled(rng)) {
+        if (selected.size >= maxQueries) break
+        if (used.add(query)) selected += query
+    }
+    return selected
+}
+
+/** Language-scoped album mapping used by More for you; wrong-language browse items never reach the shelf. */
+fun filterMoreForYouAlbums(
+    items: List<BrowseItem>,
+    languageState: SearchLanguageState,
+    explicitQuery: String,
+): List<AlbumRef> =
+    SearchLanguageFilter.filterBrowseItems(items, languageState, explicitQuery)
+        .filterIsInstance<BrowseItem.AlbumItem>()
+        .map { it.album }
+
+/** Pure Made-for-you seed guard: explicit dislikes/hides and session removals never seed Artist Radio cards. */
+fun filterMadeForYouSeeds(
+    songs: List<Song>,
+    tasteProfile: UserTasteSnapshot?,
+): List<Song> = if (tasteProfile == null) {
+    songs
+} else {
+    songs.filterNot { song ->
+        tasteProfile.isExplicitlyDisliked(song) || tasteProfile.isFatiguedOrRemovedInSession(song)
+    }
+}
 
 /**
  * Composes personalized, non-redundant Home shelves and Personalized Mix playlists while strictly
@@ -50,6 +171,7 @@ class HomeRecommendationComposer(
         return buildList {
             for (song in songs) {
                 if (song.id.isBlank() || song.title.isBlank()) continue
+                if (!GenuineMusicPredicate.isGenuineMusicSong(song)) continue
                 val id = RecordingIdentityResolver.resolve(song)
                 if (!id.releaseClassification.isVerifiedOriginalAudio) continue
                 if (!allowAlternateVersions && id.versionKind !in ALLOWED_ORIGINAL_VERSIONS) continue
@@ -141,6 +263,11 @@ class HomeRecommendationComposer(
      * diversity and strict original audio verification. Cold-start returns empty cleanly unless
      * explicit survey preferences or [fallbackCatalog] are provided.
      */
+    /**
+     * Builds Home "Quick picks" blending ~70% familiar affinity tracks with ~30% fresh unplayed
+     * discovery tracks, filling up to [limit], filtering short/long_mix clutter & heavily skipped tracks,
+     * and respecting [excludedCanonicalKeys] for cross-section deduplication.
+     */
     suspend fun composeQuickPicks(
         recent: List<Song>,
         liked: List<Song> = emptyList(),
@@ -150,9 +277,11 @@ class HomeRecommendationComposer(
         preferredArtistNames: Set<String> = emptySet(),
         preferredGenres: List<String> = emptyList(),
         tasteProfile: UserTasteSnapshot? = null,
+        excludedCanonicalKeys: Set<String> = emptySet(),
         limit: Int = 10,
     ): List<Song> {
         val verifiedSeeds = filterStrictOriginalAudio(recent + liked)
+            .filterNot { isNegativelyAffinedOrClutter(it, tasteProfile, allowLongFormHistory = false) }
         val hasSurveyTaste = preferredArtistNames.isNotEmpty() || preferredGenres.isNotEmpty()
         if (verifiedSeeds.isEmpty() && fallbackCatalog.isEmpty() && (!hasSurveyTaste || directSearchProvider == null)) {
             return emptyList()
@@ -160,31 +289,37 @@ class HomeRecommendationComposer(
 
         val playedIds = recent.mapTo(mutableSetOf()) { it.id }
         val playedRecs = recent.mapTo(mutableSetOf()) { RecordingIdentityResolver.resolve(it).canonicalRecordingId }
+        val playedKeys = recent.mapTo(mutableSetOf()) { SongIdentity.canonicalKeyOf(it) }
 
-        if (engine != null && verifiedSeeds.isNotEmpty()) {
+        val eng = engine
+        val engineSongs = if (eng != null && verifiedSeeds.isNotEmpty()) {
             val diverseSeeds = verifiedSeeds
                 .distinctBy { normalizePrimaryArtist(it.artist) }
-                .take(3)
-            val result = engine.recommend(
-                RecommendationRequest(
-                    requestId = UUID.randomUUID().toString(),
-                    mode = RecommendationMode.HOME_SONGS,
-                    seedSongs = diverseSeeds,
-                    currentSong = diverseSeeds.firstOrNull(),
-                    recentSongs = recent.take(12),
-                    excludedProviderIds = playedIds,
-                    excludedRecordingIds = playedRecs,
-                    requestedLanguageIds = preferredLanguageIds,
-                    limit = limit,
-                ),
-            )
-            val engineSongs = filterStrictOriginalAudio(result.candidates.map { it.song })
-            if (engineSongs.isNotEmpty()) {
-                return capArtists(engineSongs, maxPerArtist = 2, limit = limit)
+                .take(4)
+            try {
+                val result = eng.recommend(
+                    RecommendationRequest(
+                        requestId = UUID.randomUUID().toString(),
+                        mode = RecommendationMode.HOME_SONGS,
+                        seedSongs = diverseSeeds,
+                        currentSong = diverseSeeds.firstOrNull(),
+                        recentSongs = recent.take(12),
+                        excludedProviderIds = playedIds,
+                        excludedRecordingIds = playedRecs,
+                        requestedLanguageIds = preferredLanguageIds,
+                        limit = (limit * 2).coerceAtLeast(16),
+                    ),
+                )
+                filterStrictOriginalAudio(result.candidates.map { it.song } + result.overflowSongs)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
             }
+        } else {
+            emptyList()
         }
 
-        // Clean fallback via direct search (recent/liked artists or onboarding survey choices) + catalog — strict studio audio only
         val searchQueries = buildList {
             if (verifiedSeeds.isNotEmpty()) {
                 verifiedSeeds
@@ -204,44 +339,323 @@ class HomeRecommendationComposer(
             }
         }
 
-        val fetched = buildList {
-            if (directSearchProvider != null && searchQueries.isNotEmpty()) {
-                for (q in searchQueries) {
-                    val items = try {
-                        directSearchProvider(q)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyList()
+        val searchAndCatalog = if (engineSongs.size < limit * 2) {
+            buildList {
+                if (directSearchProvider != null && searchQueries.isNotEmpty()) {
+                    for (q in searchQueries) {
+                        val items = try {
+                            directSearchProvider(q)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        addAll(items)
                     }
-                    addAll(items)
                 }
+                addAll(fallbackCatalog)
             }
-            addAll(fallbackCatalog)
-        }.filterNot { song ->
-            song.id in playedIds ||
-                RecordingIdentityResolver.resolve(song).canonicalRecordingId in playedRecs ||
-                tasteProfile?.isExplicitlyDisliked(song) == true
+        } else {
+            fallbackCatalog
         }
 
-        val strictFetched = filterStrictOriginalAudio(fetched)
         val normArtists = preferredArtistNames.mapNotNullTo(mutableSetOf()) { normalizePrimaryArtist(it).takeIf { a -> a.isNotBlank() } }
         val normGenres = preferredGenres.mapNotNullTo(mutableSetOf()) { GenreOntology.canonicalize(it) ?: it.trim().lowercase() }
-        val ranked = if (normArtists.isEmpty() && normGenres.isEmpty() && preferredLanguageIds.isEmpty()) {
-            strictFetched
-        } else {
-            strictFetched.sortedByDescending { song ->
-                val feat = featureRepository.getCachedOrExtract(song)
-                val artistKey = normalizePrimaryArtist(song.artist)
-                var boost = 0.0
-                if (artistKey in normArtists) boost += 0.45
-                if (feat.genreIds.keys.any { it in normGenres || GenreOntology.parentOf(it) in normGenres }) boost += 0.30
-                if (preferredLanguageIds.isNotEmpty() && feat.languageIds.keys.any { it in preferredLanguageIds }) boost += 0.20
-                boost
+        val allowLongForm = isLongFormHistoryPredominant(recent + liked)
+
+        val candidates = filterStrictOriginalAudio(engineSongs + searchAndCatalog)
+            .filterNot { song ->
+                val canonKey = SongIdentity.canonicalKeyOf(song)
+                val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+                song.id in playedIds ||
+                    recId in playedRecs ||
+                    canonKey in excludedCanonicalKeys ||
+                    recId in excludedCanonicalKeys ||
+                    isNegativelyAffinedOrClutter(song, tasteProfile, allowLongFormHistory = allowLongForm)
+            }
+
+        val scored = candidates.sortedByDescending { song ->
+            val feat = featureRepository.getCachedOrExtract(song)
+            val artistKey = normalizePrimaryArtist(song.artist)
+            var boost = (tasteProfile?.longTerm?.artistAffinity(song.artist) ?: 0.0) * 0.40 +
+                (tasteProfile?.mediumTerm?.artistAffinity(song.artist) ?: 0.0) * 0.35
+            if (artistKey in normArtists) boost += 0.45
+            if (feat.genreIds.keys.any { it in normGenres || GenreOntology.parentOf(it) in normGenres }) boost += 0.30
+            if (preferredLanguageIds.isNotEmpty() && feat.languageIds.keys.any { it in preferredLanguageIds }) boost += 0.20
+            boost
+        }
+
+        val familiarPool = mutableListOf<Song>()
+        val freshPool = mutableListOf<Song>()
+        val seenKeys = mutableSetOf<String>()
+
+        for (song in scored) {
+            val canonKey = SongIdentity.canonicalKeyOf(song)
+            val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+            if (!seenKeys.add(canonKey)) continue
+            val isUnplayed = song.id !in playedIds &&
+                recId !in playedRecs &&
+                canonKey !in playedKeys &&
+                (tasteProfile == null || (recId !in tasteProfile.longTerm.recordingWeights && recId !in tasteProfile.mediumTerm.recordingWeights))
+            val matchesFamiliarArtist = tasteProfile?.longTerm?.artistAffinity(song.artist)?.let { it > 0.15 } == true ||
+                normalizePrimaryArtist(song.artist) in normArtists ||
+                verifiedSeeds.any { normalizePrimaryArtist(it.artist) == normalizePrimaryArtist(song.artist) }
+            if (isUnplayed && !matchesFamiliarArtist) {
+                freshPool.add(song)
+            } else {
+                familiarPool.add(song)
             }
         }
 
-        return capArtists(ranked, maxPerArtist = 2, limit = limit)
+        // Compose blending ~70% familiar affinity + ~30% fresh discovery (`playCount == 0`)
+        val freshTarget = (limit * 0.30).toInt().coerceAtLeast(1).coerceAtMost(limit)
+        val freshPicked = capArtists(freshPool, maxPerArtist = 2, limit = freshTarget)
+        val familiarTarget = (limit - freshPicked.size).coerceAtLeast(0)
+        val familiarPicked = capArtists(familiarPool, maxPerArtist = 2, limit = familiarTarget)
+
+        val blended = mutableListOf<Song>()
+        val usedIds = mutableSetOf<String>()
+        val artistCounts = mutableMapOf<String, Int>()
+        fun tryBlend(s: Song, maxPerArtist: Int): Boolean {
+            if (blended.size >= limit) return false
+            val k = SongIdentity.canonicalKeyOf(s)
+            if (k in usedIds) return false
+            val aKey = normalizePrimaryArtist(s.artist).ifBlank { s.artist.lowercase() }
+            val count = artistCounts[aKey] ?: 0
+            if (count >= maxPerArtist) return false
+            usedIds.add(k)
+            artistCounts[aKey] = count + 1
+            blended.add(s)
+            return true
+        }
+
+        var fIdx = 0
+        var dIdx = 0
+        while (blended.size < limit && (fIdx < familiarPicked.size || dIdx < freshPicked.size)) {
+            repeat(2) {
+                if (fIdx < familiarPicked.size && blended.size < limit) {
+                    tryBlend(familiarPicked[fIdx++], maxPerArtist = 2)
+                }
+            }
+            if (dIdx < freshPicked.size && blended.size < limit) {
+                tryBlend(freshPicked[dIdx++], maxPerArtist = 2)
+            }
+        }
+        if (blended.size < limit) {
+            for (s in freshPool + familiarPool) {
+                if (blended.size >= limit) break
+                tryBlend(s, maxPerArtist = 2)
+            }
+        }
+        if (blended.size < limit) {
+            for (s in familiarPool + freshPool) {
+                if (blended.size >= limit) break
+                tryBlend(s, maxPerArtist = Int.MAX_VALUE)
+            }
+        }
+        DiagnosticsLogger.i(
+            "ALGO-DEBUG",
+            "HomeFeed QuickPicks size=${blended.size} familiar=${familiarPicked.size} fresh=${freshPicked.size}",
+        )
+        return blended
+    }
+
+    /**
+     * Composes "Jump back in" from strongly completed / high-affinity tracks, hiding the section on
+     * cold start (< 3 completed tracks) and excluding early-skipped/disliked or clutter uploads.
+     */
+    fun composeJumpBackIn(
+        recent: List<Song>,
+        liked: List<Song> = emptyList(),
+        playlistsSongs: List<Song> = emptyList(),
+        tasteProfile: UserTasteSnapshot? = null,
+        excludedCanonicalKeys: Set<String> = emptySet(),
+        limit: Int = 12,
+    ): List<Song> {
+        val allowLongForm = isLongFormHistoryPredominant(recent + liked + playlistsSongs)
+        val engagedPool = filterStrictOriginalAudio(recent + liked + playlistsSongs)
+            .filterNot { isNegativelyAffinedOrClutter(it, tasteProfile, allowLongFormHistory = allowLongForm) }
+            .filterNot { song ->
+                val canonKey = SongIdentity.canonicalKeyOf(song)
+                val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+                canonKey in excludedCanonicalKeys || recId in excludedCanonicalKeys
+            }
+
+        // Require >= 3 completed / engaged distinct tracks before rendering Jump Back In (cold-start gate).
+        val completedCount = engagedPool.count { song ->
+            val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+            val longW = tasteProfile?.longTerm?.recordingWeights?.get(recId) ?: 0.0
+            val medW = tasteProfile?.mediumTerm?.recordingWeights?.get(recId) ?: 0.0
+            longW > 0.0 || medW > 0.0 || recent.count { it.id == song.id } >= 1 || liked.any { it.id == song.id }
+        }
+        if (completedCount < 3 || engagedPool.size < 3) {
+            return emptyList()
+        }
+
+        val freq = mutableMapOf<String, Int>()
+        recent.forEach { s ->
+            val k = SongIdentity.canonicalKeyOf(s)
+            freq[k] = (freq[k] ?: 0) + 1
+        }
+        val likedKeys = liked.mapTo(mutableSetOf()) { SongIdentity.canonicalKeyOf(it) }
+
+        val ranked = engagedPool.sortedByDescending { song ->
+            val canonKey = SongIdentity.canonicalKeyOf(song)
+            val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+            val compScore = (tasteProfile?.longTerm?.recordingWeights?.get(recId) ?: 0.0) * 3.0 +
+                (tasteProfile?.mediumTerm?.recordingWeights?.get(recId) ?: 0.0) * 2.0
+            val countScore = (freq[canonKey] ?: 0).toDouble()
+            val likedBonus = if (canonKey in likedKeys) 2.5 else 0.0
+            compScore + countScore + likedBonus
+        }
+
+        val deduped = mutableListOf<Song>()
+        val seenKeys = mutableSetOf<String>()
+        for (song in ranked) {
+            if (seenKeys.add(SongIdentity.canonicalKeyOf(song))) deduped.add(song)
+        }
+        return capArtists(deduped, maxPerArtist = 2, limit = limit)
+    }
+
+    /**
+     * Generates a cohesive 10-15 track "Because you listened to [Top Song/Artist]" shelf anchored
+     * to a strongly completed track's languageHint, vibeTags, and studio duration.
+     */
+    suspend fun composeBecauseYouListenedTo(
+        recent: List<Song>,
+        liked: List<Song> = emptyList(),
+        directSearchProvider: (suspend (String) -> List<Song>)? = null,
+        fallbackCatalog: List<Song> = emptyList(),
+        preferredLanguageIds: Set<String> = emptySet(),
+        tasteProfile: UserTasteSnapshot? = null,
+        excludedCanonicalKeys: Set<String> = emptySet(),
+        limit: Int = 15,
+    ): BecauseYouListenedShelf? {
+        val allowLongForm = isLongFormHistoryPredominant(recent + liked)
+        val anchorCandidates = filterStrictOriginalAudio(recent + liked)
+            .filterNot { isNegativelyAffinedOrClutter(it, tasteProfile, allowLongFormHistory = allowLongForm) }
+        val anchor = anchorCandidates.maxByOrNull { song ->
+            val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+            (tasteProfile?.longTerm?.recordingWeights?.get(recId) ?: 0.0) * 2.5 +
+                (tasteProfile?.mediumTerm?.recordingWeights?.get(recId) ?: 0.0) * 1.5 +
+                (recent.count { it.id == song.id } * 0.6)
+        } ?: return null
+
+        val anchorProfile = SongIdentity.extractTrackProfile(anchor)
+        val anchorKey = SongIdentity.canonicalKeyOf(anchor)
+        val anchorRecId = RecordingIdentityResolver.resolve(anchor).canonicalRecordingId
+
+        val eng = engine
+        val rawEngine = if (eng != null) {
+            try {
+                val res = eng.recommend(
+                    RecommendationRequest(
+                        requestId = UUID.randomUUID().toString(),
+                        mode = RecommendationMode.SIMILAR_SONGS,
+                        seedSongs = listOf(anchor),
+                        currentSong = anchor,
+                        recentSongs = recent.take(10),
+                        excludedProviderIds = setOf(anchor.id),
+                        excludedRecordingIds = setOf(anchorRecId),
+                        requestedLanguageIds = preferredLanguageIds,
+                        limit = limit * 2,
+                    ),
+                )
+                res.candidates.map { it.song } + res.overflowSongs
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        val searchSupplements = if (rawEngine.size < 10 && directSearchProvider != null) {
+            val queries = buildList {
+                if (anchor.artist.isNotBlank()) add("${anchor.artist} hits songs")
+                if (anchor.title.isNotBlank()) add("${anchor.title} similar songs")
+            }
+            queries.flatMap { q ->
+                try {
+                    directSearchProvider(q)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+        val pool = filterStrictOriginalAudio(rawEngine + searchSupplements + fallbackCatalog)
+            .filterNot { song ->
+                val canonKey = SongIdentity.canonicalKeyOf(song)
+                val recId = RecordingIdentityResolver.resolve(song).canonicalRecordingId
+                song.id == anchor.id ||
+                    canonKey == anchorKey ||
+                    recId == anchorRecId ||
+                    canonKey in excludedCanonicalKeys ||
+                    recId in excludedCanonicalKeys ||
+                    isNegativelyAffinedOrClutter(song, tasteProfile, allowLongFormHistory = allowLongForm)
+            }
+            .sortedByDescending { song ->
+                val p = SongIdentity.extractTrackProfile(song)
+                var alignScore = 0.0
+                if (anchorProfile.languageHint != TrackLanguageHint.UNKNOWN && p.languageHint == anchorProfile.languageHint) {
+                    alignScore += 2.0
+                } else if (anchorProfile.languageHint != TrackLanguageHint.UNKNOWN &&
+                    p.languageHint != TrackLanguageHint.UNKNOWN &&
+                    p.languageHint != anchorProfile.languageHint
+                ) {
+                    alignScore -= 1.5
+                }
+                val vibeOverlap = p.vibeTags.intersect(anchorProfile.vibeTags).size
+                alignScore += vibeOverlap * 1.2
+                if (p.variantType == TrackVariantType.STUDIO) alignScore += 0.8
+                alignScore
+            }
+
+        val deduped = mutableListOf<Song>()
+        val seenKeys = mutableSetOf<String>()
+        for (s in pool) {
+            if (seenKeys.add(SongIdentity.canonicalKeyOf(s))) deduped.add(s)
+        }
+        val tracks = capArtists(deduped, maxPerArtist = 2, limit = limit)
+        if (tracks.size < 3) return null
+        val displayAnchor = anchor.title.takeIf { it.isNotBlank() } ?: anchor.artist
+        DiagnosticsLogger.i(
+            "ALGO-DEBUG",
+            "HomeFeed BecauseYouListened anchor='$displayAnchor' count=${tracks.size}",
+        )
+        return BecauseYouListenedShelf(
+            anchorSong = anchor,
+            title = "Because you listened to $displayAnchor",
+            tracks = tracks,
+        )
+    }
+
+    private fun isLongFormHistoryPredominant(history: List<Song>): Boolean {
+        if (history.size < 4) return false
+        val longCount = history.count { it.durationSec > 480L }
+        return longCount * 2 > history.size
+    }
+
+    private fun isNegativelyAffinedOrClutter(
+        song: Song,
+        tasteProfile: UserTasteSnapshot?,
+        allowLongFormHistory: Boolean,
+    ): Boolean {
+        if (tasteProfile?.isExplicitlyDisliked(song) == true) return true
+        if (tasteProfile?.isEarlySkippedWithin14Days(song) == true) return true
+        if (tasteProfile != null && tasteProfile.longTerm.artistAffinity(song.artist) < -0.35) return true
+        val profile = SongIdentity.extractTrackProfile(song)
+        if (profile.variantType == TrackVariantType.SHORT || song.durationSec in 1L..74L) return true
+        if (!allowLongFormHistory && (profile.variantType == TrackVariantType.LONG_MIX || song.durationSec > 480L)) {
+            return true
+        }
+        return false
     }
 
     /**
@@ -416,13 +830,14 @@ class HomeRecommendationComposer(
         limit: Int = 8,
         preferredArtistNames: Set<String> = emptySet(),
         fallbackCatalog: List<Song> = emptyList(),
+        tasteProfile: UserTasteSnapshot? = null,
     ): List<Song> {
-        val primaryPool = filterStrictOriginalAudio(recent + liked)
+        val primaryPool = filterMadeForYouSeeds(filterStrictOriginalAudio(recent + liked), tasteProfile)
         val normPreferredArtists = preferredArtistNames.mapNotNullTo(mutableSetOf()) {
             normalizePrimaryArtist(it).takeIf { n -> n.isNotBlank() }
         }
         val catalogPool = if (fallbackCatalog.isNotEmpty() && normPreferredArtists.isNotEmpty()) {
-            filterStrictOriginalAudio(fallbackCatalog).sortedByDescending { song ->
+            filterMadeForYouSeeds(filterStrictOriginalAudio(fallbackCatalog), tasteProfile).sortedByDescending { song ->
                 val aKey = normalizePrimaryArtist(song.artist)
                 if (aKey in normPreferredArtists) 1 else 0
             }

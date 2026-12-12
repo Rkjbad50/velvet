@@ -73,7 +73,7 @@ object RecordingIdentityResolver {
         }
         val parsed = SongIdentity.normalizeTitle(song.title)
         val work = resolveWork(song)
-        val classification = ReleaseAudioClassifier.classify(song)
+        val classification = ReleaseAudioClassifier.classifyForGeneratedQueue(song)
         val versionKind = ReleaseAudioClassifier.detectVersionKind(song)
         val versionSuffix = versionBucket(versionKind, parsed.versionTags)
 
@@ -158,7 +158,83 @@ object RecordingIdentityResolver {
         "the", "a", "an", "of", "vol", "part", "chapter", "full", "original",
     )
 
-    fun canonicalCompositionTitleKey(song: Song): String = resolveWork(song).comparisonKey
+    /**
+     * Well-known devotional works are COMPOSITION FAMILIES: every rendition/creator/script variant
+     * of the same work shares one key so Autoplay/Radio can keep at most one slot, while the next
+     * songs come from other works of the same deity and feel. Keys are evidence-only title keys;
+     * unknown titles keep the existing comparison key unchanged.
+     */
+    private data class DevotionalFamily(val familyKey: String, val aliases: List<String>)
+
+    private val DEVOTIONAL_FAMILIES = listOf(
+        DevotionalFamily("family:devotional:hanuman_chalisa", listOf("hanuman chalisa", "hanuman chaalisa", "hanuman chalisha")),
+        DevotionalFamily("family:devotional:hanuman_aarti", listOf("hanuman aarti", "hanuman arti")),
+        DevotionalFamily("family:devotional:hanuman_ashtak", listOf("sankat mochan hanuman ashtak", "sankat mochan hanuman astak")),
+        DevotionalFamily("family:devotional:bajrang_baan", listOf("bajrang baan", "bajrang ban")),
+        DevotionalFamily("family:devotional:hanuman_stotra", listOf("hanuman stotra", "hanuman stotram")),
+        DevotionalFamily("family:devotional:shiv_chalisa", listOf("shiv chalisa")),
+        DevotionalFamily("family:devotional:shiv_tandav_stotram", listOf("shiv tandav stotra", "shiv tandav stotram")),
+        DevotionalFamily("family:devotional:gayatri_mantra", listOf("gayatri mantra")),
+        DevotionalFamily("family:devotional:om_jai_jagdish_hare", listOf("om jai jagdish hare", "jagdish hare aarti")),
+        DevotionalFamily("family:devotional:mahamrityunjaya_mantra", listOf("mahamrityunjaya mantra", "mahamrityunjay mantra")),
+        DevotionalFamily("family:devotional:durga_chalisa", listOf("durga chalisa")),
+        DevotionalFamily("family:devotional:krishna_aarti", listOf("krishna aarti", "krishna arti")),
+        DevotionalFamily("family:devotional:ram_raksha_stotra", listOf("ram raksha stotra", "ram raksha stotram")),
+        DevotionalFamily("family:devotional:vishnu_sahasranama", listOf("vishnu sahasranama", "vishnu sahasranam")),
+    )
+
+    private val FAMILY_HONORIFIC_REGEX = Regex("""\b(?:shree|shri|sri|jai|jay|jy|om)\b""")
+    private val FAMILY_AAI_REGEX = Regex("""\b(?:chaalisa|chalisha)\b""")
+    private val FAMILY_SPACE_REGEX = Regex("""\s+""")
+
+    private val DEVOTIONAL_FAMILY_BY_ALIAS: Map<String, String> = buildMap {
+        DEVOTIONAL_FAMILIES.forEach { family ->
+            family.aliases.forEach { alias -> put(normalizeDevotionalFamilyPhrase(alias), family.familyKey) }
+        }
+    }
+
+    /** Also catches real uploads like "Hanuman Chalisa Superfast" that keep the work phrase plus a style suffix. */
+    private val DEVOTIONAL_FAMILY_PATTERNS: List<Pair<Regex, String>> = DEVOTIONAL_FAMILIES
+        .flatMap { family ->
+            family.aliases.map { alias ->
+                Regex("""\b${Regex.escape(normalizeDevotionalFamilyPhrase(alias))}\b""") to family.familyKey
+            }
+        }
+        .sortedByDescending { it.first.pattern.length }
+
+    private fun normalizeDevotionalFamilyPhrase(raw: String): String {
+        var s = SongIdentity.collapseHindiLatinVariants(raw.lowercase(Locale.ROOT))
+        s = FAMILY_HONORIFIC_REGEX.replace(s, " ")
+        s = s.replace(Regex("""\bhnuman\b"""), "hanuman")
+        s = s.replace(Regex("""\bsiw\b"""), "shiv")
+        s = s.replace(Regex("""\barti\b"""), "aarti")
+        s = FAMILY_AAI_REGEX.replace(s, "chalisa")
+        s = s.replace(Regex("""\bastak\b"""), "ashtak")
+        s = s.replace(Regex("""\btandaw\b"""), "tandav")
+        s = s.replace(Regex("""\bban\b"""), "baan")
+        return FAMILY_SPACE_REGEX.replace(s, " ").trim()
+    }
+
+    private val COMPOSITION_VARIANT_STRIP_REGEX = Regex(
+        """\b(?:superfast|super\s+fast|lofi|lo\s+fi|slowed|reverb|remix|remixed|cover|live|unplugged|version|""" +
+            """108\s*times|108x|full|female|male|part\s*[12i]{1,2}|original|official|audio|video)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun extractCompositionKey(song: Song): String {
+        val baseKey = resolveWork(song).comparisonKey
+        if (baseKey.isBlank()) return ""
+        val strippedVariants = COMPOSITION_VARIANT_STRIP_REGEX.replace(baseKey, " ")
+        val normalized = normalizeDevotionalFamilyPhrase(strippedVariants)
+        if (normalized.isBlank()) return baseKey
+        DEVOTIONAL_FAMILY_BY_ALIAS[normalized]?.let { return it }
+        DEVOTIONAL_FAMILY_PATTERNS.firstOrNull { (pattern, _) -> pattern.containsMatchIn(normalized) }?.second?.let { return it }
+        val coreTokens = normalized.split(' ')
+            .filter { it.isNotBlank() && it !in HONORIFIC_NOISE_WORDS }
+        return if (coreTokens.isNotEmpty()) coreTokens.joinToString(" ") else normalized
+    }
+
+    fun canonicalCompositionTitleKey(song: Song): String = extractCompositionKey(song)
 
     /**
      * Detects when two tracks represent the same underlying song/chalisa/bhajan composition title
@@ -166,21 +242,26 @@ object RecordingIdentityResolver {
      * preventing Autoplay / Similar Songs from repeating the same title in a queue.
      */
     fun isSameCompositionTitle(a: Song, b: Song): Boolean {
-        val kA = canonicalCompositionTitleKey(a)
-        val kB = canonicalCompositionTitleKey(b)
+        val kA = extractCompositionKey(a)
+        val kB = extractCompositionKey(b)
         if (kA.isBlank() || kB.isBlank()) return false
         if (kA == kB) return true
 
-        val cleanA = kA.split(' ').filter { it.isNotBlank() && it !in HONORIFIC_NOISE_WORDS }.toSet()
-        val cleanB = kB.split(' ').filter { it.isNotBlank() && it !in HONORIFIC_NOISE_WORDS }.toSet()
-        if (cleanA.isNotEmpty() && cleanA == cleanB) return true
+        val cleanA = kA.split(' ').filter { it.length >= 2 && it !in HONORIFIC_NOISE_WORDS }.toSet()
+        val cleanB = kB.split(' ').filter { it.length >= 2 && it !in HONORIFIC_NOISE_WORDS }.toSet()
+        if (cleanA.isEmpty() || cleanB.isEmpty()) return false
+        if (cleanA == cleanB) return true
+
+        val overlap = cleanA.intersect(cleanB).size
+        val maxSim = overlap.toDouble() / maxOf(cleanA.size, cleanB.size).toDouble()
+        if (maxSim > 0.75) return true
 
         val tokensA = cleanA.filter { it.length >= 3 }.toSet()
         val tokensB = cleanB.filter { it.length >= 3 }.toSet()
         if (tokensA.size >= 2 && tokensB.size >= 2) {
             val smaller = minOf(tokensA.size, tokensB.size)
-            val overlap = tokensA.intersect(tokensB).size
-            if (overlap == smaller && smaller >= 2) return true
+            val overlap3 = tokensA.intersect(tokensB).size
+            if (overlap3 == smaller && smaller >= 2) return true
         }
         return false
     }
@@ -191,11 +272,11 @@ object RecordingIdentityResolver {
      */
     fun selectBestVerifiedOriginalAudio(group: List<Song>): Song? {
         if (group.isEmpty()) return null
-        val verified = group.filter { ReleaseAudioClassifier.classify(it).isVerifiedOriginalAudio }
+        val verified = group.filter { ReleaseAudioClassifier.classifyForGeneratedQueue(it).isVerifiedOriginalAudio }
         if (verified.isEmpty()) return null
         return verified.maxWithOrNull(
-            compareBy<Song> { ReleaseAudioClassifier.classify(it).audioClass.qualityTier }
-                .thenBy { ReleaseAudioClassifier.classify(it).confidence }
+            compareBy<Song> { ReleaseAudioClassifier.classifyForGeneratedQueue(it).audioClass.qualityTier }
+                .thenBy { ReleaseAudioClassifier.classifyForGeneratedQueue(it).confidence }
                 .thenBy { it.durationSec > 0 }
                 .thenBy { !it.album.isNullOrBlank() }
                 .thenBy { it.hasSquareArtwork }

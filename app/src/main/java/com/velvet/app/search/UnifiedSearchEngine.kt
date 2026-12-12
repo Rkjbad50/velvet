@@ -1,0 +1,383 @@
+package com.velvet.app.search
+
+import com.velvet.app.data.AppDisplayLocale
+import com.velvet.app.data.Song
+import com.velvet.app.data.YouTube
+import com.velvet.app.data.YouTubeMusicInnertube
+import com.velvet.app.data.YtmSearchBundle
+import com.velvet.app.recommendation.model.SourceTrustTier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Result of one dynamic search pass. Sections are ordered by relevance, not by fixed tabs. */
+data class UnifiedSearchResponse(
+    val query: String,
+    val sections: List<SearchSection>,
+    val continuationToken: String?,
+) {
+    val allEntities: List<SearchEntity> get() = sections.flatMap { it.entities }.distinctBy { it.key }
+}
+
+/**
+ * Builds one live Search result page from YouTube Music first and YouTube/NewPipe second.
+ * Every backend rule is an ordering signal: nothing is silently dropped for being a video,
+ * remix, short upload, third-party channel or a different language.
+ */
+class UnifiedSearchEngine(
+    private val ytmSearch: suspend (String) -> YtmSearchBundle = { query ->
+        withContext(Dispatchers.IO) {
+            YouTubeMusicInnertube.searchAllLoose(
+                query,
+                glOverride = AppDisplayLocale.gl(),
+                hlOverride = AppDisplayLocale.hl(),
+            )
+        }
+    },
+    private val ytmContinue: suspend (String) -> YtmSearchBundle = { token ->
+        withContext(Dispatchers.IO) {
+            YouTubeMusicInnertube.searchAllLooseContinuation(
+                token,
+                glOverride = AppDisplayLocale.gl(),
+                hlOverride = AppDisplayLocale.hl(),
+            )
+        }
+    },
+    private val relatedSongs: suspend (String, Int) -> List<Song> = { videoId, limit ->
+        withContext(Dispatchers.IO) { YouTubeMusicInnertube.fetchRelatedLoose(videoId, limit) }
+    },
+    private val fallbackSearch: suspend (String) -> YouTube.TopResults = { query ->
+        withContext(Dispatchers.IO) { YouTube.searchAllRelaxed(query) }
+    },
+) {
+
+    suspend fun search(
+        query: String,
+        tasteContext: SearchTasteContext? = null,
+    ): UnifiedSearchResponse {
+        if (query.isBlank()) return UnifiedSearchResponse(query, emptyList(), null)
+        val emptyFallback = YouTube.TopResults(emptyList(), emptyList(), emptyList(), emptyList())
+        val (ytm, fallback) = coroutineScope {
+            val primary = async { runCatching { ytmSearch(query) }.getOrDefault(YtmSearchBundle()) }
+            val secondary = async { runCatching { fallbackSearch(query) }.getOrDefault(emptyFallback) }
+            primary.await() to secondary.await()
+        }
+
+        val stage1 = prepareStageOne(query, ytm, fallback, tasteContext)
+        val topSong = stage1.topEntity?.song
+        val (related, collateral) = if (topSong != null) {
+            coroutineScope {
+                val relatedJob = async {
+                    runCatching { withTimeoutOrNull(2400L) { relatedSongs(topSong.id, 30) } ?: emptyList() }
+                        .getOrDefault(emptyList())
+                }
+                val collateralJob = async {
+                    val expandedQuery = listOf(topSong.title, topSong.artist).filter { it.isNotBlank() }.joinToString(" ")
+                    runCatching { withTimeoutOrNull(2400L) { ytmSearch(expandedQuery) } ?: YtmSearchBundle() }
+                        .getOrDefault(YtmSearchBundle())
+                }
+                relatedJob.await() to collateralJob.await()
+            }
+        } else {
+            emptyList<Song>() to YtmSearchBundle()
+        }
+
+        return buildResponse(
+            query = query,
+            tasteContext = tasteContext,
+            stage1 = stage1,
+            related = related,
+            collateral = collateral,
+            continuationToken = ytm.continuationToken,
+        )
+    }
+
+    /**
+     * Progressive search stream for responsive UI: emits Stage 1 immediately once YouTube Music
+     * (plus a short 380ms window for NewPipe fallback) resolves, then enriches in parallel with
+     * related songs, late fallback results, and collateral album/artist context.
+     */
+    fun searchProgressive(
+        query: String,
+        tasteContext: SearchTasteContext? = null,
+    ): Flow<UnifiedSearchResponse> = flow {
+        if (query.isBlank()) {
+            emit(UnifiedSearchResponse(query, emptyList(), null))
+            return@flow
+        }
+        val emptyFallback = YouTube.TopResults(emptyList(), emptyList(), emptyList(), emptyList())
+        coroutineScope {
+            val primaryJob = async { runCatching { ytmSearch(query) }.getOrDefault(YtmSearchBundle()) }
+            val secondaryJob = async {
+                runCatching { withTimeoutOrNull(2600L) { fallbackSearch(query) } ?: emptyFallback }
+                    .getOrDefault(emptyFallback)
+            }
+
+            val ytm = primaryJob.await()
+            val ytmHasPrimary = ytm.songs.isNotEmpty() || ytm.artists.isNotEmpty() || ytm.collections.isNotEmpty()
+            val fastFallback = if (ytmHasPrimary) {
+                withTimeoutOrNull(380L) { secondaryJob.await() }
+            } else {
+                secondaryJob.await()
+            }
+
+            val initialStage1 = prepareStageOne(query, ytm, fastFallback ?: emptyFallback, tasteContext)
+            val stage1Response = buildResponse(
+                query = query,
+                tasteContext = tasteContext,
+                stage1 = initialStage1,
+                related = emptyList(),
+                collateral = YtmSearchBundle(),
+                continuationToken = ytm.continuationToken,
+            )
+
+            var emittedInitial = false
+            if (stage1Response.allEntities.isNotEmpty() || fastFallback != null) {
+                emit(stage1Response)
+                emittedInitial = true
+            }
+
+            val topSong = initialStage1.topEntity?.song
+            val relatedDeferred: kotlinx.coroutines.Deferred<List<Song>>? = if (topSong != null) {
+                async {
+                    runCatching { withTimeoutOrNull(2200L) { relatedSongs(topSong.id, 30) } ?: emptyList() }
+                        .getOrDefault(emptyList())
+                }
+            } else {
+                null
+            }
+            val collateralDeferred: kotlinx.coroutines.Deferred<YtmSearchBundle>? = if (topSong != null) {
+                async {
+                    val expandedQuery = listOf(topSong.title, topSong.artist).filter { it.isNotBlank() }.joinToString(" ")
+                    runCatching { withTimeoutOrNull(2200L) { ytmSearch(expandedQuery) } ?: YtmSearchBundle() }
+                        .getOrDefault(YtmSearchBundle())
+                }
+            } else {
+                null
+            }
+
+            val lateFallback = if (fastFallback == null) secondaryJob.await() else fastFallback
+            val finalStage1 = if (lateFallback !== fastFallback) {
+                prepareStageOne(query, ytm, lateFallback, tasteContext)
+            } else {
+                initialStage1
+            }
+            val related = relatedDeferred?.await() ?: emptyList()
+            val collateral = collateralDeferred?.await() ?: YtmSearchBundle()
+
+            val finalResponse = buildResponse(
+                query = query,
+                tasteContext = tasteContext,
+                stage1 = finalStage1,
+                related = related,
+                collateral = collateral,
+                continuationToken = ytm.continuationToken,
+            )
+            if (!emittedInitial || finalResponse != stage1Response) {
+                emit(finalResponse)
+            }
+        }
+    }
+
+    private data class StageOneBundle(
+        val songEntities: List<SearchEntity>,
+        val artistEntities: List<SearchEntity>,
+        val collectionEntities: List<SearchEntity>,
+        val topEntity: SearchEntity?,
+    )
+
+    private fun StageOneBundle.safeSongs(songs: List<Song>, query: String, source: SearchSource): List<SearchEntity> =
+        songs.mapNotNull { s -> runCatching { SearchIndex.fromSong(s, query, source) }.getOrNull() }
+
+    private fun safeMapSongs(songs: List<Song>, query: String, source: SearchSource): List<SearchEntity> =
+        songs.mapNotNull { s -> runCatching { SearchIndex.fromSong(s, query, source) }.getOrNull() }
+
+    private fun safeMapArtists(artists: List<com.velvet.app.data.ArtistRef>, query: String, source: SearchSource): List<SearchEntity> =
+        artists.mapNotNull { a -> runCatching { SearchIndex.fromArtist(a, query, source) }.getOrNull() }
+
+    private fun safeMapCollections(
+        collections: List<com.velvet.app.data.YtmCollection>,
+        query: String,
+        source: SearchSource,
+    ): List<SearchEntity> = collections.mapNotNull { collection ->
+        runCatching {
+            val album = com.velvet.app.data.AlbumRef(
+                url = "https://music.youtube.com/browse/${collection.browseId}",
+                title = collection.title,
+                subtitle = collection.subtitle,
+                thumb = collection.thumb,
+                isAlbum = collection.isAlbum,
+            )
+            SearchIndex.fromAlbum(album, query, source)
+        }.getOrNull()
+    }
+
+    private fun safeMapAlbums(albums: List<com.velvet.app.data.AlbumRef>, query: String, source: SearchSource): List<SearchEntity> =
+        albums.mapNotNull { a -> runCatching { SearchIndex.fromAlbum(a, query, source) }.getOrNull() }
+
+    private fun prepareStageOne(
+        query: String,
+        ytm: YtmSearchBundle,
+        fallback: YouTube.TopResults,
+        tasteContext: SearchTasteContext?,
+    ): StageOneBundle {
+        val songEntities = SearchIndex.deduplicateSongs(
+            entities = dedupe(
+                safeMapSongs(ytm.songs, query, SearchSource.YOUTUBE_MUSIC) +
+                    safeMapSongs(fallback.songs, query, SearchSource.YOUTUBE),
+            ),
+            query = query,
+            preserveDistinctVariants = true,
+        ).toList()
+        val artistEntities = dedupe(
+            safeMapArtists(ytm.artists, query, SearchSource.YOUTUBE_MUSIC) +
+                safeMapArtists(fallback.artists, query, SearchSource.YOUTUBE),
+        ).toList()
+        val collectionEntities = dedupe(
+            safeMapCollections(ytm.collections, query, SearchSource.YOUTUBE_MUSIC) +
+                safeMapAlbums(fallback.albums, query, SearchSource.YOUTUBE) +
+                safeMapAlbums(fallback.playlists, query, SearchSource.YOUTUBE),
+        ).toList()
+        val topEntity = SearchIndex.rank(songEntities, query, tasteContext = tasteContext).firstOrNull()
+            ?: SearchIndex.rank(collectionEntities + artistEntities, query, tasteContext = tasteContext).firstOrNull()
+        return StageOneBundle(songEntities, artistEntities, collectionEntities, topEntity)
+    }
+
+    private fun buildResponse(
+        query: String,
+        tasteContext: SearchTasteContext?,
+        stage1: StageOneBundle,
+        related: List<Song>,
+        collateral: YtmSearchBundle,
+        continuationToken: String?,
+    ): UnifiedSearchResponse {
+        val topEntity = stage1.topEntity
+        val relatedEntities = if (related.isEmpty() && collateral.songs.isEmpty()) {
+            emptyList()
+        } else {
+            SearchIndex.deduplicateSongs(
+                entities = dedupe(
+                    safeMapSongs(related, query, SearchSource.SONG_RADIO) +
+                        safeMapSongs(collateral.songs, query, SearchSource.YOUTUBE_MUSIC),
+                ).filter { it.key != topEntity?.key },
+                query = query,
+                preserveDistinctVariants = true,
+            )
+        }
+
+        val albumsAndPlaylists = if (collateral.collections.isEmpty()) {
+            stage1.collectionEntities
+        } else {
+            dedupe(
+                stage1.collectionEntities + safeMapCollections(collateral.collections, query, SearchSource.YOUTUBE_MUSIC),
+            )
+        }
+        val allArtists = if (collateral.artists.isEmpty()) {
+            stage1.artistEntities
+        } else {
+            dedupe(
+                stage1.artistEntities + safeMapArtists(collateral.artists, query, SearchSource.YOUTUBE_MUSIC),
+            )
+        }
+
+        val rankedSongs = SearchIndex.rank(stage1.songEntities, query, tasteContext = tasteContext)
+        val rankedRelated = if (relatedEntities.isEmpty()) {
+            emptyList()
+        } else {
+            SearchIndex.rank(relatedEntities, query, tasteContext = tasteContext)
+        }
+        val rankedAlbums = SearchIndex.rank(albumsAndPlaylists.filter { it.album?.isAlbum == true }, query, tasteContext = tasteContext)
+        val rankedPlaylists = SearchIndex.rank(albumsAndPlaylists.filter { it.album?.isAlbum == false }, query, tasteContext = tasteContext)
+        val rankedArtists = SearchIndex.rank(allArtists, query, tasteContext = tasteContext)
+            .filterNot { entity ->
+                entity.artist?.let { artist ->
+                    SearchIndex.isLikelyFakeArtistChannel(artist, query, rankedSongs)
+                } == true
+            }
+
+        // Tier A rows stay in the primary sections. Tier 2 rows are still fully discoverable,
+        // but they are grouped under "More from YouTube" instead of being silently rejected.
+        val officialSongs = rankedSongs.filter { it.tier == SourceTrustTier.OFFICIAL }
+        val officialRelated = rankedRelated.filter { it.tier == SourceTrustTier.OFFICIAL }
+        val moreFromYouTube = SearchIndex.rank(
+            rankedSongs.filter { it.tier == SourceTrustTier.THIRD_PARTY } +
+                rankedRelated.filter { it.tier == SourceTrustTier.THIRD_PARTY },
+            query,
+            tasteContext = tasteContext,
+        )
+
+        val sections = SearchOrderingPolicy.orderSectionsByTopEntity(
+            buildList {
+                if (topEntity != null) {
+                    add(SearchSection(SearchSectionKind.TOP_RESULT, "Top result", listOf(topEntity)))
+                }
+                addSection(SearchSectionKind.SONGS, "Songs", officialSongs, continuationToken)
+                addSection(SearchSectionKind.RELATED_SONGS, "Related songs", officialRelated)
+                addSection(SearchSectionKind.PLAYLISTS, "Playlists", rankedPlaylists)
+                addSection(SearchSectionKind.ALBUMS, "Albums", rankedAlbums)
+                addSection(SearchSectionKind.ARTISTS, "Artists", rankedArtists)
+                addSection(SearchSectionKind.MORE_FROM_YOUTUBE, "More from YouTube", moreFromYouTube)
+            },
+            topEntity,
+        )
+        return UnifiedSearchResponse(query, sections, continuationToken)
+    }
+
+    /** Fetches one YouTube Music continuation page and keeps paging only if fresh rows exist. */
+    suspend fun loadMore(
+        token: String,
+        query: String,
+        existingKeys: Set<String>,
+        tasteContext: SearchTasteContext? = null,
+    ): SearchPageMerge {
+        val bundle = runCatching { ytmContinue(token) }.getOrDefault(YtmSearchBundle())
+        val rawEntities = safeMapSongs(bundle.songs, query, SearchSource.YOUTUBE_MUSIC) +
+            safeMapArtists(bundle.artists, query, SearchSource.YOUTUBE_MUSIC) +
+            safeMapCollections(bundle.collections, query, SearchSource.YOUTUBE_MUSIC)
+        val unseen = SearchOrderingPolicy.dedupByIdStable(rawEntities).filterNot { it.key in existingKeys }
+        val deduped = SearchIndex.deduplicateSongs(
+            entities = unseen,
+            query = query,
+            preserveDistinctVariants = true,
+        )
+        val fresh = SearchIndex.rank(deduped, query, tasteContext = tasteContext).toList()
+        return SearchPageMerge(
+            entities = fresh,
+            continuationToken = bundle.continuationToken.takeIf { fresh.isNotEmpty() },
+        )
+    }
+
+    private fun dedupe(entities: List<SearchEntity>): List<SearchEntity> = entities
+        .groupBy { it.key }
+        .mapNotNull { (_, group) -> group.maxWithOrNull(compareBy<SearchEntity> { it.score }.thenBy { sourceRank(it.source) }) }
+        .toList()
+
+    private fun sourceRank(source: SearchSource): Int = when (source) {
+        SearchSource.YOUTUBE_MUSIC -> 4
+        SearchSource.SONG_RADIO -> 3
+        SearchSource.YOUTUBE -> 2
+        SearchSource.LOCAL -> 1
+    }
+
+    private fun MutableList<SearchSection>.addSection(
+        kind: SearchSectionKind,
+        title: String,
+        entities: List<SearchEntity>,
+        continuationToken: String? = null,
+    ) {
+        if (entities.isEmpty()) return
+        add(
+            SearchSection(
+                kind = kind,
+                title = title,
+                entities = entities.toList(),
+                continuationToken = continuationToken.takeIf { kind == SearchSectionKind.SONGS },
+                hasMore = continuationToken != null && kind == SearchSectionKind.SONGS,
+            ),
+        )
+    }
+}

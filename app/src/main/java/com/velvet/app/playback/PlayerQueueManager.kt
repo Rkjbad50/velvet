@@ -3,7 +3,12 @@ package com.velvet.app.playback
 import com.velvet.app.data.Song
 import com.velvet.app.data.isDuplicateOf
 import com.velvet.app.data.isSameTrackAs
+import com.velvet.app.diagnostics.DiagnosticsLogger
+import com.velvet.app.recommendation.features.TrackFeatureRepository
+import com.velvet.app.recommendation.filtering.SessionConsistency
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
+import com.velvet.app.recommendation.model.SessionContract
+import com.velvet.app.recommendation.vibe.ArtistLanguageProfile
 import java.util.Random
 import java.util.UUID
 
@@ -33,6 +38,12 @@ data class ReconcileResult(
     val passedOverItems: List<QueueItem> = emptyList(),
 )
 
+enum class QueueSourceType {
+    USER_MANUAL,
+    AUTO_SUGGESTED,
+    CONTEXT,
+}
+
 /**
  * A single queue item with a stable unique ID (UUID) so that swipe/move/remove/reorder
  * actions always target the exact item without depending on shifting list indices.
@@ -41,6 +52,7 @@ data class QueueItem(
     val song: Song,
     val qid: String = UUID.randomUUID().toString(),
     val isSmartRecommended: Boolean = false,
+    val sourceType: QueueSourceType = if (isSmartRecommended) QueueSourceType.AUTO_SUGGESTED else QueueSourceType.CONTEXT,
 )
 
 /**
@@ -107,6 +119,9 @@ class QueueManager(
     @Volatile
     var queueVersion: Long = 0L
         private set
+
+    @Volatile
+    private var sessionContractGate: ((Song) -> Boolean)? = null
 
     private val dismissedObserver: ((Song) -> Unit)? = if (syncWithDismissedRegistry) {
         { song -> markRemoved(song) }
@@ -198,6 +213,45 @@ class QueueManager(
             newState
         }
         return moved
+    }
+
+    fun clearUserQueue(): Boolean {
+        var cleared = false
+        update {
+            val (newState, didClear) = Companion.clearUserQueue(it)
+            cleared = didClear
+            newState
+        }
+        return cleared
+    }
+
+    fun removeItems(qids: Collection<String>): List<QueueItem> {
+        if (qids.isEmpty()) return emptyList()
+        var removedItems: List<QueueItem> = emptyList()
+        update {
+            val (newState, removed) = Companion.removeItemsWithResult(it, qids.toSet())
+            removedItems = removed
+            newState
+        }
+        if (syncWithDismissedRegistry) {
+            for (item in removedItems) {
+                if (!DismissedTrackRegistry.isDismissed(item.song)) {
+                    DismissedTrackRegistry.recordDismissal(item)
+                }
+            }
+        }
+        return removedItems
+    }
+
+    fun moveToUserQueue(qids: Collection<String>): Int {
+        if (qids.isEmpty()) return 0
+        var movedCount = 0
+        update {
+            val (newState, count) = Companion.moveToUserQueueWithResult(it, qids.toSet())
+            movedCount = count
+            newState
+        }
+        return movedCount
     }
 
     fun removeItem(qid: String): Boolean {
@@ -306,12 +360,50 @@ class QueueManager(
         update { Companion.setAutoplay(it, enabled) }
     }
 
+    /** Removes pre-populated unplayed AUTO_SUGGESTED items while keeping manual & context queue items intact. */
+    fun clearAutoSuggestedUpcoming(): Int {
+        var removedCount = 0
+        update { current ->
+            val (nextState, removed) = Companion.clearAutoSuggestedUpcoming(current)
+            removedCount = removed
+            nextState
+        }
+        return removedCount
+    }
+
+    /**
+     * Freezes the admission policy for all generated additions. Passing null clears the lock;
+     * manual user queue actions are never routed through this gate.
+     */
+    fun setSessionContract(
+        contract: SessionContract?,
+        featureRepository: TrackFeatureRepository,
+        artistLanguageMap: Map<String, ArtistLanguageProfile> = emptyMap(),
+    ) {
+        sessionContractGate = if (contract == null) {
+            null
+        } else {
+            { song -> SessionConsistency.matchesContract(song, contract, featureRepository, artistLanguageMap) }
+        }
+    }
+
     fun appendRadioSongs(songs: List<Song>) {
-        update { Companion.appendAutoplay(it, songs) }
+        update { Companion.appendAutoplay(it, songs, gate = sessionContractGate) }
     }
 
     fun appendAutoplay(songs: List<Song>) {
-        update { Companion.appendAutoplay(it, songs) }
+        update { Companion.appendAutoplay(it, songs, gate = sessionContractGate) }
+    }
+
+    /** Removes upcoming `AUTO_SUGGESTED` items matching a skipped track's artist/vibe while keeping `USER_MANUAL` & `CONTEXT` items intact. */
+    fun pruneAutoSuggestedOnEarlySkip(skippedSong: Song): Int {
+        var prunedCount = 0
+        update { current ->
+            val (nextState, removed) = Companion.pruneAutoSuggestedOnEarlySkip(current, skippedSong)
+            prunedCount = removed
+            nextState
+        }
+        return prunedCount
     }
 
     /**
@@ -329,7 +421,7 @@ class QueueManager(
     }
 
     fun injectSmartRecommendations(recommendations: List<Song>, rng: Random = Random()) {
-        update { Companion.injectSmartRecommendations(it, recommendations, rng) }
+        update { Companion.injectSmartRecommendations(it, recommendations, rng, gate = sessionContractGate) }
     }
 
     fun jumpToQid(qid: String): Song? {
@@ -549,8 +641,12 @@ class QueueManager(
                 return Pair(state, true) // Restart current track
             }
 
-            val newCurrent = state.history.last()
-            val newHistory = state.history.dropLast(1)
+            val previousIndex = state.history.indexOfLast { !state.isRemoved(it.song) }
+            if (previousIndex < 0) {
+                return Pair(state, true) // Only removed history remains; restart current track
+            }
+            val newCurrent = state.history[previousIndex]
+            val newHistory = state.history.take(previousIndex)
             val newUpNext = listOf(currentItem) + state.upNext
 
             val newState = state.copy(
@@ -647,7 +743,7 @@ class QueueManager(
             state.copy(userQueue = state.userQueue + item)
 
         fun addToQueue(state: QueueState, song: Song): QueueState =
-            addToQueue(state, QueueItem(song))
+            addToQueue(state, QueueItem(song, sourceType = QueueSourceType.USER_MANUAL))
 
         /**
          * Move item by qid to the top of userQueue (index 0).
@@ -660,7 +756,7 @@ class QueueManager(
             val inUserQueue = state.userQueue.find { it.qid == qid }
             if (inUserQueue != null) {
                 val remaining = state.userQueue.filter { it.qid != qid }
-                return Pair(state.copy(userQueue = listOf(inUserQueue) + remaining), true)
+                return Pair(state.copy(userQueue = listOf(inUserQueue.copy(sourceType = QueueSourceType.USER_MANUAL)) + remaining), true)
             }
 
             val inUpNext = state.upNext.find { it.qid == qid }
@@ -668,7 +764,7 @@ class QueueManager(
                 val remainingUpNext = state.upNext.filter { it.qid != qid }
                 return Pair(
                     state.copy(
-                        userQueue = listOf(inUpNext) + state.userQueue,
+                        userQueue = listOf(inUpNext.copy(sourceType = QueueSourceType.USER_MANUAL, isSmartRecommended = false)) + state.userQueue,
                         upNext = remainingUpNext,
                     ),
                     true,
@@ -686,7 +782,7 @@ class QueueManager(
             if (state.userQueue.any { it.song.isDuplicateOf(song) }) return Pair(state, false)
             if (state.upNext.any { it.song.isDuplicateOf(song) }) return Pair(state, false)
 
-            val newItem = QueueItem(song)
+            val newItem = QueueItem(song, sourceType = QueueSourceType.USER_MANUAL)
             return Pair(state.copy(userQueue = state.userQueue + newItem), true)
         }
 
@@ -719,7 +815,9 @@ class QueueManager(
 
         fun removeWithResult(state: QueueState, qid: String): Pair<QueueState, Boolean> {
             if (qid == "current" || qid == state.current?.qid) {
-                return Pair(advance(state), true)
+                val removedCurrent = state.current?.song
+                val marked = if (removedCurrent != null) markRemoved(state, removedCurrent) else state
+                return Pair(advance(marked), true)
             }
             val targetItem = state.userQueue.find { it.qid == qid } ?: state.upNext.find { it.qid == qid }
                 ?: return Pair(state, false)
@@ -730,6 +828,43 @@ class QueueManager(
                 upNext = withIds.upNext.filter { it.qid != qid && !withIds.isRemoved(it.song) },
             )
             return Pair(newState, true)
+        }
+
+        fun clearUserQueue(state: QueueState): Pair<QueueState, Boolean> {
+            if (state.userQueue.isEmpty()) return Pair(state, false)
+            return Pair(state.copy(userQueue = emptyList()), true)
+        }
+
+        fun removeItemsWithResult(state: QueueState, qids: Set<String>): Pair<QueueState, List<QueueItem>> {
+            val currentQid = state.current?.qid
+            val targetQids = qids.filterTo(HashSet()) { it != "current" && it != currentQid }
+            if (targetQids.isEmpty()) return Pair(state, emptyList())
+            val matchedItems = (state.userQueue + state.upNext).filter { it.qid in targetQids }
+            if (matchedItems.isEmpty()) return Pair(state, emptyList())
+            var withIds = state
+            for (item in matchedItems) {
+                withIds = withRemovedIdentifiers(withIds, item.song)
+            }
+            val newState = withIds.copy(
+                sourceList = withIds.sourceList.filterNot { withIds.isRemoved(it.song) },
+                userQueue = withIds.userQueue.filter { it.qid !in targetQids },
+                upNext = withIds.upNext.filter { it.qid !in targetQids && !withIds.isRemoved(it.song) },
+            )
+            return Pair(newState, matchedItems)
+        }
+
+        fun moveToUserQueueWithResult(state: QueueState, qids: Set<String>): Pair<QueueState, Int> {
+            val currentQid = state.current?.qid
+            val targetQids = qids.filterTo(HashSet()) { it != "current" && it != currentQid }
+            if (targetQids.isEmpty()) return Pair(state, 0)
+            val toMove = state.upNext.filter { it.qid in targetQids }
+            if (toMove.isEmpty()) return Pair(state, 0)
+            val remainingUpNext = state.upNext.filterNot { it.qid in targetQids }
+            val newState = state.copy(
+                userQueue = state.userQueue + toMove,
+                upNext = remainingUpNext,
+            )
+            return Pair(newState, toMove.size)
         }
 
         /**
@@ -772,7 +907,7 @@ class QueueManager(
                 val target = newPosition.coerceIn(0, state.userQueue.size - 1)
                 if (userIdx == target) return Pair(state, false)
                 val list = state.userQueue.toMutableList()
-                val item = list.removeAt(userIdx)
+                val item = list.removeAt(userIdx).copy(sourceType = QueueSourceType.USER_MANUAL)
                 list.add(target, item)
                 return Pair(state.copy(userQueue = list), true)
             }
@@ -781,7 +916,7 @@ class QueueManager(
                 val target = newPosition.coerceIn(0, state.upNext.size - 1)
                 if (upNextIdx == target) return Pair(state, false)
                 val list = state.upNext.toMutableList()
-                val item = list.removeAt(upNextIdx)
+                val item = list.removeAt(upNextIdx).copy(sourceType = QueueSourceType.USER_MANUAL, isSmartRecommended = false)
                 list.add(target, item)
                 return Pair(state.copy(upNext = list), true)
             }
@@ -975,11 +1110,35 @@ class QueueManager(
         fun setAutoplay(state: QueueState, enabled: Boolean): QueueState =
             state.copy(autoplayOn = enabled)
 
+        fun clearAutoSuggestedUpcoming(state: QueueState): Pair<QueueState, Int> {
+            val autoQids = state.upNext
+                .filter { it.sourceType == QueueSourceType.AUTO_SUGGESTED || it.isSmartRecommended }
+                .mapTo(HashSet()) { it.qid }
+            if (autoQids.isEmpty()) return Pair(state, 0)
+            val autoSongIds = state.upNext
+                .filter { it.qid in autoQids }
+                .mapTo(HashSet()) { it.song.id }
+            return Pair(
+                state.copy(
+                    upNext = state.upNext.filterNot { it.qid in autoQids },
+                    sourceList = state.sourceList.filterNot {
+                        it.qid in autoQids ||
+                            ((it.sourceType == QueueSourceType.AUTO_SUGGESTED || it.isSmartRecommended) && it.song.id in autoSongIds)
+                    },
+                ),
+                autoQids.size,
+            )
+        }
+
         /**
          * Append verified autoplay songs to the END of upNext.
          * Appended items get QueueItem(isSmartRecommended = false) and NEVER go into userQueue.
          */
-        fun appendAutoplay(state: QueueState, songs: List<Song>): QueueState {
+        fun appendAutoplay(
+            state: QueueState,
+            songs: List<Song>,
+            gate: ((Song) -> Boolean)? = null,
+        ): QueueState {
             val allExisting = (
                 state.sourceList.map { it.song } +
                     state.history.map { it.song } +
@@ -988,21 +1147,63 @@ class QueueManager(
                     state.upNext.map { it.song }
             )
 
-            val fresh = mutableListOf<Song>()
-            for (s in songs) {
-                val exists = allExisting.any { it.isSameTrackAs(s) }
-                val alreadyAdded = fresh.any { it.isSameTrackAs(s) }
-                if (!exists && !alreadyAdded && !state.isRemoved(s)) {
-                    fresh.add(s)
-                }
-            }
+            // Last-line hard gate: same composition family, recording and rejected audio are
+            // enforced even if a candidate bypassed the recommendation engine. Artist spacing
+            // stays with the engine because it depends on the active session mode.
+            val eligible = songs.filterNot { state.isRemoved(it) }
+            val consistent = QueueConsistencyGate.filter(eligible, allExisting)
+            val fresh = gate?.let { consistent.filter(it) } ?: consistent
             if (fresh.isEmpty()) return state
 
-            val newItems = fresh.map { QueueItem(it, isSmartRecommended = false) }
+            val newItems = fresh.map { QueueItem(it, isSmartRecommended = false, sourceType = QueueSourceType.AUTO_SUGGESTED) }
             val updatedSourceList = state.sourceList.filterNot { state.isRemoved(it.song) } + newItems
             return state.copy(
                 sourceList = updatedSourceList,
                 upNext = state.upNext.filterNot { state.isRemoved(it.song) } + newItems,
+            )
+        }
+
+        /**
+         * Removes upcoming `AUTO_SUGGESTED` items matching a skipped track's primary artist or vibe
+         * so an early skip immediately adapts the upcoming queue without disturbing `USER_MANUAL` items.
+         */
+        fun pruneAutoSuggestedOnEarlySkip(state: QueueState, skippedSong: Song): Pair<QueueState, Int> {
+            if (state.upNext.isEmpty()) return Pair(state, 0)
+            val skippedProfile = SongIdentity.extractTrackProfile(skippedSong)
+            val skippedArtists = (SongIdentity.normalizeArtists(skippedSong.artist) + skippedProfile.primaryArtist)
+                .filter { it.isNotBlank() }.toSet()
+            val skippedVibes = skippedProfile.vibeTags
+
+            var pruned = 0
+            val survivingUpNext = state.upNext.filter { item ->
+                val isAutoSuggested = item.sourceType == QueueSourceType.AUTO_SUGGESTED || item.isSmartRecommended
+                if (!isAutoSuggested) return@filter true
+                val p = SongIdentity.extractTrackProfile(item.song)
+                val itemArtists = (SongIdentity.normalizeArtists(item.song.artist) + p.primaryArtist)
+                    .filter { it.isNotBlank() }.toSet()
+                val sameArtist = skippedArtists.isNotEmpty() && itemArtists.any { it in skippedArtists }
+                val sameDominantVibe = skippedVibes.isNotEmpty() && p.vibeTags.any { it in skippedVibes } &&
+                    (skippedVibes.contains(SongIdentity.TrackVibeTag.DEVOTIONAL) ||
+                        skippedVibes.contains(SongIdentity.TrackVibeTag.PARTY) ||
+                        skippedVibes.contains(SongIdentity.TrackVibeTag.SAD) ||
+                        skippedVibes.contains(SongIdentity.TrackVibeTag.LOFI))
+                val sameSong = SongIdentity.isSameSong(item.song, skippedSong, ignoreVariantMismatch = true)
+                val shouldPrune = sameArtist || sameDominantVibe || sameSong
+                if (shouldPrune) pruned++
+                !shouldPrune
+            }
+            if (pruned == 0) return Pair(state, 0)
+            val prunedQids = state.upNext.map { it.qid }.toSet() - survivingUpNext.map { it.qid }.toSet()
+            DiagnosticsLogger.i(
+                "ALGO-DEBUG",
+                "QueueAdapt earlySkip='${skippedSong.title}' artist='${skippedProfile.primaryArtist}' prunedAuto=$pruned remainingUpNext=${survivingUpNext.size}",
+            )
+            return Pair(
+                state.copy(
+                    upNext = survivingUpNext,
+                    sourceList = state.sourceList.filterNot { it.qid in prunedQids },
+                ),
+                pruned,
             )
         }
 
@@ -1017,6 +1218,7 @@ class QueueManager(
             state: QueueState,
             recommendations: List<Song>,
             rng: Random = Random(),
+            gate: ((Song) -> Boolean)? = null,
         ): QueueState {
             if (state.shuffleMode != ShuffleMode.SMART || recommendations.isEmpty()) return state
 
@@ -1031,15 +1233,23 @@ class QueueManager(
             for (candidate in recommendations) {
                 val existsInPlaylistOrQueue = existingSongs.any { it.isSameTrackAs(candidate) }
                 val alreadyInFresh = fresh.any { it.isSameTrackAs(candidate) }
-                if (!existsInPlaylistOrQueue && !alreadyInFresh && !state.isRemoved(candidate)) {
+                if (!existsInPlaylistOrQueue && !alreadyInFresh && !state.isRemoved(candidate) &&
+                    gate?.invoke(candidate) != false
+                ) {
                     fresh.add(candidate)
                 }
             }
             if (fresh.isEmpty()) return state
 
-            val baseItems = state.upNext.filter { !it.isSmartRecommended && !state.isRemoved(it.song) }
+            val baseItems = state.upNext.filter {
+                !it.isSmartRecommended &&
+                    it.sourceType != QueueSourceType.AUTO_SUGGESTED &&
+                    !state.isRemoved(it.song)
+            }
             if (baseItems.isEmpty()) {
-                val injected = fresh.take(3).map { QueueItem(it, isSmartRecommended = true) }
+                val injected = fresh.take(3).map {
+                    QueueItem(it, isSmartRecommended = true, sourceType = QueueSourceType.AUTO_SUGGESTED)
+                }
                 return state.copy(upNext = injected)
             }
 
@@ -1073,7 +1283,14 @@ class QueueManager(
             for (i in sortedDesc.indices) {
                 val targetPos = sortedDesc[i].coerceIn(0, result.size)
                 val song = toInject[toInject.size - 1 - i]
-                result.add(targetPos, QueueItem(song = song, isSmartRecommended = true))
+                result.add(
+                    targetPos,
+                    QueueItem(
+                        song = song,
+                        isSmartRecommended = true,
+                        sourceType = QueueSourceType.AUTO_SUGGESTED,
+                    ),
+                )
             }
 
             return state.copy(upNext = result)
@@ -1159,7 +1376,7 @@ class QueueManager(
             }
             return QueueState(
                 sourceList = sourceSongs.map { QueueItem(it) },
-                history = saved.history.map { QueueItem(it) },
+                history = saved.history.filterNot { removedFilterState.isRemoved(it) }.map { QueueItem(it) },
                 current = QueueItem(saved.song),
                 userQueue = userQueueSongs.map { QueueItem(it) },
                 upNext = upNextSongs.map { QueueItem(it) },

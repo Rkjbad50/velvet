@@ -3,6 +3,7 @@ package com.velvet.app.recommendation.filtering
 import com.velvet.app.playback.SongIdentity
 import com.velvet.app.playback.normalizePrimaryArtist
 import com.velvet.app.recommendation.features.GenreOntology
+import com.velvet.app.recommendation.identity.GenuineMusicPredicate
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.CandidateTrack
 import com.velvet.app.recommendation.model.EligibilityDecision
@@ -46,6 +47,11 @@ class DefaultEligibilityPolicy : EligibilityPolicy {
         if (song.id.isBlank() || song.title.isBlank()) {
             reasons.add("invalid_provider_identity")
             return EligibilityDecision(eligible = false, reasons = reasons, confidence = 1.0)
+        }
+
+        // 0. Genuine music only: trailers, scenes, dialogue and spoken clips never enter generated queues.
+        if (GenuineMusicPredicate.isRejectedNonMusic(song)) {
+            reasons.add("rejected_non_music_content")
         }
 
         // 1. Strict Original Studio Audio Only enforcement (no OMV, lyric video, visualizer, live, or UNVERIFIED leaks)

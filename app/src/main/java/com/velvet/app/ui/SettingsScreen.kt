@@ -1,10 +1,15 @@
 package com.velvet.app.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +72,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,7 +89,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.text.font.FontFamily
 import com.velvet.app.BuildConfig
 import com.velvet.app.VelvetApp
+import com.velvet.app.data.AppUpdateState
 import com.velvet.app.data.AppUpdater
+import com.velvet.app.data.charts.ChartCountries
 import com.velvet.app.data.ReleaseCheck
 import com.velvet.app.data.SemVer
 import com.velvet.app.data.UPSTREAM_RELEASES_URL
@@ -93,6 +102,61 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal sealed interface ManualUpdateOutcome {
+    data object ShowUpdateDialog : ManualUpdateOutcome
+    data class ShowToast(val message: String) : ManualUpdateOutcome
+}
+
+internal fun resolveManualUpdateOutcome(
+    info: UpdateInfo,
+    formattedVersion: String,
+): ManualUpdateOutcome = when {
+    info.hasAppUpdate -> ManualUpdateOutcome.ShowUpdateDialog
+    info.isOffline -> ManualUpdateOutcome.ShowToast(
+        info.errorMessage ?: "Offline: Check your internet connection",
+    )
+    info.isRateLimited -> ManualUpdateOutcome.ShowToast(
+        info.errorMessage ?: "GitHub API rate limit reached.",
+    )
+    info.appUpdateState is AppUpdateState.Error -> ManualUpdateOutcome.ShowToast(
+        info.errorMessage ?: "Couldn't check for updates. Try again.",
+    )
+    else -> ManualUpdateOutcome.ShowToast("You're on the latest version ($formattedVersion)")
+}
+
+/** Keeps the pure tap counter plus the timestamp needed to restore its idle timeout. */
+internal class SavedVersionTapCounter(
+    val counter: VersionTapCounter = VersionTapCounter(),
+    var lastTapTimestampMs: Long = 0L,
+) {
+    fun onVersionTapped(currentTimeMs: Long, isAlreadyUnlocked: Boolean): VersionTapEvent {
+        lastTapTimestampMs = currentTimeMs
+        return counter.onVersionTapped(currentTimeMs, isAlreadyUnlocked)
+    }
+}
+
+internal fun encodeSavedVersionTapCounter(state: SavedVersionTapCounter): String =
+    "${state.counter.currentTapCount}|${state.lastTapTimestampMs}"
+
+internal val SavedVersionTapCounterSaver = Saver<SavedVersionTapCounter, String>(
+    save = { state -> encodeSavedVersionTapCounter(state) },
+    restore = { saved ->
+        val parts = saved.split('|')
+        if (parts.size != 2) {
+            null
+        } else {
+            runCatching {
+                val count = parts[0].toInt().coerceIn(0, 6)
+                val timestamp = parts[1].toLong()
+                val counter = VersionTapCounter()
+                // Replaying at one timestamp rebuilds the private tap count and idle deadline.
+                repeat(count) { counter.onVersionTapped(timestamp, isAlreadyUnlocked = false) }
+                SavedVersionTapCounter(counter, timestamp)
+            }.getOrNull()
+        }
+    },
+)
+
 // Compose lint misses the downloads size producer's value assignment.
 @SuppressLint("ProduceStateDoesNotAssignValue")
 @Composable
@@ -102,8 +166,16 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
+    val requestAutoUpdateNotifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            library.setAutoUpdateCheck(true)
+            com.velvet.app.data.UpdateCheckJobService.schedule(context)
+        }
+    }
     var checkingVersion by remember { mutableStateOf(false) }
-    val tapCounter = remember { VersionTapCounter() }
+    val tapCounter = rememberSaveable(saver = SavedVersionTapCounterSaver) { SavedVersionTapCounter() }
     var currentToast by remember { mutableStateOf<Toast?>(null) }
     val showToast = { text: String, duration: Int ->
         currentToast?.cancel()
@@ -199,7 +271,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
 
 
-            HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = velvetColors.rule)
+            SettingsDivider()
 
             // Font Chooser Modal Dialog (high-contrast themed popup)
             var fontDialogOpen by remember { mutableStateOf(false) }
@@ -233,7 +305,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
-            HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = velvetColors.rule)
+            SettingsDivider()
 
             // Seekbar Style selector (Minimal, Wide, DotMatrix) via Themed Modal Dialog
             var seekbarDialogOpen by remember { mutableStateOf(false) }
@@ -262,7 +334,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
-            HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = velvetColors.rule)
+            SettingsDivider()
 
             ToggleRow(
                 title = "Pulse wave visualizer",
@@ -300,9 +372,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                 }
             }
+        }
 
-            HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = velvetColors.rule)
-
+        SettingsGroup("Playback") {
             // Multiple choice music listening languages
             var languagesDialogOpen by remember { mutableStateOf(false) }
             val currentLangs = data.musicLanguages.ifEmpty { listOf("Hindi", "English") }
@@ -326,9 +398,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 )
             }
-        }
 
-        SettingsGroup("Playback") {
+            var countryDialogOpen by remember { mutableStateOf(false) }
+            val currentCountry = ChartCountries.normalize(
+                data.country,
+                fallback = ChartCountries.defaultDeviceCountry(),
+            )
+            ActionRow(
+                title = "Chart region",
+                subtitle = "Region used for the Home trending chart",
+                readout = currentCountry,
+            ) {
+                countryDialogOpen = true
+            }
+
+            if (countryDialogOpen) {
+                ThemedRadioSelectionDialog(
+                    title = "Chart region",
+                    subtitle = "Choose the country for Trending now",
+                    options = ChartCountries.OPTIONS.map { (code, name) -> Triple(code, name, null as String?) },
+                    selected = currentCountry,
+                    onSelect = { library.setCountry(it) },
+                    onDismiss = { countryDialogOpen = false },
+                )
+            }
+
+            SettingsDivider()
             ToggleRow("Autoplay", "Keep playing similar songs when your queue ends", data.autoplay, library::setAutoplay)
             ToggleRow(
                 "Mix languages in Autoplay",
@@ -336,12 +431,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 data.allowMixedLanguagesInAutoplay,
                 library::setAllowMixedLanguagesInAutoplay,
             )
-            ToggleRow(
-                "Queue drag to move {BETA}",
-                "Allow long-pressing and dragging songs to reorder the playback queue",
-                data.queueDragReorderEnabled,
-                library::setQueueDragReorderEnabled,
-            )
+            SettingsDivider()
             ToggleRow(
                 "Self-healing",
                 "Automatically retry transient errors, re-resolve expired links, and skip broken songs",
@@ -355,7 +445,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 data.autoLyrics,
                 library::setAutoLyrics,
             )
-
+            SettingsDivider()
             ActionRow("Equalizer & ULT Bass", "Bass boost, 5-band EQ, 3D sound and loudness") { nav.open(Route.Equalizer) }
         }
 
@@ -373,12 +463,14 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
             ActionRow("Export backup", "Save your playlists, likes and settings to a file you choose") { exportBackup() }
             ActionRow("Restore from backup", "Pick a VELVET backup file; it's merged with what's here") { restoreBackup() }
+            SettingsDivider()
             ActionRow("Import a playlist", "From Spotify, YouTube Music, or a CSV / text file") { nav.open(Route.Import) }
         }
 
         SettingsGroup("Storage") {
             ActionRow("Downloads", "${data.downloads.size} songs • $downloadsMb MB") { nav.open(Route.Downloads) }
             ActionRow("Streaming cache", "Up to 512 MB of recently played audio, cleared automatically")
+            SettingsDivider()
             ActionRow("Clear listening history", "${data.contextRecents.size.takeIf { it > 0 } ?: data.recent.size} items in Recently played") {
                 confirm = ConfirmRequest("Clear listening history?", "Recently played and Quick picks will start fresh.", "Clear history") {
                     library.clearRecent()
@@ -464,6 +556,41 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             // Redesigned Software Update Card
+            val triggerManualUpdateCheck: () -> Unit = {
+                if (!checkingVersion) {
+                    checkingVersion = true
+                    scope.launch {
+                        try {
+                            val info = withContext(Dispatchers.IO) {
+                                ReleaseCheck.checkUpdate(
+                                    http = VelvetApp.http,
+                                    installedVersionCode = BuildConfig.VERSION_CODE,
+                                    currentVersionName = BuildConfig.VERSION_NAME,
+                                    includePrereleases = false,
+                                    forceRefresh = true,
+                                )
+                            }
+                            updateInfo = info
+                            when (val outcome = resolveManualUpdateOutcome(info, version)) {
+                                ManualUpdateOutcome.ShowUpdateDialog -> {
+                                    updateDialogInfo = info
+                                    showUpdateDialog = true
+                                }
+                                is ManualUpdateOutcome.ShowToast -> {
+                                    showToast(outcome.message, Toast.LENGTH_SHORT)
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            showToast("Couldn't check for updates. Try again.", Toast.LENGTH_SHORT)
+                        } finally {
+                            checkingVersion = false
+                        }
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = velvetColors.surface,
@@ -475,35 +602,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .captureOriginOnPress(cornerRadiusDp = 14f)
-                        .clickable(enabled = !checkingVersion) {
-                            checkingVersion = true
-                            scope.launch {
-                                try {
-                                    val info = withContext(Dispatchers.IO) {
-                                        ReleaseCheck.checkUpdate(
-                                            http = VelvetApp.http,
-                                            installedVersionCode = BuildConfig.VERSION_CODE,
-                                            currentVersionName = BuildConfig.VERSION_NAME,
-                                            includePrereleases = false,
-                                            forceRefresh = true,
-                                        )
-                                    }
-                                    updateInfo = info
-                                    if (info.hasAppUpdate) {
-                                        updateDialogInfo = info
-                                        showUpdateDialog = true
-                                    } else {
-                                        showToast("You're on the latest version ($version)", Toast.LENGTH_SHORT)
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    showToast("Couldn't check for updates. Try again.", Toast.LENGTH_SHORT)
-                                } finally {
-                                    checkingVersion = false
-                                }
-                            }
-                        }
+                        .clickable(enabled = !checkingVersion, onClick = triggerManualUpdateCheck)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -563,35 +662,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                         }
                     } else {
                         OutlinedButton(
-                            onClick = {
-                                checkingVersion = true
-                                scope.launch {
-                                    try {
-                                        val info = withContext(Dispatchers.IO) {
-                                            ReleaseCheck.checkUpdate(
-                                                http = VelvetApp.http,
-                                                installedVersionCode = BuildConfig.VERSION_CODE,
-                                                currentVersionName = BuildConfig.VERSION_NAME,
-                                                includePrereleases = false,
-                                                forceRefresh = true,
-                                            )
-                                        }
-                                        updateInfo = info
-                                        if (info.hasAppUpdate) {
-                                            updateDialogInfo = info
-                                            showUpdateDialog = true
-                                        } else {
-                                            showToast("You're on the latest version ($version)", Toast.LENGTH_SHORT)
-                                        }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                        showToast("Couldn't check for updates. Try again.", Toast.LENGTH_SHORT)
-                                    } finally {
-                                        checkingVersion = false
-                                    }
-                                }
-                            },
+                            enabled = !checkingVersion,
+                            onClick = triggerManualUpdateCheck,
                             modifier = Modifier
                                 .padding(start = 12.dp)
                                 .defaultMinSize(minHeight = 36.dp),
@@ -614,15 +686,21 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "Checks once every 24 hours on Wi-Fi and notifies silently",
                 data.autoUpdateCheck,
             ) { enabled ->
-                library.setAutoUpdateCheck(enabled)
-                if (enabled) {
+                if (!enabled) {
+                    library.setAutoUpdateCheck(false)
+                    com.velvet.app.data.UpdateCheckJobService.cancel(context)
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    library.setAutoUpdateCheck(true)
                     com.velvet.app.data.UpdateCheckJobService.schedule(context)
                 } else {
-                    com.velvet.app.data.UpdateCheckJobService.cancel(context)
+                    // Ask first; if denied, leave the toggle off and the job unscheduled.
+                    requestAutoUpdateNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
 
-            ActionRow("Developer", "Narayan") {
+            ActionRow("Project releases", "Narayan") {
                 openReleases(context, "https://github.com/Rkjbad50/velvet")
             }
             ActionRow(
@@ -651,7 +729,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             if (data.developerOptionsUnlocked) {
                 ActionRow(
                     title = "Developer options",
-                    subtitle = "Diagnostics, system versions, last error & log viewer",
+                    subtitle = "Playback diagnostics, crash info & recovery tools",
                     readout = "Enabled",
                 ) {
                     nav.open(Route.Developer)
@@ -847,7 +925,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = velvetColors.accent,
-                            contentColor = Color.Black,
+                            contentColor = velvetColors.onAccent,
                         ),
                     ) {
                         Text(if (isDownloading) "Downloading..." else "Download & Install")
@@ -880,19 +958,45 @@ private fun openReleases(context: android.content.Context, url: String) {
     }
 }
 
+/** Quiet divider used between logical groups inside one settings card. */
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+    )
+}
+
 @Composable
 private fun SettingsGroup(text: String, content: @Composable ColumnScope.() -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(end = 10.dp))
-        HorizontalDivider(Modifier.weight(1f), color = velvetColors.rule)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(velvetColors.accent))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(end = 12.dp),
+            )
+            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+        }
     }
-    Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().panel(RoundedCornerShape(14.dp)).padding(vertical = 4.dp),
-        content = content,
-    )
 }
 
 @Composable
@@ -901,36 +1005,37 @@ private fun VelvetSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = velvetColors.surface.luminance() < 0.5f
+    val toggle = SettingsToggleColors.colors(
+        accent = velvetColors.accent,
+        onAccent = velvetColors.onAccent,
+        surface = velvetColors.surface,
+        lightUncheckedTrack = MaterialTheme.colorScheme.surfaceVariant,
+        lightUncheckedBorder = MaterialTheme.colorScheme.outline,
+        lightUncheckedThumb = Color.White,
+        lightUncheckedDot = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
         thumbContent = {
-            if (checked) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(SwitchDefaults.IconSize),
-                    tint = velvetColors.onAccent,
-                )
-            } else {
+            if (!checked) {
                 Box(
                     modifier = Modifier
                         .size(6.dp)
-                        .background(if (isDark) Color(0xFF6E6E7A) else Color(0xFF9E9EA8), CircleShape)
+                        .background(toggle.uncheckedDot, CircleShape)
                 )
             }
         },
         colors = SwitchDefaults.colors(
-            checkedThumbColor = velvetColors.onAccent,
-            checkedTrackColor = velvetColors.accent,
-            checkedBorderColor = velvetColors.accent,
-            checkedIconColor = velvetColors.accent,
-            uncheckedThumbColor = if (isDark) Color(0xFFE2E2E8) else VelvetLightPalette.Surface,
-            uncheckedTrackColor = if (isDark) Color(0xFF232328) else Color(0xFFD6D6DE),
-            uncheckedBorderColor = if (isDark) Color(0xFF45454F) else Color(0xFFA8A8B5),
-            uncheckedIconColor = if (isDark) Color(0xFF71717A) else Color(0xFF8E8E93),
+            checkedThumbColor = toggle.checkedThumb,
+            checkedTrackColor = toggle.checkedTrack,
+            checkedBorderColor = toggle.checkedBorder,
+            checkedIconColor = Color.Transparent,
+            uncheckedThumbColor = toggle.uncheckedThumb,
+            uncheckedTrackColor = toggle.uncheckedTrack,
+            uncheckedBorderColor = toggle.uncheckedBorder,
+            uncheckedIconColor = toggle.uncheckedIcon,
         ),
     )
 }
@@ -941,7 +1046,7 @@ private fun ToggleRow(title: String, subtitle: String = "", checked: Boolean, on
         Modifier
             .fillMaxWidth()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -977,16 +1082,20 @@ private fun ActionRow(
                     Modifier
                 },
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (readout != null) ConsoleReadout(readout, Modifier.padding(start = 8.dp))
         if (onClick != null) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = velvetColors.muted)
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

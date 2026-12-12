@@ -117,14 +117,15 @@ class DefaultSequenceOptimizer(
         }
 
         // Bounded candidate slice preserves determinism and strict latency ceiling
-        val pool = ranked.take(maxOf(config.targetCount * 3, config.candidateLookaheadLimit).coerceAtMost(ranked.size))
+        val pool = ranked.take(maxOf(25, config.targetCount * 3, config.candidateLookaheadLimit).coerceAtMost(ranked.size))
         val targetCount = minOf(config.targetCount, pool.size)
         val anchor = seedFeatures ?: recentHistoryFeatures.lastOrNull()
 
-        // C5: Seeded reproducible exploration jitter (identical seed -> identical queue; different seed -> varied)
-        val exploreJitter: Map<String, Double> = request.randomSeed?.let { seed ->
-            val rng = kotlin.random.Random(seed)
-            pool.associate { it.candidate.song.id to ((rng.nextDouble() - 0.5) * 0.14) }
+        // C5 + Fix 3: Seeded exploration jitter (-6..+6 pts scaled to -0.06..+0.06) + weighted sampling
+        val effectiveSeed = request.randomSeed
+        val stepRng = effectiveSeed?.let { kotlin.random.Random(it) }
+        val exploreJitter: Map<String, Double> = stepRng?.let { rng ->
+            pool.associate { it.candidate.song.id to ((rng.nextDouble() - 0.5) * 0.12) }
         } ?: emptyMap()
 
         val beamWidth = config.beamWidth.coerceIn(1, 6)
@@ -188,7 +189,15 @@ class DefaultSequenceOptimizer(
                 } else eligibleAtStep
                 val promotedNovelty = isNoveltySlotStep && stepPool !== eligibleAtStep
 
-                val rankedStepPool = if (exploreJitter.isNotEmpty()) {
+                val rankedStepPool = if (stepIndex > 0 && stepRng != null && request.mode in setOf(
+                        RecommendationMode.AUTOPLAY_REFILL,
+                        RecommendationMode.SIMILAR_SONGS,
+                        RecommendationMode.SONG_RADIO,
+                    )
+                ) {
+                    val top25 = stepPool.take(25)
+                    weightedSampleWithoutReplacement(top25, exploreJitter, stepRng)
+                } else if (stepIndex > 0 && exploreJitter.isNotEmpty()) {
                     stepPool.sortedByDescending { it.rankScore + (exploreJitter[it.candidate.song.id] ?: 0.0) }
                 } else stepPool
 
@@ -256,6 +265,43 @@ class DefaultSequenceOptimizer(
             averageTransitionScore = avgTrans,
             constraintRelaxations = relaxations.toList(),
         )
+    }
+
+    private fun weightedSampleWithoutReplacement(
+        candidates: List<RankedCandidate>,
+        jitter: Map<String, Double>,
+        rng: kotlin.random.Random,
+    ): List<RankedCandidate> {
+        if (candidates.size <= 1) return candidates
+        val topScore = candidates.maxOf { it.rankScore }
+        val qualified = candidates.filter { it.rankScore >= topScore - 0.15 }.ifEmpty { candidates }
+        val remaining = qualified.toMutableList()
+        val sampled = ArrayList<RankedCandidate>(candidates.size)
+        while (remaining.isNotEmpty()) {
+            val weights = DoubleArray(remaining.size) { i ->
+                val c = remaining[i]
+                val s = maxOf(1.0, (c.rankScore * 100.0) + ((jitter[c.candidate.song.id] ?: 0.0) * 100.0))
+                s * s
+            }
+            val totalWeight = weights.sum()
+            var pickIdx = remaining.lastIndex
+            if (totalWeight > 0.0) {
+                var r = rng.nextDouble() * totalWeight
+                for (i in weights.indices) {
+                    r -= weights[i]
+                    if (r <= 0.0) {
+                        pickIdx = i
+                        break
+                    }
+                }
+            }
+            sampled.add(remaining.removeAt(pickIdx))
+        }
+        if (qualified.size < candidates.size) {
+            val pickedIds = sampled.mapTo(HashSet()) { it.candidate.song.id }
+            candidates.forEach { if (it.candidate.song.id !in pickedIds) sampled.add(it) }
+        }
+        return sampled
     }
 
     private fun isNewToUser(cand: RankedCandidate, profile: UserTasteSnapshot): Boolean {

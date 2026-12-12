@@ -9,7 +9,12 @@ import com.velvet.app.data.ReleaseAsset
 import com.velvet.app.data.ReleaseCheck
 import com.velvet.app.data.UpdateInfo
 import com.velvet.app.data.UpdatePayload
+import com.velvet.app.data.UPSTREAM_RELEASES_URL
 import com.velvet.app.diagnostics.DiagnosticsLogger
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -267,5 +272,141 @@ class ReleaseCheckTest {
         assertNull("In-flight installation has no terminal status", AppUpdater.lastInstallStatus)
         assertEquals("Pending code must be retained until terminal result or version change",
             20702, AppUpdater.pendingInstallVersionCode)
+    }
+
+    @Test
+    fun releasesApiUrlMatchesConfiguredReleasesUrlAndKeepsDefault() {
+        assertEquals(
+            "https://api.github.com/repos/Rkjbad50/velvet/releases",
+            ReleaseCheck.releasesApiUrl(UPSTREAM_RELEASES_URL),
+        )
+        assertEquals(
+            "https://api.github.com/repos/ExampleFork/velvet/releases",
+            ReleaseCheck.releasesApiUrl("https://github.com/ExampleFork/velvet/releases"),
+        )
+        assertEquals(
+            "https://api.github.com/repos/ExampleFork/velvet/releases",
+            ReleaseCheck.releasesApiUrl("https://github.com/ExampleFork/velvet/releases/latest"),
+        )
+        // A non-GitHub override cannot be queried through the GitHub API: keep upstream checks.
+        assertEquals(
+            ReleaseCheck.releasesApiUrl(UPSTREAM_RELEASES_URL),
+            ReleaseCheck.releasesApiUrl("https://example.org/releases/latest"),
+        )
+        assertTrue(
+            "Configured BuildConfig.RELEASES_URL must drive the default API URL",
+            ReleaseCheck.releasesApiUrl().startsWith("https://api.github.com/repos/"),
+        )
+    }
+
+    @Test
+    fun prereleaseOnlyResponseDoesNotReportUpdateWhenPrereleasesDisabled() {
+        ReleaseCheck.clearCache()
+        val requestedUrls = mutableListOf<String>()
+        val prereleasesJson = """
+            [
+              {
+                "tag_name": "v9.9.9-beta1",
+                "name": "VELVET 9.9.9 beta",
+                "prerelease": true,
+                "html_url": "https://github.com/ExampleFork/velvet/releases/tag/v9.9.9-beta1",
+                "assets": [
+                  {"name": "velvet.apk", "browser_download_url": "https://example.invalid/velvet-beta.apk"}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                requestedUrls += url
+                val jsonBody = if (url.startsWith("https://api.github.com/repos/") && url.endsWith("/releases")) {
+                    prereleasesJson
+                } else {
+                    """{"tag_name":"v0.0.0"}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val info = ReleaseCheck.checkUpdate(
+            http = http,
+            installedVersionCode = 100,
+            currentVersionName = "2.6",
+            includePrereleases = false,
+            forceRefresh = true,
+        )
+        assertTrue(
+            "Update check must query the configured GitHub releases API",
+            requestedUrls.any { it.startsWith("https://api.github.com/repos/") && it.endsWith("/releases") },
+        )
+        assertTrue("Prerelease-only feed must not report an app update", info.appUpdateState is AppUpdateState.UpToDate)
+        assertFalse(info.hasAppUpdate)
+        assertFalse(info.isPrerelease)
+
+        ReleaseCheck.clearCache()
+
+        val optedIn = ReleaseCheck.checkUpdate(
+            http = http,
+            installedVersionCode = 100,
+            currentVersionName = "2.6",
+            includePrereleases = true,
+            forceRefresh = true,
+        )
+        assertTrue("Opting in must still allow a prerelease", optedIn.hasAppUpdate)
+        assertTrue(optedIn.isPrerelease)
+        ReleaseCheck.clearCache()
+    }
+
+    @Test
+    fun resolveManualUpdateOutcomeNeverReportsUpToDateWhenOfflineOrErrored() {
+        val offlineInfo = UpdateInfo(
+            appUpdateState = AppUpdateState.Error(
+                message = "Offline: Check your internet connection",
+                isOffline = true,
+            ),
+            latestVersion = "1.2",
+            isOffline = true,
+            errorMessage = "Offline: Check your internet connection",
+        )
+        val offlineOutcome = com.velvet.app.ui.resolveManualUpdateOutcome(offlineInfo, "v1.2")
+        assertTrue(offlineOutcome is com.velvet.app.ui.ManualUpdateOutcome.ShowToast)
+        assertFalse(
+            (offlineOutcome as com.velvet.app.ui.ManualUpdateOutcome.ShowToast).message
+                .contains("latest version", ignoreCase = true),
+        )
+
+        val rateLimitedInfo = UpdateInfo(
+            appUpdateState = AppUpdateState.Error(
+                message = "GitHub API rate limit reached.",
+                isRateLimited = true,
+            ),
+            latestVersion = "1.2",
+            isRateLimited = true,
+            errorMessage = "GitHub API rate limit reached.",
+        )
+        val rateOutcome = com.velvet.app.ui.resolveManualUpdateOutcome(rateLimitedInfo, "v1.2")
+        assertTrue(rateOutcome is com.velvet.app.ui.ManualUpdateOutcome.ShowToast)
+        assertTrue(
+            (rateOutcome as com.velvet.app.ui.ManualUpdateOutcome.ShowToast).message
+                .contains("rate limit", ignoreCase = true),
+        )
+
+        val upToDateInfo = UpdateInfo(
+            appUpdateState = AppUpdateState.UpToDate("1.2", 9016),
+            latestVersion = "1.2",
+        )
+        val upToDateOutcome = com.velvet.app.ui.resolveManualUpdateOutcome(upToDateInfo, "v1.2")
+        assertTrue(upToDateOutcome is com.velvet.app.ui.ManualUpdateOutcome.ShowToast)
+        assertEquals(
+            "You're on the latest version (v1.2)",
+            (upToDateOutcome as com.velvet.app.ui.ManualUpdateOutcome.ShowToast).message,
+        )
     }
 }

@@ -24,14 +24,26 @@ object SongIdentity {
     )
 
     private val NOISE_BRACKETS_REGEX = Regex(
-        """\((?:official|video|audio|lyric|lyrics|hd|4k|8k|full song|full video|video song|audio song|""" +
-            """visualizer|original soundtrack|ost|film version|music video|full track|hook step|dance video)[^)]*\)""",
+        """\((?:official|video|audio|lyric|lyrics|lyrical|hd|4k|8k|hq|full song|full video|video song|audio song|""" +
+            """visualizer|original soundtrack|ost|film version|music video|full track|hook step|dance video|""" +
+            """status|whatsapp|ringtone|t-series|zee music|sony music|yrf|tips|saregama|speed records|vevo|""" +
+            """remastered|edit|version)[^)]*\)""",
         RegexOption.IGNORE_CASE,
     )
 
     private val NOISE_SQUARE_REGEX = Regex(
-        """\[(?:official|video|audio|lyric|lyrics|hd|4k|8k|full song|full video|video song|audio song|""" +
-            """visualizer|original soundtrack|ost|film version|music video|full track|hook step|dance video)[^\]]*\]""",
+        """\[(?:official|video|audio|lyric|lyrics|lyrical|hd|4k|8k|hq|full song|full video|video song|audio song|""" +
+            """visualizer|original soundtrack|ost|film version|music video|full track|hook step|dance video|""" +
+            """status|whatsapp|ringtone|t-series|zee music|sony music|yrf|tips|saregama|speed records|vevo|""" +
+            """remastered|edit|version)[^\]]*\]""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val NOISE_CURLY_REGEX = Regex(
+        """\{(?:official|video|audio|lyric|lyrics|lyrical|hd|4k|8k|hq|full song|full video|video song|audio song|""" +
+            """visualizer|original soundtrack|ost|film version|music video|full track|hook step|dance video|""" +
+            """status|whatsapp|ringtone|t-series|zee music|sony music|yrf|tips|saregama|speed records|vevo|""" +
+            """remastered|edit|version)[^}]*\}""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -40,14 +52,48 @@ object SongIdentity {
         RegexOption.IGNORE_CASE,
     )
 
+    private val DASH_SPLIT_REGEX = Regex("""\s+-\s+""")
+    private val DASH_EM_SPLIT_REGEX = Regex("""\s+[–—-]\s+""")
+    private val MOVIE_PAREN_END_REGEX = Regex("""\(([^)]+)\)$""")
+    private val COMBINING_MARKS_REGEX = Regex("\\p{M}")
+    private val NON_ALNUM_SPACE_REGEX = Regex("""[^\p{L}0-9\s]""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val ARTIST_SPLIT_REGEX = Regex(""",|&|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\band\b|\bx\b""", RegexOption.IGNORE_CASE)
+    private val DIGIT_TOKEN_REGEX = Regex("""\b\d+\b""")
+    private val UPLOAD_PHRASE_REGEXES = listOf(
+        "official video", "official audio", "lyric video", "lyrical video", "audio song",
+        "video song", "full video", "full audio", "full song", "lyrical song", "original track",
+        "jukebox", "full track", "audio track", "video", "audio", "lyrical", "song", "t-series", "vevo",
+    ).map { phrase -> Regex("""\b$phrase\b""", RegexOption.IGNORE_CASE) }
+    private val VARIANT_REMIX_REGEX = Regex("""\b(?:remix|remixed|dj|club mix|mashup|megamix|jukebox|nonstop|non-stop|8d|bass boosted)\b""")
+    private val VARIANT_LIVE_REGEX = Regex("""\b(?:live|unplugged|concert|acoustic session)\b""")
+    private val VARIANT_COVER_REGEX = Regex("""\b(?:cover|female cover|male cover|guitar cover|piano cover|karaoke|instrumental)\b""")
+    private val VARIANT_SHORT_REGEX = Regex("""\b(?:status|whatsapp status|ringtone|shorts|#shorts)\b""")
+    private val VIBE_ROMANTIC_REGEX = Regex("""\b(?:romantic|love|ishq|pyar|pyaar|mohabbat|dil|heart)\b""")
+    private val VIBE_SAD_REGEX = Regex("""\b(?:sad|broken|bewafa|dard|tanha|alone|cry|tears|judai)\b""")
+    private val VIBE_LOFI_REGEX = Regex("""\b(?:lofi|lo-fi|slowed|reverb|study|sleep|rain)\b""")
+    private val VIBE_PARTY_REGEX = Regex("""\b(?:party|club|dance|dj|remix|mashup|bhangra|item)\b""")
+    private val VIBE_WORKOUT_REGEX = Regex("""\b(?:workout|gym|fitness|pump|power|training|bass boosted|phonk)\b""")
+    private val VIBE_DEVOTIONAL_REGEX = Regex("""\b(?:bhajan|aarti|arti|chalisa|mantra|stotra|stotram|kirtan|devotional|hanuman|shiv|krishna|ram|gayatri|mata)\b""")
+    private val VIBE_RAP_REGEX = Regex("""\b(?:rap|hip hop|hip-hop|hiphop|drill|trap|diss|freestyle|cypher|mc )\b""")
+    private val VIBE_RETRO_REGEX = Regex("""\b(?:90s|80s|70s|retro|classic|evergreen|old is gold|golden era|vintage)\b""")
+    private val VIBE_CHILL_REGEX = Regex("""\b(?:chill|vibe|acoustic|unplugged|breeze|late night|midnight)\b""")
+    private val VIBE_INSTRUMENTAL_REGEX = Regex("""\b(?:instrumental|karaoke|piano|flute|guitar|violin|theme|bgm|ost)\b""")
+    private val LANG_PUNJABI_REGEX = Regex("""\b(?:punjabi|sidhu moose wala|diljit|karan aujla|ap dhillon|gurdas|ammy virk|jass manak|speed records|white hill)\b""")
+    private val LANG_BHOJPURI_REGEX = Regex("""\b(?:bhojpuri|pawan singh|khesari|nirahua|manoj tiwari|akanksha|shilpi raj)\b""")
+    private val LANG_SOUTH_REGEX = Regex("""\b(?:tamil|telugu|malayalam|kannada|kollywood|tollywood|anirudh|ar rahman|sid sriram|thaman|dsp)\b""")
+    private val LANG_HINDI_REGEX = Regex("""\b(?:hindi|bollywood|arijit|shreya ghoshal|sonu nigam|kishore kumar|lata mangeshkar|udit narayan|alka yagnik|kumar sanu|jubin|atif|darshan|pritam|vishal|t-series|zee music|yrf|saregama)\b""")
+    private val LANG_ENGLISH_REGEX = Regex("""\b(?:the|you|my|love|night|dream|baby|tonight|taylor swift|weeknd|drake|ed sheeran|billie|coldplay|eminem)\b""")
+
     private val FEAT_REGEX = Regex(
-        """(?:\(|\[|\b)(?:feat\.?|ft\.?|with)\s+([^)"'\]]+)(?:\)|\]|\b)""",
+        """(?:\(|\[|\b)(?:feat\.?|ft\.?|featuring|with)\s+([^)"'\]]+)(?:\)|\]|\b)""",
         RegexOption.IGNORE_CASE,
     )
 
     val RECORD_LABELS = setOf(
         "t-series", "tseries", "zee music company", "zee music", "sony music india", "sony music",
-        "yrf", "tips official", "tips", "speed records", "saregama", "shemaroo", "venus", "eros now"
+        "yrf", "tips official", "tips", "speed records", "saregama music", "saregama", "shemaroo",
+        "venus", "eros now", "desimusicfactory", "desi music factory", "white hill music", "times music",
     )
 
     data class ParsedTitle(
@@ -133,7 +179,7 @@ object SongIdentity {
         }
 
         // 5. Dash segments: "Title - Movie" or "Title - Audio/Video/Lyrical"
-        val dashParts = text.split(Regex("""\s+-\s+"""))
+        val dashParts = text.split(DASH_SPLIT_REGEX)
         if (dashParts.size > 1) {
             text = dashParts[0].trim()
             for (i in 1 until dashParts.size) {
@@ -150,7 +196,7 @@ object SongIdentity {
         }
 
         // 6. Parenthesized movie/film at end: "Title (Movie)"
-        val movieParen = Regex("""\(([^)]+)\)$""").find(text)
+        val movieParen = MOVIE_PAREN_END_REGEX.find(text)
         if (movie == null && movieParen != null) {
             val pot = movieParen.groupValues[1].trim()
             val potLow = pot.lowercase(Locale.ROOT)
@@ -163,24 +209,20 @@ object SongIdentity {
         // 7. Strip noise brackets
         text = NOISE_BRACKETS_REGEX.replace(text, " ")
         text = NOISE_SQUARE_REGEX.replace(text, " ")
+        text = NOISE_CURLY_REGEX.replace(text, " ")
 
         // 8. Transliterate Devanagari FIRST before stripping marks
         val transliterated = transliterateDevanagariToLatin(text)
 
         // 9. Strip upload phrases
         var lower = transliterated.lowercase(Locale.ROOT)
-        val uploadPhrases = listOf(
-            "official video", "official audio", "lyric video", "lyrical video", "audio song",
-            "video song", "full video", "full audio", "full song", "lyrical song", "original track",
-            "jukebox", "full track", "audio track", "video", "audio", "lyrical", "song", "t-series", "vevo"
-        )
-        for (phrase in uploadPhrases) {
-            lower = lower.replace(Regex("""\b$phrase\b""", RegexOption.IGNORE_CASE), " ")
+        for (phraseRegex in UPLOAD_PHRASE_REGEXES) {
+            lower = phraseRegex.replace(lower, " ")
         }
 
         val nfkd = Normalizer.normalize(lower, Normalizer.Form.NFKD)
-        val stripped = nfkd.replace(Regex("\\p{M}"), "")
-        val cleanLetters = stripped.replace(Regex("""[^\p{L}0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val stripped = COMBINING_MARKS_REGEX.replace(nfkd, "")
+        val cleanLetters = NON_ALNUM_SPACE_REGEX.replace(stripped, " ").replace(WHITESPACE_REGEX, " ").trim()
 
         val comparisonKey = collapseHindiLatinVariants(cleanLetters)
 
@@ -199,14 +241,14 @@ object SongIdentity {
      */
     fun normalizeArtists(raw: String): Set<String> {
         if (raw.isBlank()) return emptySet()
-        val tokens = raw.split(Regex(""",|&|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\band\b|\bx\b""", RegexOption.IGNORE_CASE))
+        val tokens = raw.split(ARTIST_SPLIT_REGEX)
         val result = mutableSetOf<String>()
         val ignored = setOf("various artists", "various", "unknown", "null", "va", "unknown artist", "artist") + RECORD_LABELS
 
         for (token in tokens) {
             val transliterated = transliterateDevanagariToLatin(token)
             val nfkd = Normalizer.normalize(transliterated.lowercase(Locale.ROOT), Normalizer.Form.NFKD)
-            val stripped = nfkd.replace(Regex("\\p{M}"), "")
+            val stripped = COMBINING_MARKS_REGEX.replace(nfkd, "")
             var clean = stripped
                 .replace(" - topic", "")
                 .replace("- topic", "")
@@ -214,8 +256,8 @@ object SongIdentity {
                 .replace("official", "")
                 .replace("records", "")
                 .replace("music", "")
-                .replace(Regex("""[^\p{L}0-9\s]"""), " ")
-                .replace(Regex("""\s+"""), " ")
+                .replace(NON_ALNUM_SPACE_REGEX, " ")
+                .replace(WHITESPACE_REGEX, " ")
                 .trim()
 
             // Transliterate Devanagari artist names to Latin for consistent matching
@@ -252,8 +294,8 @@ object SongIdentity {
         }
 
         // Distinct numbers in title (e.g. Track 1 vs Track 2, Part 1 vs Part 2)
-        val numsA = Regex("""\b\d+\b""").findAll(parsedA.cleanTitle).map { it.value }.joinToString(" ")
-        val numsB = Regex("""\b\d+\b""").findAll(parsedB.cleanTitle).map { it.value }.joinToString(" ")
+        val numsA = DIGIT_TOKEN_REGEX.findAll(parsedA.cleanTitle).map { it.value }.joinToString(" ")
+        val numsB = DIGIT_TOKEN_REGEX.findAll(parsedB.cleanTitle).map { it.value }.joinToString(" ")
         if (numsA.isNotEmpty() && numsB.isNotEmpty() && numsA != numsB) return 0.0
 
         // 3. Duration Closeness Check
@@ -644,5 +686,316 @@ object SongIdentity {
             i++
         }
         return sb.toString()
+    }
+
+    // ==================== Part 1: Canonical Track Profile & Anti-Duplicate Engine ====================
+
+    enum class TrackVariantType {
+        SLOWED_REVERB,
+        REMIX,
+        LIVE,
+        COVER,
+        SHORT,
+        LONG_MIX,
+        STUDIO,
+    }
+
+    enum class TrackVibeTag {
+        ROMANTIC,
+        SAD,
+        LOFI,
+        PARTY,
+        WORKOUT,
+        DEVOTIONAL,
+        RAP_HIPHOP,
+        RETRO,
+        CHILL,
+        INSTRUMENTAL,
+    }
+
+    enum class TrackLanguageHint {
+        HINDI,
+        PUNJABI,
+        ENGLISH,
+        BHOJPURI,
+        SOUTH,
+        UNKNOWN,
+    }
+
+    enum class TrackDurationBucket {
+        SHORT,
+        STANDARD,
+        LONG,
+    }
+
+    data class NormalizedArtistResult(
+        val primaryArtist: String,
+        val allArtists: List<String>,
+        val isLabelChannel: Boolean,
+    )
+
+    data class TrackProfile(
+        val canonicalKey: String,
+        val normalizedTitle: String,
+        val comparisonKey: String,
+        val primaryArtist: String,
+        val featuredArtists: Set<String>,
+        val variantType: TrackVariantType,
+        val vibeTags: Set<TrackVibeTag>,
+        val languageHint: TrackLanguageHint,
+        val durationBucket: TrackDurationBucket,
+    )
+
+    private val PROFILE_NOISE_HINT_REGEX = Regex(
+        """\b(?:official|video|audio|lyric|lyrics|lyrical|hd|4k|8k|hq|full song|full video|""" +
+            """status|whatsapp|ringtone|t-series|zee music|sony music|yrf|tips|saregama|speed records|vevo)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Resolves clean performing artists, stripping Topic/VEVO/record-label noise and extracting
+     * performing artist credits from `"Artist - Song"` or `"Song - Artist"` label titles.
+     */
+    fun normalizeArtistProfile(
+        rawArtist: String,
+        rawTitle: String = "",
+        rawUploader: String? = null,
+    ): NormalizedArtistResult {
+        val artistRawLow = rawArtist.lowercase(Locale.ROOT).trim()
+        val uploaderLow = rawUploader.orEmpty().lowercase(Locale.ROOT).trim()
+        val isLabel = RECORD_LABELS.any { label ->
+            artistRawLow.contains(label) || uploaderLow.contains(label)
+        }
+
+        val fromTitleDash = if (isLabel || artistRawLow.isBlank()) {
+            extractArtistCandidatesFromTitle(rawTitle)
+        } else {
+            emptyList()
+        }
+        val fromArtistField = if (isLabel && (fromTitleDash.isNotEmpty() || RECORD_LABELS.any { artistRawLow == it || artistRawLow.contains(it) })) {
+            emptyList()
+        } else {
+            normalizeArtists(rawArtist).toList()
+        }
+        val combined = (fromArtistField + fromTitleDash + normalizeTitle(rawTitle).extraArtists)
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in RECORD_LABELS }
+            .distinct()
+
+        return NormalizedArtistResult(
+            primaryArtist = combined.firstOrNull().orEmpty(),
+            allArtists = combined,
+            isLabelChannel = isLabel,
+        )
+    }
+
+    private fun extractArtistCandidatesFromTitle(rawTitle: String): List<String> {
+        val pipeClean = rawTitle.split("|").firstOrNull().orEmpty().trim()
+        val dashSegments = pipeClean.split(DASH_EM_SPLIT_REGEX).map { it.trim() }.filter { it.isNotBlank() }
+        if (dashSegments.size < 2) return emptyList()
+        val firstSeg = dashSegments[0]
+        val secondSeg = dashSegments[1]
+        val firstLow = firstSeg.lowercase(Locale.ROOT)
+        val secondLow = secondSeg.lowercase(Locale.ROOT)
+        // Prefer the segment that is not pure promotional/video noise and not obviously the label name.
+        val candidates = mutableListOf<String>()
+        if (!PROFILE_NOISE_HINT_REGEX.containsMatchIn(secondLow) && RECORD_LABELS.none { secondLow.contains(it) }) {
+            candidates.addAll(normalizeArtists(secondSeg))
+        }
+        if (candidates.isEmpty() && !PROFILE_NOISE_HINT_REGEX.containsMatchIn(firstLow) && RECORD_LABELS.none { firstLow.contains(it) }) {
+            candidates.addAll(normalizeArtists(firstSeg))
+        }
+        return candidates
+    }
+
+    /**
+     * Extracts variant type, vibe tags, language hint, duration bucket, and canonical key
+     * BEFORE promotional noise stripping discards discriminating signals.
+     */
+    fun extractTrackProfile(song: Song): TrackProfile {
+        val rawTitle = song.title
+        val rawArtist = song.artist
+        val rawUploader = song.rawUploaderName.orEmpty()
+        val combinedRaw = "$rawTitle $rawArtist $rawUploader ${song.releaseDescriptionHint.orEmpty()}".lowercase(Locale.ROOT)
+        val duration = song.durationSec
+
+        val variantType = detectVariantType(rawTitle.lowercase(Locale.ROOT), duration)
+        val vibeTags = detectVibeTags(combinedRaw)
+        val languageHint = detectLanguageHint(rawTitle, rawArtist, rawUploader, combinedRaw)
+        val durationBucket = when {
+            duration in 1L..74L -> TrackDurationBucket.SHORT
+            duration > 420L -> TrackDurationBucket.LONG
+            else -> TrackDurationBucket.STANDARD
+        }
+
+        val parsed = normalizeTitle(rawTitle)
+        val artistProfile = normalizeArtistProfile(rawArtist, rawTitle, rawUploader.takeIf { it.isNotBlank() })
+        val titleKey = parsed.comparisonKey.ifBlank { normalizePrimaryText(rawTitle) }
+        val artistKey = artistProfile.primaryArtist.ifBlank { "unknown" }
+        val canonicalKey = "$titleKey::$artistKey"
+
+        return TrackProfile(
+            canonicalKey = canonicalKey,
+            normalizedTitle = parsed.cleanTitle,
+            comparisonKey = titleKey,
+            primaryArtist = artistProfile.primaryArtist,
+            featuredArtists = parsed.extraArtists,
+            variantType = variantType,
+            vibeTags = vibeTags,
+            languageHint = languageHint,
+            durationBucket = durationBucket,
+        )
+    }
+
+    private fun detectVariantType(titleLow: String, durationSec: Long): TrackVariantType = when {
+        listOf("slowed", "reverb", "lofi slowed", "sped up", "speed up", "speedup", "nightcore").any {
+            titleLow.contains(it)
+        } -> TrackVariantType.SLOWED_REVERB
+
+        VARIANT_REMIX_REGEX.containsMatchIn(titleLow) -> TrackVariantType.REMIX
+
+        VARIANT_LIVE_REGEX.containsMatchIn(titleLow) -> TrackVariantType.LIVE
+
+        VARIANT_COVER_REGEX.containsMatchIn(titleLow) -> TrackVariantType.COVER
+
+        (durationSec in 1L..74L) || VARIANT_SHORT_REGEX.containsMatchIn(titleLow) -> TrackVariantType.SHORT
+
+        durationSec > 480L -> TrackVariantType.LONG_MIX
+
+        else -> TrackVariantType.STUDIO
+    }
+
+    private fun detectVibeTags(combinedRaw: String): Set<TrackVibeTag> = buildSet {
+        if (VIBE_ROMANTIC_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.ROMANTIC)
+        if (VIBE_SAD_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.SAD)
+        if (VIBE_LOFI_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.LOFI)
+        if (VIBE_PARTY_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.PARTY)
+        if (VIBE_WORKOUT_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.WORKOUT)
+        if (VIBE_DEVOTIONAL_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.DEVOTIONAL)
+        if (VIBE_RAP_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.RAP_HIPHOP)
+        if (VIBE_RETRO_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.RETRO)
+        if (VIBE_CHILL_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.CHILL)
+        if (VIBE_INSTRUMENTAL_REGEX.containsMatchIn(combinedRaw)) add(TrackVibeTag.INSTRUMENTAL)
+    }
+
+    private fun detectLanguageHint(
+        rawTitle: String,
+        rawArtist: String,
+        rawUploader: String,
+        combinedRaw: String,
+    ): TrackLanguageHint {
+        val full = "$rawTitle $rawArtist $rawUploader"
+        if (full.any { it in '\u0A00'..'\u0A7F' } ||
+            LANG_PUNJABI_REGEX.containsMatchIn(combinedRaw)
+        ) {
+            return TrackLanguageHint.PUNJABI
+        }
+        if (LANG_BHOJPURI_REGEX.containsMatchIn(combinedRaw)) {
+            return TrackLanguageHint.BHOJPURI
+        }
+        if (LANG_SOUTH_REGEX.containsMatchIn(combinedRaw) ||
+            full.any { it in '\u0B80'..'\u0CFF' || it in '\u0D00'..'\u0D7F' }
+        ) {
+            return TrackLanguageHint.SOUTH
+        }
+        if (full.any { it in '\u0900'..'\u097F' } ||
+            LANG_HINDI_REGEX.containsMatchIn(combinedRaw)
+        ) {
+            return TrackLanguageHint.HINDI
+        }
+        val asciiRatio = if (rawTitle.isEmpty()) 0.0 else rawTitle.count { it.code < 128 }.toDouble() / rawTitle.length
+        if (asciiRatio > 0.90 && LANG_ENGLISH_REGEX.containsMatchIn(combinedRaw)) {
+            return TrackLanguageHint.ENGLISH
+        }
+        return TrackLanguageHint.UNKNOWN
+    }
+
+    /** Canonical fingerprint (`normalizedTitle::primaryNormalizedArtist`). */
+    fun canonicalKeyOf(song: Song): String = extractTrackProfile(song).canonicalKey
+
+    /**
+     * Canonical duplicate detection combining videoId, `canonicalKey`, normalized token similarity (>= 0.80),
+     * and title substring containment + artist token overlap.
+     */
+    fun isSameSong(a: Song, b: Song, ignoreVariantMismatch: Boolean = false): Boolean {
+        if (a.id.isNotBlank() && a.id == b.id) return true
+        val pA = extractTrackProfile(a)
+        val pB = extractTrackProfile(b)
+        val tagsA = normalizeTitle(a.title).versionTags
+        val tagsB = normalizeTitle(b.title).versionTags
+        if (!ignoreVariantMismatch && (pA.variantType != pB.variantType || tagsA != tagsB)) return false
+        if (pA.comparisonKey.isNotBlank() && pA.comparisonKey == pB.comparisonKey &&
+            (pA.primaryArtist == pB.primaryArtist || pA.primaryArtist.isBlank() || pB.primaryArtist.isBlank())
+        ) {
+            return true
+        }
+        val artistsA = (normalizeArtists(a.artist) + pA.featuredArtists + pA.primaryArtist).filter { it.isNotBlank() }.toSet()
+        val artistsB = (normalizeArtists(b.artist) + pB.featuredArtists + pB.primaryArtist).filter { it.isNotBlank() }.toSet()
+        val samePrimaryOrUnknown = pA.primaryArtist.isBlank() || pB.primaryArtist.isBlank() ||
+            pA.primaryArtist == pB.primaryArtist || artistsA.any { it in artistsB }
+
+        if (samePrimaryOrUnknown && pA.comparisonKey.isNotBlank() && pB.comparisonKey.isNotBlank()) {
+            val sim = computeTitleSimilarity(pA.comparisonKey, pB.comparisonKey)
+            if (sim >= 0.80) return true
+            val minLen = minOf(pA.comparisonKey.length, pB.comparisonKey.length)
+            if (minLen >= 6 && artistsA.any { it in artistsB } &&
+                (pA.comparisonKey.contains(pB.comparisonKey) || pB.comparisonKey.contains(pA.comparisonKey))
+            ) {
+                return true
+            }
+        }
+        return sameSong(a, b) >= STRICT_THRESHOLD && (ignoreVariantMismatch || pA.variantType == pB.variantType)
+    }
+
+    /**
+     * Picks the highest-quality upload when duplicates collapse:
+     * 1. Preferred variant (studio unless a non-studio variant is explicitly requested).
+     * 2. "- Topic" / verified official audio over lyric videos / random uploads.
+     * 3. Standard studio duration (120s..390s) over <75s or >480s.
+     * 4. Cleaner raw title with fewer promotional spam keywords.
+     */
+    fun selectBetterSource(
+        a: Song,
+        b: Song,
+        requestedVariant: TrackVariantType = TrackVariantType.STUDIO,
+    ): Song {
+        val pA = extractTrackProfile(a)
+        val pB = extractTrackProfile(b)
+
+        val variantRankA = when (pA.variantType) {
+            requestedVariant -> 3
+            TrackVariantType.STUDIO -> 2
+            else -> 0
+        }
+        val variantRankB = when (pB.variantType) {
+            requestedVariant -> 3
+            TrackVariantType.STUDIO -> 2
+            else -> 0
+        }
+        if (variantRankA != variantRankB) return if (variantRankA > variantRankB) a else b
+
+        val tierA = classifySong(a).tier + (if (a.isTopicRelease) 200 else 0) + (if (a.isYouTubeMusicCatalog) 120 else 0) + (if (a.isUploaderVerified) 60 else 0)
+        val tierB = classifySong(b).tier + (if (b.isTopicRelease) 200 else 0) + (if (b.isYouTubeMusicCatalog) 120 else 0) + (if (b.isUploaderVerified) 60 else 0)
+        if (tierA != tierB) return if (tierA > tierB) a else b
+
+        val durScoreA = when (a.durationSec) {
+            in 120L..390L -> 3
+            in 75L..480L -> 2
+            in 1L..74L, in 481L..Long.MAX_VALUE -> 0
+            else -> 1
+        }
+        val durScoreB = when (b.durationSec) {
+            in 120L..390L -> 3
+            in 75L..480L -> 2
+            in 1L..74L, in 481L..Long.MAX_VALUE -> 0
+            else -> 1
+        }
+        if (durScoreA != durScoreB) return if (durScoreA > durScoreB) a else b
+
+        val spamA = PROFILE_NOISE_HINT_REGEX.findAll(a.title).count()
+        val spamB = PROFILE_NOISE_HINT_REGEX.findAll(b.title).count()
+        if (spamA != spamB) return if (spamA < spamB) a else b
+
+        return if (a.viewCount >= b.viewCount) a else b
     }
 }

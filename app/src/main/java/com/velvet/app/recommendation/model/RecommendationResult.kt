@@ -68,6 +68,8 @@ data class RankScoreBreakdown(
     val artistAffinityFit: Double = 0.0,
     val qualityFit: Double = 0.0,
     val noveltyFit: Double = 0.0,
+    /** Session identity tier for diagnostics; UNKNOWN means legacy mode-only ranking. */
+    val sessionTier: String = "UNKNOWN",
     val penalties: Map<String, Double> = emptyMap(),
     val confidenceMultiplier: Double = 1.0,
     val total: Double = 0.0,

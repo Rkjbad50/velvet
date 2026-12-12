@@ -57,6 +57,9 @@ data class SoakFunnelAverages(
     val avgLibOrInstantPct: Double,
     val steppedAnchorRefills: Int,
     val widenedRetryCount: Int,
+    val sessionIdentity: SessionIdentitySummary = SessionIdentitySummary(),
+    val acceptedTierCounts: Map<String, Int> = emptyMap(),
+    val outsideSessionRejects: Int = 0,
 )
 
 data class SoakTestResult(
@@ -103,6 +106,11 @@ data class SoakTestResult(
             "libOrInstantAvgPct=${"%.1f".format(Locale.US, funnelAverages.avgLibOrInstantPct)}% | " +
                 "steppedAnchors=${funnelAverages.steppedAnchorRefills} | widenedRetries=${funnelAverages.widenedRetryCount}"
         )
+        appendLine()
+        appendLine("--- SESSION IDENTITY ---")
+        appendLine(funnelAverages.sessionIdentity.formatLine())
+        appendLine("Accepted tiers: ${QueueHealthMonitor.formatTierCounts(funnelAverages.acceptedTierCounts)}")
+        appendLine("Outside-session identity candidates/rejects: ${funnelAverages.outsideSessionRejects}")
         appendLine()
         appendLine("--- EMPTY / EXHAUSTED DECISIONS (${emptyOrExhaustedDecisions.size}) ---")
         if (emptyOrExhaustedDecisions.isEmpty()) {
@@ -460,6 +468,12 @@ object AutoplaySoakTester {
             val acc = rec.totalFunnel.accepted
             if (acc > 0) (rec.libraryOrInstantAcceptedCount * 100.0) / acc else 0.0
         }
+        val tierCounts = linkedMapOf<String, Int>()
+        funnels.forEach { rec ->
+            rec.acceptedTierCounts.forEach { (tier, count) ->
+                tierCounts[tier] = (tierCounts[tier] ?: 0) + count
+            }
+        }
         return SoakFunnelAverages(
             refillCount = funnels.size,
             avgFetched = funnels.sumOf { it.totalFunnel.fetched } / n,
@@ -474,6 +488,11 @@ object AutoplaySoakTester {
             avgLibOrInstantPct = libPcts.average(),
             steppedAnchorRefills = funnels.count { it.wasSteppedAnchor },
             widenedRetryCount = funnels.count { it.widenedRetryTriggered },
+            sessionIdentity = funnels.lastOrNull()?.sessionIdentity ?: SessionIdentitySummary(),
+            acceptedTierCounts = tierCounts,
+            outsideSessionRejects = funnels.sumOf {
+                it.rejectReasonCounts["outside_session_identity"] ?: 0
+            },
         )
     }
 

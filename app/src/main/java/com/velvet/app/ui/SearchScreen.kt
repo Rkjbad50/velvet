@@ -105,6 +105,7 @@ import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.velvet.app.VelvetApp
+import com.velvet.app.data.AppDisplayLocale
 import com.velvet.app.data.BrowseItem
 import com.velvet.app.data.GenreTileSpec
 import com.velvet.app.data.LanguageLocaleConfig
@@ -113,7 +114,17 @@ import com.velvet.app.data.SearchLanguageState
 import com.velvet.app.data.Song
 import com.velvet.app.data.YouTube
 import com.velvet.app.data.YouTubeMusicInnertube
+import com.velvet.app.playback.SongIdentity
+import com.velvet.app.playback.SongIdentity.TrackLanguageHint
 import com.velvet.app.recommendation.model.PlaybackAttribution
+import com.velvet.app.search.SearchEntityKind
+import com.velvet.app.search.SearchIndex
+import com.velvet.app.search.SearchOrderingPolicy
+import com.velvet.app.search.SearchSectionKind
+import com.velvet.app.search.SearchSource
+import com.velvet.app.search.SearchTasteContext
+import com.velvet.app.search.UnifiedSearchEngine
+import com.velvet.app.search.UnifiedSearchResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -123,10 +134,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlin.random.Random
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -164,6 +177,32 @@ enum class SearchFilter(val label: String, val ytFilter: String?) {
     Artists("Artists", YouTube.FILTER_ARTISTS),
     Albums("Albums", YouTube.FILTER_ALBUMS),
     Playlists("Playlists", YouTube.FILTER_PLAYLISTS),
+}
+
+/** Shared policy: a new search starts at All; re-submits and filter switches keep the selection. */
+internal fun nextSearchFilter(current: SearchFilter, reset: Boolean): SearchFilter =
+    if (reset) SearchFilter.All else current
+
+/** Search rows keep artist subtitles inert so a song tap never lands on an artist by mistake. */
+internal const val SEARCH_RESULT_ARTIST_SUBTITLE_CLICKABLE = false
+
+/**
+ * Search playback must not preserve the search-result order in the queue. The tapped song stays
+ * first, while every other result is reshuffled 2-3 times before QueueManager applies its own
+ * standard shuffle.
+ */
+internal fun searchShuffledPlaylist(
+    songs: List<Song>,
+    tappedIndex: Int,
+    rounds: Int = 3,
+    rng: Random = Random.Default,
+): List<Song> {
+    if (songs.size <= 2) return songs
+    val safeIndex = tappedIndex.coerceIn(0, songs.lastIndex)
+    val tapped = songs[safeIndex]
+    var rest = songs.filterIndexed { index, _ -> index != safeIndex }
+    repeat(rounds.coerceIn(2, 3)) { rest = rest.shuffled(rng) }
+    return listOf(tapped) + rest
 }
 
 class SearchViewModel : ViewModel() {
@@ -209,11 +248,14 @@ class SearchViewModel : ViewModel() {
         private set
     var suggestions by mutableStateOf<List<String>>(emptyList())
         private set
-    var top by mutableStateOf<YouTube.TopResults?>(null)
+    /** Dynamic, tier-aware Search result page produced by [UnifiedSearchEngine] for the All tab. */
+    var unified by mutableStateOf<UnifiedSearchResponse?>(null)
         private set
     var items by mutableStateOf<List<BrowseItem>>(emptyList())
         private set
     var loading by mutableStateOf(false)
+        private set
+    var paging by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -227,14 +269,27 @@ class SearchViewModel : ViewModel() {
     var homeResetNonce by mutableIntStateOf(0)
         private set
 
+    private val unifiedEngine = UnifiedSearchEngine()
     private var pager: YouTube.Search? = null
-    private var paging = false
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
+    /** Tracked load-more job so obsolete pagination can be cancelled on query change / clear / new search. */
+    private var loadMoreJob: Job? = null
+    /** Hard concurrency lock preventing overlapping pagination requests near scroll bottom. */
+    private var isLoadingMoreSearch: Boolean = false
+    /** Monotonic request generation: latest-query-wins; obsolete callbacks are ignored. */
+    private var searchRequestSeq: Long = 0L
     private var genreArtJob: Job? = null
     private var lastAppliedLanguageKey: String? = null
+    @Volatile
+    private var cachedTasteContext: SearchTasteContext? = null
+    @Volatile
+    private var cachedTasteContextAtMs: Long = 0L
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            buildSearchTasteContext(forceRefresh = true)
+        }
         viewModelScope.launch {
             languageState.collect { state ->
                 val changed = lastAppliedLanguageKey != null && lastAppliedLanguageKey != state.key
@@ -243,9 +298,9 @@ class SearchViewModel : ViewModel() {
                 if (changed) {
                     suggestions = emptyList()
                     if (showingResults && query.isNotBlank()) {
-                        submit(searchQuery = query, remember = false)
+                        submit(searchQuery = query, remember = false, resetFilter = false)
                     } else if (query.isNotBlank()) {
-                        onQuery(query)
+                        onQuery(query, resetFilter = false)
                     }
                 }
             }
@@ -279,8 +334,8 @@ class SearchViewModel : ViewModel() {
                             YouTubeMusicInnertube.searchSongs(
                                 query = scopedQuery,
                                 limit = 5,
-                                glOverride = state.gl,
-                                hlOverride = state.hl,
+                                glOverride = AppDisplayLocale.gl(),
+                                hlOverride = AppDisplayLocale.hl(),
                             )
                         }.getOrDefault(emptyList())
                     }.orEmpty()
@@ -299,14 +354,27 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    fun onQuery(newQuery: String) {
+    fun onQuery(newQuery: String, resetFilter: Boolean = true) {
         query = newQuery
+        filter = nextSearchFilter(filter, resetFilter)
         showingResults = false
         error = null
         suggestJob?.cancel()
+        // Obsolete request cancellation + latest-query-wins: a query change invalidates
+        // any in-flight search and pagination from the previous query.
+        searchJob?.cancel()
+        loadMoreJob?.cancel()
+        isLoadingMoreSearch = false
+        searchRequestSeq++
+        paging = false
+        loading = false
         val trimmed = newQuery.trim()
         if (trimmed.isEmpty()) {
+            // Clear-query reset: drop suggestions, results, and pagination state.
             suggestions = emptyList()
+            unified = null
+            items = emptyList()
+            pager = null
             return
         }
         val langState = languageState.value
@@ -324,6 +392,7 @@ class SearchViewModel : ViewModel() {
                 rawQuery = trimmed,
                 state = langState,
             )
+            // Latest-query-wins: only apply if query still matches.
             if (query.trim() == trimmed && !showingResults) {
                 suggestions = merged.take(10)
             }
@@ -333,11 +402,16 @@ class SearchViewModel : ViewModel() {
     fun clear() {
         suggestJob?.cancel()
         searchJob?.cancel()
+        loadMoreJob?.cancel()
+        searchRequestSeq++ // invalidate any in-flight results / pagination
         query = ""
+        filter = nextSearchFilter(filter, reset = true)
         suggestions = emptyList()
-        top = null
+        unified = null
         items = emptyList()
         pager = null
+        paging = false
+        isLoadingMoreSearch = false
         loading = false
         error = null
         showingResults = false
@@ -350,13 +424,19 @@ class SearchViewModel : ViewModel() {
         homeResetNonce += 1
     }
 
-    fun submit(searchQuery: String = query, remember: Boolean = true) {
+    fun submit(
+        searchQuery: String = query,
+        remember: Boolean = true,
+        resetFilter: Boolean = true,
+    ) {
         val q = searchQuery.trim()
         if (q.isEmpty()) return
         query = q
+        filter = nextSearchFilter(filter, resetFilter)
         showingResults = true
         suggestions = emptyList()
         suggestJob?.cancel()
+        genreArtJob?.cancel()
         if (remember) VelvetApp.library.addSearch(q)
 
         val sessionId = activeSearchSessionId ?: UUID.randomUUID().toString().also {
@@ -372,38 +452,69 @@ class SearchViewModel : ViewModel() {
 
         val langState = languageState.value
         searchJob?.cancel()
-        top = null
+        loadMoreJob?.cancel() // obsolete pagination must not bleed into the new query
+        isLoadingMoreSearch = false
+        paging = false
+        unified = null
         items = emptyList()
         pager = null
         error = null
         loading = true
 
+        val requestSeq = ++searchRequestSeq
+        val requestQuery = q
+        val requestFilter = filter
+
         searchJob = viewModelScope.launch {
             try {
                 if (filter == SearchFilter.All) {
-                    val results = withContext(Dispatchers.IO) {
-                        YouTube.searchAll(q, languageState = langState)
-                    }
-                    top = results
-                    val impressionCandidates = results.songs.take(8)
-                    if (impressionCandidates.isNotEmpty()) {
-                        VelvetApp.eventRecorderOrNull()?.let { rec ->
-                            impressionCandidates.forEachIndexed { idx, song ->
-                                rec.recordSearchResultImpression(
-                                    queryId = queryId,
-                                    rawQuery = q,
-                                    requestId = queryId,
-                                    position = idx,
-                                    song = song,
-                                    searchSessionId = sessionId,
-                                )
+                    // Progressive SearchFilter.All: show Stage 1 immediately while related/collateral
+                    // shelves enrich concurrently in the background.
+                    val taste = withContext(Dispatchers.IO) { buildSearchTasteContext() }
+                    var impressionsRecorded = false
+                    unifiedEngine.searchProgressive(q, tasteContext = taste)
+                        .flowOn(Dispatchers.IO)
+                        .collect { response ->
+                            // Latest-query-wins: drop obsolete results if query/filter/order changed.
+                            if (requestSeq != searchRequestSeq || query != requestQuery || filter != requestFilter) return@collect
+                            unified = response
+                            loading = false
+                            if (!impressionsRecorded) {
+                                val impressionCandidates = response.allEntities.mapNotNull { it.song }.take(8)
+                                if (impressionCandidates.isNotEmpty()) {
+                                    impressionsRecorded = true
+                                    VelvetApp.eventRecorderOrNull()?.let { rec ->
+                                        impressionCandidates.forEachIndexed { idx, song ->
+                                            rec.recordSearchResultImpression(
+                                                queryId = queryId,
+                                                rawQuery = q,
+                                                requestId = queryId,
+                                                position = idx,
+                                                song = song,
+                                                searchSessionId = sessionId,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
                 } else {
                     val search = YouTube.Search(q, filter.ytFilter!!, languageState = langState)
                     pager = search
-                    val loadedItems = withContext(Dispatchers.IO) { search.loadNext() }
+                    val loadedItems = withContext(Dispatchers.IO) {
+                        if (requestFilter == SearchFilter.Songs) {
+                            rankSongSearchPage(
+                                rawItems = search.loadNextRelaxed(),
+                                query = requestQuery,
+                                languageState = langState,
+                                tasteContext = buildSearchTasteContext(),
+                            )
+                        } else {
+                            search.loadNext()
+                        }
+                    }
+                    // Latest-query-wins: drop obsolete results if query/filter/order changed.
+                    if (requestSeq != searchRequestSeq || query != requestQuery || filter != requestFilter) return@launch
                     items = loadedItems
                     val songCandidates = loadedItems.filterIsInstance<BrowseItem.SongItem>().map { it.song }.take(8)
                     if (songCandidates.isNotEmpty()) {
@@ -424,9 +535,11 @@ class SearchViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Search failed"
+                // Only surface errors for the latest request; obsolete ones are ignored.
+                if (requestSeq == searchRequestSeq) error = e.message ?: "Search failed"
             } finally {
-                loading = false
+                // Don't let a cancelled/obsolete request clear loading for a newer one.
+                if (requestSeq == searchRequestSeq) loading = false
             }
         }
     }
@@ -434,22 +547,172 @@ class SearchViewModel : ViewModel() {
     fun selectFilter(f: SearchFilter) {
         if (filter == f) return
         filter = f
-        if (showingResults) submit(remember = false)
+        if (showingResults) submit(remember = false, resetFilter = false)
     }
 
     fun loadMore() {
         val s = pager ?: return
-        if (paging || loading || !s.hasMore) return
+        if (isLoadingMoreSearch || paging || loading || !s.hasMore) return
+        isLoadingMoreSearch = true
         paging = true
-        viewModelScope.launch {
+        val requestSeq = searchRequestSeq
+        val requestQuery = query
+        val requestFilter = filter
+        val langState = languageState.value
+        loadMoreJob = viewModelScope.launch {
             try {
-                items = items + withContext(Dispatchers.IO) { s.loadNext() }
+                val page = withContext(Dispatchers.IO) {
+                    if (requestFilter == SearchFilter.Songs) {
+                        rankSongSearchPage(
+                            rawItems = s.loadNextRelaxed(),
+                            query = requestQuery,
+                            languageState = langState,
+                            tasteContext = buildSearchTasteContext(),
+                        )
+                    } else {
+                        s.loadNext()
+                    }
+                }
+                if (requestSeq != searchRequestSeq || query != requestQuery || filter != requestFilter) return@launch
+                items = dedupBrowseItems(items, page).toList()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // ignore load-more transient failure cleanly
             } finally {
-                paging = false
+                if (requestSeq == searchRequestSeq) {
+                    paging = false
+                    isLoadingMoreSearch = false
+                }
+            }
+        }
+    }
+
+    private suspend fun buildSearchTasteContext(forceRefresh: Boolean = false): SearchTasteContext = runCatching {
+        val nowMs = System.currentTimeMillis()
+        val cached = cachedTasteContext
+        if (!forceRefresh && cached != null && (nowMs - cachedTasteContextAtMs) in 0L..60_000L) {
+            return@runCatching cached
+        }
+        val lib = VelvetApp.library.data.value
+        val snap = if (forceRefresh) {
+            VelvetApp.userProfileRepository.getSnapshot()
+        } else {
+            withTimeoutOrNull(60L) { VelvetApp.userProfileRepository.getSnapshot() }
+        }
+        val artistScores = buildMap<String, Double> {
+            snap?.longTerm?.artistWeights?.forEach { (k, w) ->
+                if (w > 0.0) put(SongIdentity.collapseHindiLatinVariants(k), w * 12.0)
+            }
+            snap?.mediumTerm?.artistWeights?.forEach { (k, w) ->
+                if (w > 0.0) {
+                    val key = SongIdentity.collapseHindiLatinVariants(k)
+                    put(key, maxOf(this[key] ?: 0.0, w * 14.0))
+                }
+            }
+            lib.preferredArtists.forEach { raw ->
+                val norm = SongIdentity.normalizeArtistProfile(raw).primaryArtist
+                if (norm.isNotBlank()) put(norm, maxOf(this[norm] ?: 0.0, 8.0))
+            }
+        }
+        val langHints = buildSet {
+            lib.musicLanguages.forEach { lang ->
+                when (lang.lowercase()) {
+                    "hindi", "hi" -> add(TrackLanguageHint.HINDI)
+                    "punjabi", "pa" -> add(TrackLanguageHint.PUNJABI)
+                    "english", "en" -> add(TrackLanguageHint.ENGLISH)
+                    "bhojpuri", "bho" -> add(TrackLanguageHint.BHOJPURI)
+                    "tamil", "telugu", "malayalam", "kannada", "ta", "te", "ml", "kn" -> add(TrackLanguageHint.SOUTH)
+                }
+            }
+            snap?.longTerm?.languageWeights?.forEach { (lang, w) ->
+                if (w > 0.2) {
+                    when (lang.lowercase()) {
+                        "hi", "hindi" -> add(TrackLanguageHint.HINDI)
+                        "pa", "punjabi" -> add(TrackLanguageHint.PUNJABI)
+                        "en", "english" -> add(TrackLanguageHint.ENGLISH)
+                        "bho", "bhojpuri" -> add(TrackLanguageHint.BHOJPURI)
+                        "ta", "te", "ml", "kn", "tamil", "telugu" -> add(TrackLanguageHint.SOUTH)
+                    }
+                }
+            }
+        }
+        SearchTasteContext(artistAffinityScores = artistScores, preferredLanguageHints = langHints).also { built ->
+            if (snap != null || cachedTasteContext == null) {
+                cachedTasteContext = built
+                cachedTasteContextAtMs = System.currentTimeMillis()
+            }
+        }
+    }.getOrDefault(cachedTasteContext ?: SearchTasteContext())
+
+    private fun rankSongSearchPage(
+        rawItems: List<BrowseItem>,
+        query: String,
+        languageState: SearchLanguageState,
+        tasteContext: SearchTasteContext? = null,
+    ): List<BrowseItem> {
+        val langFiltered = SearchLanguageFilter.filterBrowseItems(rawItems, languageState, explicitQuery = query)
+        val songs = langFiltered.filterIsInstance<BrowseItem.SongItem>().map { it.song }
+        val deduped = SearchIndex.deduplicateSongs(
+            entities = songs.map { SearchIndex.fromSong(it, query, SearchSource.YOUTUBE_MUSIC) },
+            query = query,
+            preserveDistinctVariants = true,
+        )
+        val ranked = SearchIndex.rank(
+            entities = deduped,
+            query = query,
+            tasteContext = tasteContext,
+        ).mapNotNull { it.song }
+        return ranked.map { BrowseItem.SongItem(it) }
+    }
+
+    private fun dedupBrowseItems(existing: List<BrowseItem>, next: List<BrowseItem>): List<BrowseItem> {
+        val seenKeys = existing.mapTo(HashSet()) { itemKey(it) }
+        val fresh = next.filter { seenKeys.add(itemKey(it)) }
+        return if (fresh.isEmpty()) existing else existing + fresh
+    }
+
+    private fun itemKey(item: BrowseItem): String = when (item) {
+        is BrowseItem.SongItem -> "s-${item.song.id}"
+        is BrowseItem.ArtistItem -> "a-${item.artist.url}"
+        is BrowseItem.AlbumItem -> "l-${item.album.url}"
+    }
+
+    /**
+     * Appends one continuation page strictly to the end of "More from YouTube" in the unified All results.
+     * Already-rendered sections above the current scroll position are never re-sorted or mutated.
+     */
+    fun loadMoreUnified() {
+        val current = unified ?: return
+        val token = current.continuationToken ?: return
+        if (isLoadingMoreSearch || paging || loading) return
+        isLoadingMoreSearch = true
+        paging = true
+        val requestSeq = searchRequestSeq
+        val requestQuery = query
+        loadMoreJob = viewModelScope.launch {
+            try {
+                val existing = current.allEntities
+                val page = withContext(Dispatchers.IO) {
+                    unifiedEngine.loadMore(
+                        token = token,
+                        query = requestQuery,
+                        existingKeys = existing.map { it.key }.toSet(),
+                        tasteContext = buildSearchTasteContext(),
+                    )
+                }
+                // Latest-query-wins / obsolete cancellation: ignore stale pagination.
+                if (requestSeq != searchRequestSeq || query != requestQuery || unified !== current) return@launch
+                unified = SearchOrderingPolicy.appendUnifiedContinuationPage(current, page)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // ignore load-more transient failure cleanly
+            } finally {
+                if (requestSeq == searchRequestSeq) {
+                    paging = false
+                    isLoadingMoreSearch = false
+                }
             }
         }
     }
@@ -672,7 +935,13 @@ fun SearchScreen(vm: SearchViewModel) {
                 .clipToBounds(),
         ) { mode ->
             when (mode) {
-                SearchBodyMode.RESULTS -> SearchResults(vm)
+                SearchBodyMode.RESULTS -> {
+                    if (vm.filter == SearchFilter.All) {
+                        UnifiedResults(vm)
+                    } else {
+                        SearchResults(vm)
+                    }
+                }
                 SearchBodyMode.SUGGESTIONS -> Suggestions(
                     list = vm.suggestions,
                     placeholderHint = hintExample,
@@ -1130,6 +1399,145 @@ private fun SpotifyGenreTile(
 }
 
 @Composable
+private fun UnifiedResults(vm: SearchViewModel) {
+    val state = rememberLazyListState()
+    val nav = LocalNav.current
+    val response = vm.unified
+
+    LaunchedEffect(state, response?.query, response?.continuationToken) {
+        snapshotFlow {
+            val info = state.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
+        }.collect { (last, totalItems) ->
+            if (response?.continuationToken != null && totalItems > 0 && last >= totalItems - 4) {
+                vm.loadMoreUnified()
+            }
+        }
+    }
+
+    LazyColumn(
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        when {
+            vm.error != null && response == null -> {
+                item(key = "unified_err") {
+                    ErrorBox(vm.error ?: "") { vm.submit(remember = false) }
+                }
+            }
+            response != null && response.allEntities.isEmpty() -> {
+                item(key = "unified_empty") {
+                    EmptyHint("No results matched \"${response.query}\". Try another query.")
+                }
+            }
+            response != null -> {
+                response.sections.forEach { section ->
+                    val sectionKey = "unified_${section.kind.name}"
+                    when (section.kind) {
+                        SearchSectionKind.TOP_RESULT -> {
+                            item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
+                            section.entities.forEachIndexed { idx, entity ->
+                                entity.song?.let { song ->
+                                    item(key = "${sectionKey}_${entity.key}_$idx") {
+                                        UnifiedSongRow(
+                                            vm, song, 0, listOf(song),
+                                            modifier = Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        SearchSectionKind.SONGS,
+                        SearchSectionKind.RELATED_SONGS,
+                        SearchSectionKind.MORE_FROM_YOUTUBE,
+                        -> {
+                            item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
+                            val songList = section.entities.mapNotNull { it.song }
+                            itemsIndexed(section.entities, key = { idx, entity -> "${sectionKey}_${entity.key}_$idx" }) { idx, entity ->
+                                val song = entity.song ?: return@itemsIndexed
+                                UnifiedSongRow(
+                                    vm = vm,
+                                    song = song,
+                                    position = idx.coerceIn(0, (songList.size - 1).coerceAtLeast(0)),
+                                    songs = songList,
+                                    modifier = Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement),
+                                    showTier = section.kind == SearchSectionKind.MORE_FROM_YOUTUBE,
+                                )
+                            }
+                        }
+                        SearchSectionKind.PLAYLISTS,
+                        SearchSectionKind.ALBUMS,
+                        -> {
+                            item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
+                            item(key = "${sectionKey}_row") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(section.entities, key = { idx, entity -> "${sectionKey}_card_${entity.key}_$idx" }) { _, entity ->
+                                        val album = entity.album ?: return@itemsIndexed
+                                        AlbumCard(album = album) { nav.open(Route.Album(album)) }
+                                    }
+                                }
+                            }
+                        }
+                        SearchSectionKind.ARTISTS -> {
+                            item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
+                            item(key = "${sectionKey}_row") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    itemsIndexed(section.entities, key = { idx, entity -> "${sectionKey}_artist_${entity.key}_$idx" }) { _, entity ->
+                                        val artist = entity.artist ?: return@itemsIndexed
+                                        ArtistCircle(artist = artist) { nav.open(Route.Artist(artist)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (vm.loading || vm.paging) {
+            item(key = "unified_loading") { LoadingBox() }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedSongRow(
+    vm: SearchViewModel,
+    song: Song,
+    position: Int,
+    songs: List<Song>,
+    modifier: Modifier = Modifier,
+    showTier: Boolean = false,
+) {
+    Box(modifier) {
+        SongRow(
+            song = song,
+            sourceHint = if (showTier) "YouTube" else null,
+            artistSubtitleClickable = SEARCH_RESULT_ARTIST_SUBTITLE_CLICKABLE,
+            onClick = {
+                val attr = VelvetApp.eventRecorderOrNull()?.recordSearchResultClicked(
+                    queryId = vm.activeQueryId ?: "search",
+                    rawQuery = vm.query,
+                    requestId = vm.activeQueryId ?: "search",
+                    position = position,
+                    song = song,
+                    searchSessionId = vm.activeSearchSessionId ?: vm.activeQueryId ?: "search",
+                ) ?: PlaybackAttribution()
+                val playable = songs.ifEmpty { listOf(song) }
+                val ordered = searchShuffledPlaylist(playable, position)
+                PlayerConnection.play(ordered, startIndex = 0, shuffled = true, attribution = attr)
+            },
+        )
+    }
+}
+
+@Composable
 private fun SearchResults(vm: SearchViewModel) {
     val state = rememberLazyListState()
     val nav = LocalNav.current
@@ -1139,9 +1547,6 @@ private fun SearchResults(vm: SearchViewModel) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (vm.filter != SearchFilter.All && last >= vm.items.size - 5) vm.loadMore() }
     }
-    val top = vm.top
-    val isEmptyAll = vm.filter == SearchFilter.All && top != null &&
-        top.songs.isEmpty() && top.artists.isEmpty() && top.albums.isEmpty() && top.playlists.isEmpty()
 
     LazyColumn(
         state = state,
@@ -1149,26 +1554,9 @@ private fun SearchResults(vm: SearchViewModel) {
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         when {
-            vm.error != null && top == null && vm.items.isEmpty() -> {
+            vm.error != null && vm.items.isEmpty() -> {
                 item(key = "search_err") {
                     ErrorBox(vm.error ?: "") { vm.submit(remember = false) }
-                }
-            }
-            vm.filter == SearchFilter.All && top != null -> {
-                if (isEmptyAll) {
-                    item(key = "search_empty_all") {
-                        EmptyHint(
-                            "No results found in ${langState.summaryLabel}. Try another query or add more listening languages above.",
-                        )
-                    }
-                } else {
-                    topResults(
-                        top = top,
-                        queryText = vm.query,
-                        queryId = vm.activeQueryId,
-                        searchSessionId = vm.activeSearchSessionId,
-                        onMore = vm::selectFilter,
-                    )
                 }
             }
             vm.items.isNotEmpty() -> {
@@ -1188,6 +1576,7 @@ private fun SearchResults(vm: SearchViewModel) {
                                 val songIdx = songList.indexOfFirst { it.id == item.song.id }.coerceAtLeast(0)
                                 SongRow(
                                     song = item.song,
+                                    artistSubtitleClickable = SEARCH_RESULT_ARTIST_SUBTITLE_CLICKABLE,
                                     onClick = {
                                         val attr = VelvetApp.eventRecorderOrNull()?.recordSearchResultClicked(
                                             queryId = qId ?: "search",
@@ -1197,9 +1586,12 @@ private fun SearchResults(vm: SearchViewModel) {
                                             song = item.song,
                                             searchSessionId = sSessId ?: qId ?: "search",
                                         ) ?: PlaybackAttribution()
+                                        val playable = songList.ifEmpty { listOf(item.song) }
+                                        val ordered = searchShuffledPlaylist(playable, songIdx)
                                         PlayerConnection.play(
-                                            songs = songList.ifEmpty { listOf(item.song) },
-                                            startIndex = songIdx,
+                                            songs = ordered,
+                                            startIndex = 0,
+                                            shuffled = true,
                                             attribution = attr,
                                         )
                                     },
@@ -1233,80 +1625,8 @@ private fun SearchResults(vm: SearchViewModel) {
                 }
             }
         }
-        if (vm.loading) {
+        if (vm.loading || vm.paging) {
             item(key = "search_loading") { LoadingBox() }
-        }
-    }
-}
-
-private fun LazyListScope.topResults(
-    top: YouTube.TopResults,
-    queryText: String,
-    queryId: String?,
-    searchSessionId: String?,
-    onMore: (SearchFilter) -> Unit,
-) {
-    if (top.songs.isNotEmpty()) {
-        item(key = "top_songs_hdr") { BrowseSection("Songs", action = "See all") { onMore(SearchFilter.Songs) } }
-        itemsIndexed(top.songs.take(5), key = { _, s -> "top-s-${s.id}" }) { idx, song ->
-            Box(Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement)) {
-                SongRow(
-                    song = song,
-                    onClick = {
-                        val attr = VelvetApp.eventRecorderOrNull()?.recordSearchResultClicked(
-                            queryId = queryId ?: "search",
-                            rawQuery = queryText,
-                            requestId = queryId ?: "search",
-                            position = idx,
-                            song = song,
-                            searchSessionId = searchSessionId ?: queryId ?: "search",
-                        ) ?: PlaybackAttribution()
-                        PlayerConnection.play(top.songs, idx, attribution = attr)
-                    },
-                )
-            }
-        }
-    }
-    if (top.artists.isNotEmpty()) {
-        item(key = "top_artists_hdr") { BrowseSection("Artists", action = "See all") { onMore(SearchFilter.Artists) } }
-        item(key = "top_artists_row") {
-            val nav = LocalNav.current
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(top.artists.take(10), key = { "art-${it.url}" }) { artist ->
-                    ArtistCircle(artist = artist) { nav.open(Route.Artist(artist)) }
-                }
-            }
-        }
-    }
-    if (top.albums.isNotEmpty()) {
-        item(key = "top_albums_hdr") { BrowseSection("Albums", action = "See all") { onMore(SearchFilter.Albums) } }
-        item(key = "top_albums_row") {
-            val nav = LocalNav.current
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(top.albums.take(10), key = { "alb-${it.url}" }) { album ->
-                    AlbumCard(album = album) { nav.open(Route.Album(album)) }
-                }
-            }
-        }
-    }
-    if (top.playlists.isNotEmpty()) {
-        item(key = "top_pl_hdr") { BrowseSection("Playlists", action = "See all") { onMore(SearchFilter.Playlists) } }
-        item(key = "top_pl_row") {
-            val nav = LocalNav.current
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(top.playlists.take(10), key = { "pl-${it.url}" }) { pl ->
-                    AlbumCard(album = pl) { nav.open(Route.Album(pl)) }
-                }
-            }
         }
     }
 }

@@ -216,11 +216,8 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
         val data = library.data.value
         data.downloads.filter { it.id !in finished }.forEach { library.removeDownload(it.id) }
 
-        // Only trust the library to say a file is unwanted if the library itself loaded fine
-        if (library.loadedCleanly) {
-            val known = data.downloads.map { it.id }.toSet() + data.pendingDownloads.map { it.id }
-            files.filter { it.isFile && !it.name.endsWith(".part") && it.name !in known }.forEach { it.delete() }
-        }
+        // A stale .bak recovery may not know about downloads added since that snapshot.
+        deleteUntrackedDownloadFiles(dir, data, library.trustedForFileCleanup)
 
         // downloads interrupted by the app being killed
         data.pendingDownloads.forEach { song ->
@@ -234,7 +231,16 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
-    private companion object {
+    internal companion object {
         const val CHUNK = 1L shl 20
+
+        /** Deletes untracked download files only when the library file itself loaded cleanly. */
+        fun deleteUntrackedDownloadFiles(dir: File, data: LibraryData, trustedForFileCleanup: Boolean) {
+            if (!trustedForFileCleanup) return
+            val known = data.downloads.map { it.id }.toSet() + data.pendingDownloads.map { it.id }
+            dir.listFiles().orEmpty()
+                .filter { it.isFile && !it.name.endsWith(".part") && it.name !in known }
+                .forEach { it.delete() }
+        }
     }
 }

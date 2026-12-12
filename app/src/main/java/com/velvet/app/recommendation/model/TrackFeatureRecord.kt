@@ -75,6 +75,10 @@ data class TrackFeatureRecord(
     val durationMs: Long?,
     val genreIds: Map<String, Double> = emptyMap(),
     val subgenreIds: Map<String, Double> = emptyMap(),
+    /** Controlled devotional forms (bhajan, aarti, mantra, chalisa, kirtan, stotra). */
+    val devotionalFormatIds: Map<String, Double> = emptyMap(),
+    /** Evidence-only deity identities; never defaulted or guessed. */
+    val deityIds: Map<String, Double> = emptyMap(),
     val musicTypes: Map<MusicType, Double> = emptyMap(),
     val moodIds: Map<String, Double> = emptyMap(),
     val languageIds: Map<String, Double> = emptyMap(),
@@ -104,6 +108,8 @@ data class TrackFeatureRecord(
     fun validated(): TrackFeatureRecord = copy(
         genreIds = genreIds.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },
         subgenreIds = subgenreIds.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },
+        devotionalFormatIds = devotionalFormatIds.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },
+        deityIds = deityIds.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },
         musicTypes = musicTypes.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },
         moodIds = moodIds.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },
         languageIds = languageIds.mapValues { (_, v) -> clampUnit(v) }.filterValues { it > 0.0 },

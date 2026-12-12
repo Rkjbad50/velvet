@@ -64,6 +64,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
 
 /** Matte surface with the same hairline used in the bottom dock. */
@@ -320,15 +324,18 @@ fun WavySeekBar(
         animationSpec = VelvetMotion.standardTween(VelvetMotion.Duration.Emphasized),
         label = "seekDotActivePulse",
     )
+    val lifecycleOwner = LocalLifecycleOwner.current
     var phase by remember(songId) { mutableFloatStateOf(0f) }
-    LaunchedEffect(songId, isPlaying) {
+    LaunchedEffect(songId, isPlaying, lifecycleOwner) {
         if (!isPlaying) return@LaunchedEffect
-        var lastNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-            lastNs = nowNs
-            phase = ((phase + dtSec * ((2f * Math.PI.toFloat()) / 1.4f)) % (2f * Math.PI.toFloat()))
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastNs = withFrameNanos { it }
+            while (isActive) {
+                val nowNs = withFrameNanos { it }
+                val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                lastNs = nowNs
+                phase = ((phase + dtSec * ((2f * Math.PI.toFloat()) / 1.4f)) % (2f * Math.PI.toFloat()))
+            }
         }
     }
 

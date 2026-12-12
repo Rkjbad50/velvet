@@ -411,6 +411,9 @@ class F4SoakPrefetchAndStallTest {
         val healthyReport = healthyResult.formatPlainText()
         assertTrue(healthyReport.contains("Queue Ahead: min="))
         assertTrue(healthyReport.contains("FUNNEL AVERAGES"))
+        assertTrue(healthyReport.contains("--- SESSION IDENTITY ---"))
+        assertTrue(healthyReport.contains("Accepted tiers:"))
+        assertTrue(healthyReport.contains("Outside-session identity candidates/rejects:"))
         assertTrue(healthyReport.contains("EMPTY / EXHAUSTED DECISIONS (0)"))
 
         // Second soak scenario: simulate one slow empty-queue stall (> 2s) and an exhausted SafeEmpty decision

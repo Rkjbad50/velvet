@@ -18,6 +18,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
+import com.velvet.app.data.charts.ChartCountries
 
 /** Sound settings: equalizer band levels in millibels, effect strengths 0..1000, loudness gain in millibels. */
 @Serializable
@@ -68,7 +69,7 @@ data class LibraryData(
     val includePrereleases: Boolean = false,
     val autoUpdateCheck: Boolean = true,
     val skipNearDuplicatesInShuffle: Boolean = true,
-    val queueDragReorderEnabled: Boolean = false,
+    val queueDragReorderEnabled: Boolean = true,
     val playedGroupIds: List<String> = emptyList(),
     val listenEvents: List<ListenEvent> = emptyList(),
     val onboardingCompleted: Boolean = false,
@@ -78,10 +79,12 @@ data class LibraryData(
     val shuffleToastShownOnce: Boolean = false,
     val smartShuffleToastShownOnce: Boolean = false,
     val allowMixedLanguagesInAutoplay: Boolean = false,
+    /** Region used by the Home trending chart; defaults to the device country, then IN. */
+    val country: String = ChartCountries.defaultDeviceCountry(),
     val artistLanguageMap: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile> = emptyMap(),
 ) {
     companion object {
-        const val CURRENT_VERSION = 2
+        const val CURRENT_VERSION = 3
     }
 }
 
@@ -96,6 +99,15 @@ sealed interface LoadResult {
     /** Unreadable, with no usable backup. The damaged file was kept as [quarantined]. */
     data class Failed(val quarantined: File?, val reason: String) : LoadResult
 }
+
+/** Cover refs are file names inside covers/, never paths (a restored backup may be crafted). */
+internal fun isValidCoverRef(ref: String?): Boolean {
+    if (ref.isNullOrBlank() || ref == "." || ref == "..") return false
+    if (ref.contains('/') || ref.contains('\\')) return false
+    return File(ref).name == ref
+}
+
+internal fun sanitizeCoverRef(ref: String?): String? = ref.takeIf(::isValidCoverRef)
 
 /**
  * Reads and writes `library.json` safely: a damaged file is never treated as an empty library,
@@ -131,7 +143,7 @@ class LibraryStore(private val dir: File) {
         val tmp = File(dir, "library.json.tmp")
         FileOutputStream(tmp).use { out ->
             out.write(json.encodeToString(LibraryData.serializer(), data).toByteArray())
-            out.fd.sync()
+            out.flush()
         }
         if (!tmp.renameTo(file)) {
             // some filesystems won't rename over an existing file
@@ -145,9 +157,16 @@ class LibraryStore(private val dir: File) {
         migrate(json.decodeFromString<LibraryData>(f.readText()))
     }.getOrNull()
 
-    // version 1 files had no version field (decoded as the default); nothing to convert yet
+    // version 1 files had no version field (decoded as the default); version 3 defaults queue drag handles ON
     private fun migrate(data: LibraryData): LibraryData {
-        var current = if (data.version < LibraryData.CURRENT_VERSION) data.copy(version = LibraryData.CURRENT_VERSION) else data
+        var current = if (data.version < LibraryData.CURRENT_VERSION) {
+            data.copy(
+                version = LibraryData.CURRENT_VERSION,
+                queueDragReorderEnabled = if (data.version < 3) true else data.queueDragReorderEnabled,
+            )
+        } else {
+            data
+        }
         val coversDir = File(dir, "covers")
         val migratedPlaylists = current.playlists.map { p ->
             var pl = p
@@ -185,7 +204,7 @@ class LibraryStore(private val dir: File) {
             // 4. If custom image file does not exist on disk, silently fall back to AUTO
             if (pl.coverMode == CoverMode.CUSTOM_IMAGE) {
                 val fileName = pl.coverRef
-                val file = if (fileName != null) File(coversDir, fileName) else null
+                val file = fileName?.let { ref -> if (isValidCoverRef(ref)) File(coversDir, ref) else null }
                 if (file == null || !file.exists() || file.length() == 0L) {
                     pl = pl.copy(coverMode = CoverMode.AUTO, coverRef = null, customCover = null)
                 }
@@ -225,6 +244,9 @@ class Library(dir: File) {
 
     /** False after a failed load: then nothing may be deleted on the library's word (e.g. downloads). */
     val loadedCleanly: Boolean = loadResult !is LoadResult.Failed
+
+    /** True only when library.json itself loaded; a stale .bak recovery must not authorize file deletion. */
+    val trustedForFileCleanup: Boolean = loadResult is LoadResult.Loaded && !loadResult.fromBackup
 
     private val _data = MutableStateFlow(
         when (loadResult) {
@@ -276,10 +298,12 @@ class Library(dir: File) {
     val coversDir: File = File(dir, "covers").apply { mkdirs() }
 
     fun deleteCoverFile(fileName: String?) {
-        if (!fileName.isNullOrBlank()) {
-            runCatching {
-                val f = File(coversDir, fileName)
-                if (f.exists()) f.delete()
+        fileName?.let { ref ->
+            if (isValidCoverRef(ref)) {
+                runCatching {
+                    val f = File(coversDir, ref)
+                    if (f.exists()) f.delete()
+                }
             }
         }
     }
@@ -315,15 +339,17 @@ class Library(dir: File) {
         val copiedEntries = original.resolvedEntries().map {
             it.copy(entryId = UUID.randomUUID().toString(), addedAt = now())
         }
-        var newCoverRef = original.coverRef
-        if (original.coverMode == CoverMode.CUSTOM_IMAGE && original.coverRef != null) {
-            val origFile = File(coversDir, original.coverRef)
+        val originalRef = if (original.coverMode == CoverMode.CUSTOM_IMAGE) sanitizeCoverRef(original.coverRef) else original.coverRef
+        var newCoverRef = originalRef
+        if (original.coverMode == CoverMode.CUSTOM_IMAGE && originalRef != null) {
+            val origFile = File(coversDir, originalRef)
             if (origFile.exists()) {
                 val copyFileName = "${newId}_${now()}.jpg"
                 origFile.copyTo(File(coversDir, copyFileName), overwrite = true)
                 newCoverRef = copyFileName
             }
         }
+        val invalidCustomCover = original.coverMode == CoverMode.CUSTOM_IMAGE && originalRef == null
         val copy = original.copy(
             id = newId,
             name = newName,
@@ -334,8 +360,13 @@ class Library(dir: File) {
             updatedAt = now(),
             playCount = 0L,
             lastPlayedAt = 0L,
+            coverMode = if (invalidCustomCover) CoverMode.AUTO else original.coverMode,
             coverRef = newCoverRef,
-            customCover = if (original.coverMode == CoverMode.CUSTOM_IMAGE && newCoverRef != null) "file://${File(coversDir, newCoverRef).absolutePath}" else original.customCover,
+            customCover = when {
+                invalidCustomCover -> null
+                original.coverMode == CoverMode.CUSTOM_IMAGE -> newCoverRef?.let { "file://${File(coversDir, it).absolutePath}" }
+                else -> original.customCover
+            },
         )
         update { it.copy(playlists = listOf(copy) + it.playlists) }
         return newId
@@ -351,13 +382,16 @@ class Library(dir: File) {
         if (p.coverMode == CoverMode.CUSTOM_IMAGE && p.coverRef != null && p.coverRef != ref) {
             deleteCoverFile(p.coverRef)
         }
-        val legacy = when (mode) {
-            CoverMode.PRESET -> "preset:$ref"
-            CoverMode.CUSTOM_IMAGE -> ref?.let { "file://${File(coversDir, it).absolutePath}" }
-            CoverMode.TRACK_ART -> ref
+        val needsRef = mode != CoverMode.AUTO
+        val safeRef = if (needsRef) sanitizeCoverRef(ref) else null
+        val safeMode = if (needsRef && safeRef == null) CoverMode.AUTO else mode
+        val legacy = when (safeMode) {
+            CoverMode.PRESET -> "preset:$safeRef"
+            CoverMode.CUSTOM_IMAGE -> safeRef?.let { "file://${File(coversDir, it).absolutePath}" }
+            CoverMode.TRACK_ART -> safeRef
             CoverMode.AUTO -> null
         }
-        p.copy(coverMode = mode, coverRef = ref, customCover = legacy)
+        p.copy(coverMode = safeMode, coverRef = safeRef, customCover = legacy)
     }
 
     fun revertPlaylistCover(id: String) = updatePlaylist(id) { p ->
@@ -475,7 +509,9 @@ class Library(dir: File) {
                 if (item.type == RecentType.LOCAL_PLAYLIST && item.id == id) {
                     val p = updatedPlaylist!!
                     val coverUrl = when (p.coverMode) {
-                        CoverMode.CUSTOM_IMAGE -> p.coverRef?.let { "file://${File(coversDir, it).absolutePath}" }
+                        CoverMode.CUSTOM_IMAGE -> p.coverRef?.let { ref ->
+                            if (isValidCoverRef(ref)) "file://${File(coversDir, ref).absolutePath}" else null
+                        }
                         CoverMode.PRESET -> p.customCover ?: "preset:${p.coverRef}"
                         CoverMode.TRACK_ART -> p.songs.find { it.id == p.coverRef }?.thumb ?: p.songs.firstOrNull()?.thumb
                         CoverMode.AUTO -> p.songs.firstOrNull()?.thumb
@@ -580,6 +616,11 @@ class Library(dir: File) {
 
     fun setMusicLanguages(languages: List<String>) = update { it.copy(musicLanguages = languages) }
 
+    fun setCountry(country: String) = update { current ->
+        val normalized = ChartCountries.normalize(country, fallback = current.country)
+        if (current.country == normalized) current else current.copy(country = normalized)
+    }
+
     fun setAllowMixedLanguagesInAutoplay(enabled: Boolean) = update {
         it.copy(allowMixedLanguagesInAutoplay = enabled)
     }
@@ -652,7 +693,7 @@ class Library(dir: File) {
         val now = now()
         val retentionCutoff = now - (180L * 24 * 60 * 60 * 1000L) // 180 days
         val prunedEvents = (current.listenEvents.filter { it.startedAt >= retentionCutoff } + event)
-            .takeLast(20_000)
+            .takeLast(3_000)
 
         val updatedGroupIds = (listOf(event.songGroupId) + current.playedGroupIds.filter { it != event.songGroupId })
             .take(200)
@@ -725,7 +766,7 @@ class Library(dir: File) {
     companion object {
         private const val MAX_RECENT = 100
         private const val MAX_SEARCHES = 15
-        private const val SAVE_COALESCE_MS = 150L
+        private const val SAVE_COALESCE_MS = 450L
         private const val SAVE_ATTEMPTS = 3
     }
 }

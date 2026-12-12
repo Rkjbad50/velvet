@@ -3,6 +3,7 @@ package com.velvet.app.unit
 import com.velvet.app.data.Song
 import com.velvet.app.data.isSameTrackAs
 import com.velvet.app.playback.PlayerQueueManager
+import com.velvet.app.playback.RepeatMode
 import com.velvet.app.playback.ShuffleMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -184,6 +185,55 @@ class PlayerQueueTest {
         assertTrue(manager.removeItem("current"))
         assertEquals("song_1", manager.current?.id)
         assertEquals("song_0", manager.history.last().id)
+    }
+
+    @Test
+    fun removeCurrentRecordsRemoval_previousSkipsItAndTogglesNeverReintroduce() {
+        val songs = makeSongs(3)
+        val manager = PlayerQueueManager()
+        manager.start(songs, startIndex = 0, shuffled = false)
+        manager.advance()
+
+        val removedSong = songs[1]
+        val removedId = removedSong.id
+        assertEquals(removedId, manager.current?.id)
+
+        assertTrue(manager.removeItem("current"))
+        assertEquals(songs[2].id, manager.current?.id)
+        assertEquals(removedId, manager.history.last().id)
+        assertTrue("Removed current must be recorded", manager.state.isRemoved(removedSong))
+        assertTrue(manager.sourceList.none { it.id == removedId })
+
+        val prevSong = manager.previous(positionMs = 0L)
+        assertEquals("Previous must skip the removed current", songs[0].id, prevSong?.id)
+        assertNotEquals(removedId, prevSong?.id)
+        assertTrue(manager.history.isEmpty())
+        assertTrue(manager.upNext.none { it.song.id == removedId })
+
+        manager.enableShuffle(ShuffleMode.STANDARD)
+        assertTrue(manager.upNext.none { it.song.id == removedId })
+        assertTrue(manager.sourceList.none { it.id == removedId })
+        manager.disableShuffle()
+        assertTrue(manager.upNext.none { it.song.id == removedId })
+
+        manager.setRepeatMode(RepeatMode.ALL)
+        repeat(4) {
+            val next = manager.advance(manual = true)
+            assertNotEquals(removedId, next?.id)
+            assertTrue(manager.upNext.none { it.song.id == removedId })
+        }
+
+        val checkpoint = com.velvet.app.playback.PersistedPlaybackState(
+            song = manager.current!!,
+            history = listOf(removedSong),
+            sourceList = songs,
+            removedSongIds = manager.state.removedSongIds,
+            removedGroupIds = manager.state.removedGroupIds,
+            removedRecordingIds = manager.state.removedRecordingIds,
+        )
+        val restored = PlayerQueueManager()
+        restored.restore(checkpoint)
+        assertTrue(restored.history.none { it.id == removedId })
     }
 
     @Test
@@ -828,5 +878,67 @@ class PlayerQueueTest {
         assertEquals(ShuffleMode.OFF, manager.cycleShuffleMode(allowSmartShuffle = true))
         assertEquals(singleSong.id, manager.current?.id)
         assertTrue(manager.upNext.isEmpty())
+    }
+
+    @Test
+    fun testClearUserQueue_clearsOnlyUserQueueAndPreservesCurrentAndUpNext() {
+        val songs = makeSongs(5)
+        val manager = PlayerQueueManager()
+        manager.start(songs, startIndex = 0, shuffled = false)
+        manager.addToQueue(makeSong("uq_1", "Manual 1"))
+        manager.addToQueue(makeSong("uq_2", "Manual 2"))
+
+        assertEquals(2, manager.userQueue.size)
+        val versionBefore = manager.queueVersion
+
+        val cleared = manager.clearUserQueue()
+        assertTrue(cleared)
+        assertTrue(manager.userQueue.isEmpty())
+        assertEquals("song_0", manager.current?.id)
+        assertEquals(listOf("song_1", "song_2", "song_3", "song_4"), manager.upNext.map { it.song.id })
+        assertEquals(versionBefore + 1, manager.queueVersion)
+
+        // Second call is a no-op returning false and leaves version unchanged
+        assertFalse(manager.clearUserQueue())
+        assertEquals(versionBefore + 1, manager.queueVersion)
+    }
+
+    @Test
+    fun testBatchRemoveItems_removesAcrossSectionsAtomicallyAndIgnoresCurrent() {
+        val songs = makeSongs(5)
+        val manager = PlayerQueueManager()
+        manager.start(songs, startIndex = 0, shuffled = false)
+        manager.addToQueue(makeSong("uq_1", "Manual 1"))
+        manager.addToQueue(makeSong("uq_2", "Manual 2"))
+
+        val qidUser1 = manager.userQueue[0].qid
+        val qidUp2 = manager.upNext[1].qid
+        val qidUp4 = manager.upNext[3].qid
+        val currentQid = manager.state.current!!.qid
+        val versionBefore = manager.queueVersion
+
+        val removed = manager.removeItems(listOf(currentQid, "current", qidUser1, qidUp2, qidUp4))
+        assertEquals(3, removed.size)
+        assertEquals("song_0", manager.current?.id)
+        assertEquals(listOf("uq_2"), manager.userQueue.map { it.song.id })
+        assertEquals(listOf("song_1", "song_3"), manager.upNext.map { it.song.id })
+        assertEquals(versionBefore + 1, manager.queueVersion)
+    }
+
+    @Test
+    fun testBatchMoveToUserQueue_appendsSelectedUpNextItemsInOrder() {
+        val songs = makeSongs(6)
+        val manager = PlayerQueueManager()
+        manager.start(songs, startIndex = 0, shuffled = false)
+        manager.addToQueue(makeSong("uq_0", "Existing Queue"))
+
+        val existingUserQid = manager.userQueue[0].qid
+        val pickA = manager.upNext[1] // song_2
+        val pickB = manager.upNext[3] // song_4
+
+        val moved = manager.moveToUserQueue(listOf(existingUserQid, pickB.qid, pickA.qid))
+        assertEquals(2, moved)
+        assertEquals(listOf("uq_0", "song_2", "song_4"), manager.userQueue.map { it.song.id })
+        assertEquals(listOf("song_1", "song_3", "song_5"), manager.upNext.map { it.song.id })
     }
 }

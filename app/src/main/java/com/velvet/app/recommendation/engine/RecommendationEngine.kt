@@ -66,6 +66,9 @@ class DefaultRecommendationEngine(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RecommendationEngine {
 
+    private val recentSurfacedLock = Any()
+    private val recentSurfacedBuffer = java.util.ArrayDeque<String>(60)
+
     override suspend fun recommend(request: RecommendationRequest): RecommendationResult {
         val startedAt = clock()
         val profile = userProfileRepository.getSnapshot(sessionId = request.radioSessionId)
@@ -78,7 +81,29 @@ class DefaultRecommendationEngine(
             featureRepository = featureRepository,
             artistLanguageMap = request.artistLanguageMap,
         )
-        val effectiveRequest = if (request.sessionVibe != null) request else request.copy(sessionVibe = vibe)
+        val isDeterministicSeeded = request.randomSeed != null
+        val bufferedSurfaced = if (isDeterministicSeeded) {
+            emptySet()
+        } else {
+            synchronized(recentSurfacedLock) { recentSurfacedBuffer.toSet() }
+        }
+        val effectiveSurfaced = bufferedSurfaced + request.recentSurfacedKeys
+        val effectiveSeed = request.randomSeed ?: if (
+            request.mode in setOf(
+                RecommendationMode.AUTOPLAY_REFILL,
+                RecommendationMode.SIMILAR_SONGS,
+                RecommendationMode.SONG_RADIO,
+            )
+        ) {
+            clock() xor System.nanoTime()
+        } else {
+            null
+        }
+        val effectiveRequest = request.copy(
+            sessionVibe = request.sessionVibe ?: vibe,
+            recentSurfacedKeys = effectiveSurfaced,
+            randomSeed = effectiveSeed,
+        )
 
         // F3 Fixed-order gate degradation ladder when verified survivors < 40 (never relaxing language or devotional safety):
         // Step 1: allow near-duplicates of unplayed songs -> Step 2: widen era -> Step 3: widen mood
@@ -136,6 +161,25 @@ class DefaultRecommendationEngine(
             seedFeatures = seamAnchorFeatures,
             userProfile = profile,
         )
+        if (!isDeterministicSeeded && finalTracks.isNotEmpty() && passRequest.mode in setOf(
+                RecommendationMode.AUTOPLAY_REFILL,
+                RecommendationMode.SIMILAR_SONGS,
+                RecommendationMode.SONG_RADIO,
+            )
+        ) {
+            synchronized(recentSurfacedLock) {
+                for (track in finalTracks) {
+                    val ck = com.velvet.app.playback.canonicalKey(track.song.title, track.song.artist)
+                    if (ck.isNotBlank()) {
+                        recentSurfacedBuffer.remove(ck)
+                        recentSurfacedBuffer.addLast(ck)
+                        while (recentSurfacedBuffer.size > 60) {
+                            recentSurfacedBuffer.removeFirst()
+                        }
+                    }
+                }
+            }
+        }
 
         val finishedAt = clock()
         val (totalFunnel, perGeneratorFunnels) = computePassiveFunnelCounts(
@@ -145,6 +189,23 @@ class DefaultRecommendationEngine(
             acceptedTracks = finalTracks,
             request = passRequest,
         )
+        val sessionIdentity = com.velvet.app.diagnostics.SessionIdentitySummary(
+            category = vibe.identity.category ?: "unknown",
+            categoryConfidence = vibe.identity.categoryConfidence,
+            subcategory = vibe.identity.subcategory,
+            format = vibe.identity.format,
+            deities = vibe.identity.deityIds,
+            deityConfidence = vibe.identity.deityConfidence,
+            eraBucket = vibe.identity.eraBucket,
+            locked = vibe.identity.isSessionLocked,
+        )
+        val acceptedTierCounts = countAcceptedTiers(finalTracks)
+        // Count every OUTSIDE-tier candidate: most are rejected by the penalty, but a truly
+        // empty in-identity pool may still accept one. Tier counts show that separately.
+        val outsideCount = ranked.count { it.breakdown.sessionTier == "OUTSIDE" }
+        val sessionRejectReasonCounts = if (outsideCount > 0) {
+            mapOf("outside_session_identity" to outsideCount)
+        } else emptyMap()
         val diagnosticsId = UUID.randomUUID().toString()
         val diagRecord = RecommendationDiagnostics(
             diagnosticsId = diagnosticsId,
@@ -163,6 +224,9 @@ class DefaultRecommendationEngine(
             recordedAtMillis = finishedAt,
             totalFunnel = totalFunnel,
             perGeneratorFunnels = perGeneratorFunnels,
+            sessionIdentity = sessionIdentity,
+            acceptedTierCounts = acceptedTierCounts,
+            sessionRejectReasonCounts = sessionRejectReasonCounts,
         )
         diagnosticsLog.record(diagRecord)
         com.velvet.app.diagnostics.QueueHealthMonitor.recordEngineDiagnostics(
@@ -170,6 +234,9 @@ class DefaultRecommendationEngine(
             seed = primarySeed,
             featureRepository = featureRepository,
             requestedLanguages = request.requestedLanguageIds,
+            sessionIdentity = sessionIdentity,
+            acceptedTierCounts = acceptedTierCounts,
+            sessionRejectReasonCounts = sessionRejectReasonCounts,
         )
 
         val finalSelectedIds = finalTracks.mapTo(HashSet()) { it.song.id }
@@ -395,7 +462,20 @@ class DefaultRecommendationEngine(
     }
 
     override fun invalidateCandidateCache(seedId: String?) {
-        candidatePoolBuilder.invalidateCache()
+        candidatePoolBuilder.invalidateSeed(seedId)
+    }
+
+    /** Counts accepted songs by the session identity tier recorded by the ranker. */
+    private fun countAcceptedTiers(
+        tracks: List<com.velvet.app.recommendation.model.RecommendedTrack>,
+    ): Map<String, Int> {
+        val counts = linkedMapOf<String, Int>()
+        tracks.forEach { track ->
+            val tier = track.reasons.firstOrNull { it.code.startsWith("SESSION_TIER_") }
+                ?.code?.removePrefix("SESSION_TIER_") ?: "UNKNOWN"
+            counts[tier] = (counts[tier] ?: 0) + 1
+        }
+        return counts
     }
 
     /**

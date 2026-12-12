@@ -57,6 +57,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.AlbumRef
+import com.velvet.app.data.AppDisplayLocale
 import com.velvet.app.data.BrowseItem
 import com.velvet.app.data.GenreTileSpec
 import com.velvet.app.data.LanguageLocaleConfig
@@ -66,10 +67,10 @@ import com.velvet.app.data.Song
 import com.velvet.app.data.YouTube
 import com.velvet.app.data.YouTubeMusicInnertube
 import com.velvet.app.data.isOriginalMusicAudio
-import com.velvet.app.data.isPureMusic
 import com.velvet.app.playback.CoverArtResolver
 import com.velvet.app.recommendation.candidates.InstantTrackCatalog
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
+import com.velvet.app.recommendation.identity.ReleaseAudioClassifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -347,8 +348,8 @@ class GenreViewModel : ViewModel() {
                     YouTubeMusicInnertube.searchSongs(
                         query = scopedTrendingQuery,
                         limit = 20,
-                        glOverride = langState.gl,
-                        hlOverride = langState.hl,
+                        glOverride = AppDisplayLocale.gl(),
+                        hlOverride = AppDisplayLocale.hl(),
                     )
                 }.getOrDefault(emptyList())
             }.orEmpty()
@@ -404,8 +405,8 @@ class GenreViewModel : ViewModel() {
                         YouTubeMusicInnertube.searchSongs(
                             query = q,
                             limit = 16,
-                            glOverride = langState.gl,
-                            hlOverride = langState.hl,
+                            glOverride = AppDisplayLocale.gl(),
+                            hlOverride = AppDisplayLocale.hl(),
                         )
                     }.getOrDefault(emptyList())
                 }.orEmpty()
@@ -418,7 +419,7 @@ class GenreViewModel : ViewModel() {
         val chartIds = chartTracks.mapTo(mutableSetOf()) { it.id }
 
         val mergedTrendingRaw = (innertubeTrending + newpipeTrending)
-            .filter { it.isPureMusic() && it.isOriginalMusicAudio() }
+            .filter { ReleaseAudioClassifier.isPureMusicForGeneratedQueue(it) && it.isOriginalMusicAudio() }
             .distinctBy { it.id }
             .sortedWith(
                 compareByDescending<Song> { it.id in chartIds }
@@ -454,7 +455,7 @@ class GenreViewModel : ViewModel() {
 
         val rawRotating = rotatingJobs.awaitAll().flatten() +
             InstantTrackCatalog.snapshot().filter { song ->
-                song.isPureMusic() && song.isOriginalMusicAudio()
+                ReleaseAudioClassifier.isPureMusicForGeneratedQueue(song) && song.isOriginalMusicAudio()
             }
         val langRotating = SearchLanguageFilter.filterSongs(
             songs = rawRotating,
