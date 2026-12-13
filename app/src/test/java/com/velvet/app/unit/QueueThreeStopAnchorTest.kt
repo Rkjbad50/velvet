@@ -48,4 +48,15 @@ class QueueThreeStopAnchorTest {
     @Test fun `initial invoke peek first upward expands`() {
         assertEquals(QueueSettleTarget.Expanded, settle(QueueSettleTarget.Peek, peek, -400f))
     }
+
+    @Test fun `nearestThreeStopAnchor snaps to the closest legal stop`() {
+        assertEquals(QueueSettleTarget.Hidden, QueueScrollPolicy.nearestThreeStopAnchor(0f, peek, expanded))
+        assertEquals(QueueSettleTarget.Hidden, QueueScrollPolicy.nearestThreeStopAnchor(100f, peek, expanded))
+        assertEquals(QueueSettleTarget.Peek, QueueScrollPolicy.nearestThreeStopAnchor(peek, peek, expanded))
+        assertEquals(QueueSettleTarget.Peek, QueueScrollPolicy.nearestThreeStopAnchor(peek - 10f, peek, expanded))
+        assertEquals(QueueSettleTarget.Expanded, QueueScrollPolicy.nearestThreeStopAnchor(expanded, peek, expanded))
+        assertEquals(QueueSettleTarget.Expanded, QueueScrollPolicy.nearestThreeStopAnchor(expanded - 10f, peek, expanded))
+        assertEquals(QueueSettleTarget.Peek, QueueScrollPolicy.nearestThreeStopAnchor((peek + expanded) / 2f - 1f, peek, expanded))
+        assertEquals(QueueSettleTarget.Expanded, QueueScrollPolicy.nearestThreeStopAnchor((peek + expanded) / 2f + 1f, peek, expanded))
+    }
 }

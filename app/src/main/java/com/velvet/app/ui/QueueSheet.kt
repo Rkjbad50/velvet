@@ -1753,7 +1753,22 @@ private fun LazyItemScope.SpotifyQueueRow(
         }
 
         // Foreground sliding row (pure GPU translationX, zero relayout during swipe; soft corners preserved)
-        Row(
+        QueueRowBody(
+            item = item,
+            showCheckbox = showCheckbox,
+            isSelected = isSelected,
+            isDragEnabled = isDragEnabled,
+            isDraggingVisual = isDragging,
+            checkboxContentDescription = "Selected",
+            onToggleSelect = onToggleSelect,
+            onMenuClick = onMenuClick,
+            menuContentDescription = "More options",
+            onHandlePositioned = { coords ->
+                if (coords.isAttached && !isDraggingState) {
+                    onHandleBoundsChanged(item.qid, coords.boundsInWindow(), inUserQueue)
+                }
+            },
+            handleContentDescription = "Drag handle to reorder ${item.song.title}",
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
@@ -1788,122 +1803,144 @@ private fun LazyItemScope.SpotifyQueueRow(
                     }
                 }
                 .padding(start = if (showCheckbox) 8.dp else 18.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 1. Spotify Selection Circle Checkbox
-            if (showCheckbox) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Checkbox,
-                            onClick = onToggleSelect,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isSelected) {
-                        Box(
-                            modifier = Modifier
-                                .size(21.dp)
-                                .clip(CircleShape)
-                                .background(velvetColors.accent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = "Selected",
-                                tint = velvetColors.onAccent,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(21.dp)
-                                .border(1.5.dp, velvetColors.muted.copy(alpha = 0.65f), CircleShape),
+        )
+    }
+}
+
+@Composable
+private fun QueueRowBody(
+    item: QueueItem,
+    showCheckbox: Boolean,
+    isSelected: Boolean,
+    isDragEnabled: Boolean,
+    isDraggingVisual: Boolean,
+    checkboxContentDescription: String?,
+    onToggleSelect: (() -> Unit)?,
+    onMenuClick: (() -> Unit)?,
+    menuContentDescription: String?,
+    onHandlePositioned: ((LayoutCoordinates) -> Unit)?,
+    handleContentDescription: String?,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showCheckbox) {
+            val checkboxModifier = if (onToggleSelect != null) {
+                Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Checkbox, onClick = onToggleSelect)
+            } else {
+                Modifier.size(38.dp)
+            }
+            Box(modifier = checkboxModifier, contentAlignment = Alignment.Center) {
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(21.dp)
+                            .clip(CircleShape)
+                            .background(velvetColors.accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = checkboxContentDescription,
+                            tint = velvetColors.onAccent,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(21.dp)
+                            .border(1.5.dp, velvetColors.muted.copy(alpha = 0.65f), CircleShape),
+                    )
                 }
             }
+        }
 
-            // 2. Crisp 48dp Album Artwork
-            Artwork(item.song.thumb, 48.dp, corner = 6.dp)
+        Artwork(item.song.thumb, 48.dp, corner = 6.dp)
 
-            // 3. Title + Artist (+ Smart Sparkle indicator when smart-recommended)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(
+                text = item.song.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = velvetColors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.isSmartRecommended) {
+                    Icon(
+                        AppIcons.Sparkles,
+                        contentDescription = "Smart Shuffle suggestion",
+                        tint = velvetColors.accent,
+                        modifier = Modifier
+                            .size(12.dp)
+                            .padding(end = 3.dp),
+                    )
+                }
                 Text(
-                    text = item.song.title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = velvetColors.text,
+                    text = item.song.artist,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = velvetColors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (item.isSmartRecommended) {
-                        Icon(
-                            AppIcons.Sparkles,
-                            contentDescription = "Smart Shuffle suggestion",
-                            tint = velvetColors.accent,
-                            modifier = Modifier
-                                .size(12.dp)
-                                .padding(end = 3.dp),
-                        )
-                    }
-                    Text(
-                        text = item.song.artist,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                        color = velvetColors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
+        }
 
-            // 4. Compact 3-dot Menu (for quick Play next / Remove / Add to playlist)
+        val menuModifier = if (onMenuClick != null) {
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(enabled = !isDraggingVisual, onClick = onMenuClick)
+        } else {
+            Modifier.size(36.dp)
+        }
+        Box(modifier = menuModifier, contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = menuContentDescription,
+                tint = velvetColors.muted.copy(alpha = 0.78f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        if (isDragEnabled) {
+            val handleModifier = if (onHandlePositioned != null) {
+                Modifier
+                    .size(width = 44.dp, height = 46.dp)
+                    .onGloballyPositioned { coords -> onHandlePositioned(coords) }
+            } else {
+                Modifier.size(width = 44.dp, height = 46.dp)
+            }
             Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = !isDragging, onClick = onMenuClick),
+                modifier = handleModifier.then(
+                    if (handleContentDescription != null) {
+                        Modifier.semantics { contentDescription = handleContentDescription }
+                    } else {
+                        Modifier
+                    },
+                ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Default.MoreVert,
-                    contentDescription = "More options",
-                    tint = velvetColors.muted.copy(alpha = 0.78f),
-                    modifier = Modifier.size(18.dp),
+                    AppIcons.DragHandle,
+                    contentDescription = null,
+                    tint = if (isDraggingVisual) velvetColors.accent else velvetColors.muted.copy(alpha = 0.85f),
+                    modifier = Modifier.size(22.dp),
                 )
-            }
-
-            // 5. Instant Spotify Drag Handle (`≡`) - 44dp hit target, pointer captured stably by stationary outer wrapper Box
-            if (isDragEnabled) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 46.dp)
-                        .onGloballyPositioned { coords ->
-                            if (coords.isAttached && !isDraggingState) {
-                                onHandleBoundsChanged(item.qid, coords.boundsInWindow(), inUserQueue)
-                            }
-                        }
-                        .semantics { contentDescription = "Drag handle to reorder ${item.song.title}" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        AppIcons.DragHandle,
-                        contentDescription = null,
-                        tint = if (isDragging) velvetColors.accent else velvetColors.muted.copy(alpha = 0.85f),
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
             }
         }
     }
@@ -1953,107 +1990,27 @@ private fun FloatingDraggedQueueRow(
                 color = velvetColors.accent.copy(alpha = if (isActivelyDragging) 0.36f else 0.14f),
             ),
         ) {
-            Row(
+            QueueRowBody(
+                item = item,
+                showCheckbox = showCheckbox,
+                isSelected = isSelected,
+                isDragEnabled = isDragEnabled,
+                isDraggingVisual = isActivelyDragging,
+                checkboxContentDescription = null,
+                onToggleSelect = null,
+                onMenuClick = null,
+                menuContentDescription = null,
+                onHandlePositioned = null,
+                handleContentDescription = null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = if (showCheckbox) 4.dp else 14.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showCheckbox) {
-                    Box(
-                        modifier = Modifier.size(38.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(21.dp)
-                                    .clip(CircleShape)
-                                    .background(velvetColors.accent),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = velvetColors.onAccent,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(21.dp)
-                                    .border(1.5.dp, velvetColors.muted.copy(alpha = 0.65f), CircleShape),
-                            )
-                        }
-                    }
-                }
-
-                Artwork(item.song.thumb, 48.dp, corner = 6.dp)
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                ) {
-                    Text(
-                        text = item.song.title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = velvetColors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (item.isSmartRecommended) {
-                            Icon(
-                                AppIcons.Sparkles,
-                                contentDescription = null,
-                                tint = velvetColors.accent,
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .padding(end = 3.dp),
-                            )
-                        }
-                        Text(
-                            text = item.song.artist,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                            color = velvetColors.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier.size(36.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Default.MoreVert,
-                        contentDescription = null,
-                        tint = velvetColors.muted.copy(alpha = 0.78f),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-
-                if (isDragEnabled) {
-                    Box(
-                        modifier = Modifier.size(width = 44.dp, height = 46.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            AppIcons.DragHandle,
-                            contentDescription = null,
-                            tint = velvetColors.accent,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
+                    .padding(
+                        start = if (showCheckbox) 4.dp else 14.dp,
+                        end = 2.dp,
+                        top = 7.dp,
+                        bottom = 7.dp,
+                    ),
+            )
         }
     }
 }
