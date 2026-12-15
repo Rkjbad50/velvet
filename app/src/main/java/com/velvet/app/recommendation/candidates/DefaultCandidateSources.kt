@@ -38,14 +38,37 @@ class SeedRelatedCandidateSource(
             val primaryUnexcludedCount = primaryRaw.count { it.id !in excludedIds }
             // Expand across secondary chained session seeds in parallel only when primary radio is sparse
             val secondaryThreshold = if (request.request.mode == RecommendationMode.ARTIST_RADIO) 10 else 20
-            val secondarySongs = if (seeds.size > 1 && primaryUnexcludedCount < secondaryThreshold) {
+            val secondarySeedSongs = if (seeds.size > 1 && primaryUnexcludedCount < secondaryThreshold) {
                 coroutineScope {
-                    seeds.drop(1).take(2).map { s -> async { relatedProvider(s) } }.awaitAll().flatten()
+                    seeds.drop(1).take(2).map { s -> s to async { relatedProvider(s) } }
+                        .map { (s, deferred) -> s to deferred.await() }
                 }
             } else {
                 emptyList()
             }
-            val merged = (primaryRaw + secondarySongs).distinctBy { it.id }
+            val merged = if (secondarySeedSongs.isNotEmpty() && request.request.mode != RecommendationMode.ARTIST_RADIO) {
+                val byId = LinkedHashMap<String, Song>()
+                primaryRaw.forEach { byId.putIfAbsent(it.id, it) }
+                secondarySeedSongs.forEach { (_, list) -> list.forEach { byId.putIfAbsent(it.id, it) } }
+                val seedPages = LinkedHashMap<String, List<String>>()
+                val weights = LinkedHashMap<String, Double>()
+                seedPages[primarySeed.id] = primaryRaw.map { it.id }
+                weights[primarySeed.id] = 1.0
+                secondarySeedSongs.forEachIndexed { idx, (seedSong, list) ->
+                    if (list.isNotEmpty()) {
+                        seedPages[seedSong.id] = list.map { it.id }
+                        weights[seedSong.id] = (0.5 - idx * 0.2).coerceAtLeast(0.1)
+                    }
+                }
+                val fusedIds = com.velvet.app.recommendation.graph.MultiSeedRadio.merge(
+                    seedPages = seedPages,
+                    weights = weights,
+                    limit = request.maxCandidates,
+                )
+                fusedIds.mapNotNull { byId[it] }
+            } else {
+                (primaryRaw + secondarySeedSongs.flatMap { it.second }).distinctBy { it.id }
+            }
             val (freshFirst, alreadyExcluded) = merged.partition { it.id !in excludedIds }
             val raw = (freshFirst + alreadyExcluded).take(request.maxCandidates)
             val wrapped = raw.mapIndexed { idx, song ->

@@ -120,6 +120,7 @@ import com.velvet.app.recommendation.model.PlaybackAttribution
 import com.velvet.app.search.SearchEntityKind
 import com.velvet.app.search.SearchIndex
 import com.velvet.app.search.SearchOrderingPolicy
+import com.velvet.app.search.SearchPageCache
 import com.velvet.app.search.SearchSectionKind
 import com.velvet.app.search.SearchSource
 import com.velvet.app.search.SearchTasteContext
@@ -273,6 +274,28 @@ class SearchViewModel : ViewModel() {
         private set
 
     private val unifiedEngine = UnifiedSearchEngine()
+    private val unifiedPageCache = SearchPageCache<UnifiedSearchResponse>(60)
+    private val songsPageCache = SearchPageCache<BrowseItem>(80)
+    private val artistsPageCache = SearchPageCache<BrowseItem>(80)
+    private val albumsPageCache = SearchPageCache<BrowseItem>(80)
+    private val playlistsPageCache = SearchPageCache<BrowseItem>(80)
+
+    private fun pageCacheFor(filter: SearchFilter): SearchPageCache<BrowseItem>? = when (filter) {
+        SearchFilter.Songs -> songsPageCache
+        SearchFilter.Artists -> artistsPageCache
+        SearchFilter.Albums -> albumsPageCache
+        SearchFilter.Playlists -> playlistsPageCache
+        SearchFilter.All -> null
+    }
+
+    private fun invalidatePerTypeSearchCaches() {
+        unifiedPageCache.invalidate()
+        songsPageCache.invalidate()
+        artistsPageCache.invalidate()
+        albumsPageCache.invalidate()
+        playlistsPageCache.invalidate()
+        YouTubeMusicInnertube.clearAllSearchCaches()
+    }
     private var pager: YouTube.Search? = null
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
@@ -299,6 +322,7 @@ class SearchViewModel : ViewModel() {
                 lastAppliedLanguageKey = state.key
                 loadGenreTileArtwork(state, LanguageLocaleConfig.genreCatalogFor(state))
                 if (changed) {
+                    invalidatePerTypeSearchCaches()
                     suggestions = emptyList()
                     if (showingResults && query.isNotBlank()) {
                         submit(searchQuery = query, remember = false, resetFilter = false)
@@ -471,6 +495,11 @@ class SearchViewModel : ViewModel() {
         searchJob = viewModelScope.launch {
             try {
                 if (filter == SearchFilter.All) {
+                    unifiedPageCache.get(q, null)?.firstOrNull()?.let { cachedUnified ->
+                        unified = cachedUnified
+                        loading = false
+                        return@launch
+                    }
                     // Progressive SearchFilter.All: show Stage 1 immediately while related/collateral
                     // shelves enrich concurrently in the background.
                     val taste = withContext(Dispatchers.IO) { buildSearchTasteContext() }
@@ -481,6 +510,7 @@ class SearchViewModel : ViewModel() {
                             // Latest-query-wins: drop obsolete results if query/filter/order changed.
                             if (requestSeq != searchRequestSeq || query != requestQuery || filter != requestFilter) return@collect
                             unified = response
+                            unifiedPageCache.put(q, null, listOf(response))
                             loading = false
                             if (!impressionsRecorded) {
                                 val impressionCandidates = response.allEntities.mapNotNull { it.song }.take(8)
@@ -504,7 +534,8 @@ class SearchViewModel : ViewModel() {
                 } else {
                     val search = YouTube.Search(q, filter.ytFilter!!, languageState = langState)
                     pager = search
-                    val loadedItems = withContext(Dispatchers.IO) {
+                    val tabCache = pageCacheFor(requestFilter)
+                    val loadedItems = tabCache?.get(q, null) ?: withContext(Dispatchers.IO) {
                         if (requestFilter == SearchFilter.Songs) {
                             rankSongSearchPage(
                                 rawItems = search.loadNextRelaxed(),
@@ -515,7 +546,7 @@ class SearchViewModel : ViewModel() {
                         } else {
                             search.loadNext()
                         }
-                    }
+                    }.also { fresh -> tabCache?.put(q, null, fresh) }
                     // Latest-query-wins: drop obsolete results if query/filter/order changed.
                     if (requestSeq != searchRequestSeq || query != requestQuery || filter != requestFilter) return@launch
                     items = loadedItems

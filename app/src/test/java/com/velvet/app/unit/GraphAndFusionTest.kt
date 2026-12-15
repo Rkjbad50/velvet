@@ -3,19 +3,27 @@ package com.velvet.app.unit
 import com.grack.nanojson.JsonParser
 import com.velvet.app.data.Song
 import com.velvet.app.data.YouTubeMusicInnertube
+import com.velvet.app.data.YtRadioPager
+import com.velvet.app.data.readAutomixBootstrap
+import com.velvet.app.data.readSimilarArtists
 import com.velvet.app.playback.QueueManager
 import com.velvet.app.ranking.ReciprocalRankFusion
+import com.velvet.app.recommendation.engine.EndlessPlaybackController
 import com.velvet.app.recommendation.graph.CoPlayGraph
 import com.velvet.app.recommendation.graph.DiversitySequencer
 import com.velvet.app.recommendation.graph.GraphEdge
 import com.velvet.app.recommendation.graph.GraphRadioEngine
+import com.velvet.app.recommendation.graph.MultiSeedRadio
 import com.velvet.app.recommendation.graph.RadioSeed
+import com.velvet.app.recommendation.graph.RadioSeedTokens
 import com.velvet.app.recommendation.graph.SequenceItem
 import com.velvet.app.search.FusionDoc
 import com.velvet.app.search.SearchFusionRanker
 import com.velvet.app.search.SearchIntent
+import com.velvet.app.search.SearchPageCache
 import com.velvet.app.search.SearchTextModel
 import com.velvet.app.search.TextField
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -426,5 +434,142 @@ class GraphAndFusionTest {
         val root = JsonParser.`object`().from(raw)
         val page = YouTubeMusicInnertube.parseNextRadioPageJson(root, excludeVideoId = "BddP6PYo2gs")
         assertEquals("RDAMPLOLAK5uy_test", page.automixPlaylistId)
+    }
+
+    @Test
+    fun radioBootstrapAndPagerPreserveServerStateAcrossPages() {
+        val raw = """
+        {
+          "contents": {
+            "singleColumnMusicWatchNextResultsRenderer": {
+              "tabbedRenderer": {
+                "watchNextTabbedResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "title": "Up next",
+                      "content": {
+                        "musicQueueRenderer": {
+                          "content": {
+                            "playlistPanelRenderer": {
+                              "playlistId": "RDAMVM_srv",
+                              "params": "wAEB",
+                              "playlistSetVideoId": "SET123",
+                              "continuations": [{
+                                "nextRadioContinuationData": { "continuation": "CONT_NEXT_1" }
+                              }],
+                              "contents": [{
+                                "automixPreviewVideoRenderer": {
+                                  "content": {
+                                    "automixPlaylistVideoRenderer": {
+                                      "navigationEndpoint": {
+                                        "watchPlaylistEndpoint": {
+                                          "playlistId": "RDAMVM_auto",
+                                          "params": "pAuto"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+          }
+        }
+        """.trimIndent()
+        val root = JsonParser.`object`().from(raw)
+        val bootstrap = root.readAutomixBootstrap()
+        assertEquals("RDAMVM_auto", bootstrap?.playlistId)
+        assertEquals("pAuto", bootstrap?.params)
+
+        val pager = YtRadioPager("BddP6PYo2gs")
+        assertTrue(pager.onResponse(root))
+        assertEquals("RDAMVM_srv", pager.playlistId)
+        assertEquals("wAEB", pager.params)
+        assertEquals("SET123", pager.playlistSetVideoId)
+        assertEquals("CONT_NEXT_1", pager.continuation)
+        assertTrue(pager.hasMore)
+    }
+
+    @Test
+    fun multiSeedRadioAndTokensFuseAgreedTracksFirst() {
+        assertTrue(RadioSeedTokens.isRadioId(RadioSeedTokens.song("abc")))
+        assertTrue(RadioSeedTokens.isRadioId(RadioSeedTokens.replayMix("abc")))
+        assertTrue(RadioSeedTokens.isRadioId(RadioSeedTokens.genre("pop")))
+        assertTrue(RadioSeedTokens.isRadioId(RadioSeedTokens.artist("UC123")))
+
+        val merged = MultiSeedRadio.merge(
+            seedPages = mapOf(
+                "s1" to listOf("x1", "shared", "x2"),
+                "s2" to listOf("y1", "shared", "y2"),
+            ),
+            weights = mapOf("s1" to 1.0, "s2" to 0.5),
+        )
+        assertEquals("shared", merged.first())
+        assertTrue(!merged.contains("s1") && !merged.contains("s2"))
+    }
+
+    @Test
+    fun endlessPlaybackControllerRespectsSuppressionAndEligibility() = runBlocking {
+        val appended = mutableListOf<String>()
+        val controller = EndlessPlaybackController(
+            fetchRecommendations = { _, _ -> listOf("played1", "ok1", "bad1", "ok2", "ok1") },
+            isEligible = { it.startsWith("ok") },
+            append = { appended.addAll(it) },
+        )
+        controller.suppressed = true
+        controller.onQueueCompleted(listOf("q1"), setOf("played1"))
+        assertTrue(appended.isEmpty())
+
+        controller.suppressed = false
+        controller.onQueueCompleted(listOf("q1"), setOf("played1"))
+        assertEquals(listOf("ok1", "ok2"), appended)
+    }
+
+    @Test
+    fun searchPageCacheKeysByNormalizedQueryAndTokenAndInvalidates() {
+        val cache = SearchPageCache<String>(maxEntries = 10)
+        cache.put("  Kesariya ", null, listOf("p1"))
+        cache.put("kesariya", "CONT1", listOf("p2"))
+        assertEquals(listOf("p1"), cache.get("kesariya", null))
+        assertEquals(listOf("p2"), cache.get("KESARIYA", "CONT1"))
+        cache.invalidate()
+        assertEquals(null, cache.get("kesariya", null))
+    }
+
+    @Test
+    fun readSimilarArtistsExtractsChannelIdsFromCarousel() {
+        val raw = """
+        {
+          "contents": {
+            "sectionListRenderer": {
+              "contents": [{
+                "musicCarouselShelfRenderer": {
+                  "header": {
+                    "musicCarouselShelfBasicHeaderRenderer": {
+                      "title": { "runs": [{ "text": "Similar artists" }] }
+                    }
+                  },
+                  "contents": [{
+                    "musicTwoRowItemRenderer": {
+                      "navigationEndpoint": {
+                        "browseEndpoint": { "browseId": "UCartist123" }
+                      }
+                    }
+                  }]
+                }
+              }]
+            }
+          }
+        }
+        """.trimIndent()
+        val root = JsonParser.`object`().from(raw)
+        assertEquals(listOf("UCartist123"), root.readSimilarArtists())
     }
 }

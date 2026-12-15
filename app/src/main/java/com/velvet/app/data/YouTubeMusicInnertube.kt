@@ -195,6 +195,7 @@ object YouTubeMusicInnertube {
     )
 
     private val nextFetchStats = java.util.concurrent.ConcurrentHashMap<String, NextRadioFetchStats>()
+    private val radioPagers = BoundedCache<String, YtRadioPager>(64)
 
     fun peekNextStats(videoId: String): NextRadioFetchStats? = nextFetchStats[videoId]
 
@@ -227,12 +228,16 @@ object YouTubeMusicInnertube {
             }
         }
         if (!continuationToken.isNullOrBlank()) {
-            val contBody = JsonObject().apply {
-                put("context", webRemixContext())
-                put("continuation", continuationToken)
-                put("isAudioOnly", true)
-            }
+            val pagerKey = "$videoId|$relaxed"
+            val pager = radioPagers[pagerKey]
+            val contBody = pager?.continuationBody(webRemixContext(), overrideToken = continuationToken)
+                ?: JsonObject().apply {
+                    put("context", webRemixContext())
+                    put("continuation", continuationToken)
+                    put("isAudioOnly", true)
+                }
             val contRoot = postJson(YTM_NEXT_URL, contBody) ?: return NextRadioPage(emptyList())
+            pager?.onResponse(contRoot)
             val page = parseContinuationRadioPageJson(contRoot, excludeVideoId = videoId, relaxed = relaxed)
             val prevPages = nextFetchStats[videoId]?.pagesFetched ?: 1
             nextFetchStats[videoId] = NextRadioFetchStats(
@@ -246,45 +251,40 @@ object YouTubeMusicInnertube {
             }
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "InnertubeNext",
-                "Continuation rootKeys=${contRoot.keys.joinToString(",")} songs=${page.songs.size} hasNext=${!page.continuationToken.isNullOrBlank()}",
+                "Continuation rootKeys=${contRoot.keys.joinToString(",")} songs=${page.songs.size} hasNext=${!page.continuationToken.isNullOrBlank()} setId=${pager?.playlistSetVideoId.orEmpty()}",
             )
             return page
         }
 
-        val body = JsonObject().apply {
-            put("context", webRemixContext())
-            put("videoId", videoId)
-            put("playlistId", "RDAMVM$videoId")
-            put("isAudioOnly", true)
-            put("enablePersistentPlaylistPanel", true)
-        }
-        val root = postJson(YTM_NEXT_URL, body) ?: return NextRadioPage(emptyList())
-        val firstPage = parseNextRadioPageJson(root, excludeVideoId = videoId, relaxed = relaxed)
-        nextFetchStats[videoId] = NextRadioFetchStats(
-            videoId = videoId,
-            pagesFetched = 1,
-            hasNext = !firstPage.continuationToken.isNullOrBlank(),
-            lastParsedCount = firstPage.songs.size,
-        )
-        com.velvet.app.diagnostics.DiagnosticsLogger.i(
-            "InnertubeNext",
-            "Initial rootKeys=${root.keys.joinToString(",")} songs=${firstPage.songs.size} hasNext=${!firstPage.continuationToken.isNullOrBlank()}",
-        )
+        val pagerKey = "$videoId|$relaxed"
+        val pager = YtRadioPager(videoId)
+        val firstRoot = postJson(YTM_NEXT_URL, pager.firstBody(webRemixContext()))
+            ?: return NextRadioPage(emptyList())
+        pager.onResponse(firstRoot)
+        val firstPage = parseNextRadioPageJson(firstRoot, excludeVideoId = videoId, relaxed = relaxed)
 
-        val afterAutomix = if (firstPage.songs.size < 8 && !firstPage.automixPlaylistId.isNullOrBlank()) {
-            val automixBody = JsonObject().apply {
-                put("context", webRemixContext())
-                put("videoId", firstPage.automixVideoId ?: videoId)
-                put("playlistId", firstPage.automixPlaylistId)
-                put("isAudioOnly", true)
-                put("enablePersistentPlaylistPanel", true)
-            }
-            val automixRoot = postJson(YTM_NEXT_URL, automixBody)
-            if (automixRoot != null) {
-                val automixPage = parseNextRadioPageJson(automixRoot, excludeVideoId = videoId, relaxed = relaxed)
+        val resolvedRadioPage = if (pager.playlistId != null) {
+            val resolvedRoot = postJson(YTM_NEXT_URL, pager.resolvedBody(webRemixContext()))
+            if (resolvedRoot != null) {
+                pager.onResponse(resolvedRoot)
+                val secondPage = parseNextRadioPageJson(resolvedRoot, excludeVideoId = videoId, relaxed = relaxed)
                 firstPage.copy(
-                    songs = (firstPage.songs + automixPage.songs).distinctBy { it.id },
-                    continuationToken = firstPage.continuationToken ?: automixPage.continuationToken,
+                    songs = (firstPage.songs + secondPage.songs).distinctBy { it.id },
+                    continuationToken = secondPage.continuationToken ?: pager.continuation ?: firstPage.continuationToken,
+                    relatedBrowseId = secondPage.relatedBrowseId ?: firstPage.relatedBrowseId,
+                )
+            } else {
+                firstPage
+            }
+        } else if (firstPage.songs.size < 8) {
+            val fallbackRoot = postJson(YTM_NEXT_URL, pager.fallbackBody(webRemixContext()))
+            if (fallbackRoot != null) {
+                pager.onResponse(fallbackRoot)
+                val fallbackPage = parseNextRadioPageJson(fallbackRoot, excludeVideoId = videoId, relaxed = relaxed)
+                firstPage.copy(
+                    songs = (firstPage.songs + fallbackPage.songs).distinctBy { it.id },
+                    continuationToken = fallbackPage.continuationToken ?: pager.continuation ?: firstPage.continuationToken,
+                    relatedBrowseId = fallbackPage.relatedBrowseId ?: firstPage.relatedBrowseId,
                 )
             } else {
                 firstPage
@@ -292,20 +292,32 @@ object YouTubeMusicInnertube {
         } else {
             firstPage
         }
+        radioPagers[pagerKey] = pager
 
-        val resolvedPage = if (afterAutomix.songs.size >= 8 || afterAutomix.relatedBrowseId.isNullOrBlank()) {
-            afterAutomix
+        nextFetchStats[videoId] = NextRadioFetchStats(
+            videoId = videoId,
+            pagesFetched = 1,
+            hasNext = !resolvedRadioPage.continuationToken.isNullOrBlank(),
+            lastParsedCount = resolvedRadioPage.songs.size,
+        )
+        com.velvet.app.diagnostics.DiagnosticsLogger.i(
+            "InnertubeNext",
+            "Initial playlistId=${pager.playlistId.orEmpty()} setId=${pager.playlistSetVideoId.orEmpty()} songs=${resolvedRadioPage.songs.size} hasNext=${!resolvedRadioPage.continuationToken.isNullOrBlank()}",
+        )
+
+        val resolvedPage = if (resolvedRadioPage.songs.size >= 8 || resolvedRadioPage.relatedBrowseId.isNullOrBlank()) {
+            resolvedRadioPage
         } else {
             // Pull "Related" tab shelf if RDAMVM/automix panel was short
             val browseBody = JsonObject().apply {
                 put("context", webRemixContext())
-                put("browseId", afterAutomix.relatedBrowseId)
+                put("browseId", resolvedRadioPage.relatedBrowseId)
             }
             val browseRoot = postJson(YTM_BROWSE_URL, browseBody)
             val relatedSongs = if (browseRoot != null) {
                 parseSearchOrBrowseSongsJson(browseRoot, relaxed).filter { it.id != videoId }
             } else emptyList()
-            afterAutomix.copy(songs = (afterAutomix.songs + relatedSongs).distinctBy { it.id })
+            resolvedRadioPage.copy(songs = (resolvedRadioPage.songs + relatedSongs).distinctBy { it.id })
         }
         if (resolvedPage.songs.isNotEmpty()) {
             radioPageCache[cacheKey] = CachedRadioPage(resolvedPage, System.currentTimeMillis())
@@ -316,6 +328,27 @@ object YouTubeMusicInnertube {
     /** Search-mode related songs: no purity/cover/type gate, so the full live shelf can be shown. */
     fun fetchRelatedLoose(videoId: String, limit: Int = 30): List<Song> =
         fetchNextRadioPage(videoId, relaxed = true).songs.distinctBy { it.id }.take(limit)
+
+    /**
+     * Fetches "Similar artists" channel IDs (`UC...`) from the track's Related browse tab (R6).
+     * Adapted from ViMusic's `RelatedPage` (GPL-3).
+     */
+    fun fetchSimilarArtistsForSong(videoId: String, limit: Int = 12): List<String> {
+        if (!isValidVideoId(videoId)) return emptyList()
+        val page = fetchNextRadioPage(videoId, relaxed = true)
+        val browseId = page.relatedBrowseId ?: return emptyList()
+        val browseBody = JsonObject().apply {
+            put("context", webRemixContext())
+            put("browseId", browseId)
+        }
+        val browseRoot = postJson(YTM_BROWSE_URL, browseBody) ?: return emptyList()
+        return browseRoot.readSimilarArtists(limit)
+    }
+
+    fun clearAllSearchCaches() {
+        searchAllCache.clear()
+        searchSongsCache.clear()
+    }
 
     /**
      * Direct YT Music Songs search with explicit gl/hl localization support.
