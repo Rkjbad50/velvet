@@ -188,6 +188,8 @@ class UnifiedSearchEngine(
         val artistEntities: List<SearchEntity>,
         val collectionEntities: List<SearchEntity>,
         val topEntity: SearchEntity?,
+        /** Provider position per entity key, captured before anything is re-sorted. */
+        val providerOrder: Map<String, Int> = emptyMap(),
     )
 
     private fun StageOneBundle.safeSongs(songs: List<Song>, query: String, source: SearchSource): List<SearchEntity> =
@@ -242,9 +244,35 @@ class UnifiedSearchEngine(
                 safeMapAlbums(fallback.albums, query, SearchSource.YOUTUBE) +
                 safeMapAlbums(fallback.playlists, query, SearchSource.YOUTUBE),
         ).toList()
-        val topEntity = SearchIndex.rank(songEntities, query, tasteContext = tasteContext).firstOrNull()
-            ?: SearchIndex.rank(collectionEntities + artistEntities, query, tasteContext = tasteContext).firstOrNull()
-        return StageOneBundle(songEntities, artistEntities, collectionEntities, topEntity)
+        // YouTube's own result position is the strongest relevance signal a client without training
+        // data has. Capture it here, before any re-sorting.
+        val providerOrder = songEntities
+            .mapIndexed { index, entity -> entity.key to index + 1 }
+            .toMap()
+
+        val intent = SearchIndexFusionBridge.guessIntent(
+            query,
+            artistEntities + collectionEntities + songEntities,
+        )
+        val topEntity = when (intent) {
+            SearchIntent.ARTIST ->
+                SearchIndex.rank(artistEntities, query, tasteContext = tasteContext).firstOrNull()
+            SearchIntent.ALBUM ->
+                SearchIndex.rank(collectionEntities, query, tasteContext = tasteContext).firstOrNull()
+            else ->
+                SearchIndex.rank(
+                    songEntities,
+                    query,
+                    tasteContext = tasteContext,
+                    providerOrder = providerOrder,
+                ).firstOrNull()
+        } ?: SearchIndex.rank(
+            songEntities + artistEntities + collectionEntities,
+            query,
+            tasteContext = tasteContext,
+        ).firstOrNull()
+
+        return StageOneBundle(songEntities, artistEntities, collectionEntities, topEntity, providerOrder)
     }
 
     private fun buildResponse(
@@ -284,7 +312,12 @@ class UnifiedSearchEngine(
             )
         }
 
-        val rankedSongs = SearchIndex.rank(stage1.songEntities, query, tasteContext = tasteContext)
+        val rankedSongs = SearchIndex.rank(
+            stage1.songEntities,
+            query,
+            tasteContext = tasteContext,
+            providerOrder = stage1.providerOrder,
+        )
         val rankedRelated = if (relatedEntities.isEmpty()) {
             emptyList()
         } else {

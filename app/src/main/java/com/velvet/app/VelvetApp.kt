@@ -68,6 +68,63 @@ class VelvetApp : Application(), ImageLoaderFactory {
         com.velvet.app.recommendation.candidates.LibraryIndex(trackFeatureRepository)
     }
 
+    /** Learned similarity graph. See recommendation/graph/CoPlayGraph.kt. */
+    val coPlayGraph: com.velvet.app.recommendation.graph.CoPlayGraph by lazy {
+        com.velvet.app.recommendation.graph.CoPlayGraph()
+    }
+
+    private val coPlayGraphScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val coPlayGraphJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val coPlayGraphMutations = java.util.concurrent.atomic.AtomicInteger(0)
+    private val graphFile get() = java.io.File(filesDir, "co_play_graph.json")
+
+    private val coPlayGraphSerializer =
+        kotlinx.serialization.builtins.ListSerializer(com.velvet.app.recommendation.graph.GraphEdge.serializer())
+
+    fun loadCoPlayGraph() {
+        runCatching {
+            if (!graphFile.exists()) return
+            val edges = coPlayGraphJson.decodeFromString(coPlayGraphSerializer, graphFile.readText())
+            coPlayGraph.import(edges)
+        }
+    }
+
+    fun saveCoPlayGraph() {
+        runCatching {
+            val tmp = java.io.File(filesDir, "co_play_graph.json.tmp")
+            tmp.writeText(coPlayGraphJson.encodeToString(coPlayGraphSerializer, coPlayGraph.export()))
+            if (!tmp.renameTo(graphFile)) {
+                tmp.copyTo(graphFile, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    fun saveCoPlayGraphAsync() {
+        coPlayGraphScope.launch { saveCoPlayGraph() }
+    }
+
+    private fun maybeSaveCoPlayGraphAsync() {
+        if (coPlayGraphMutations.incrementAndGet() % 50 == 0) {
+            saveCoPlayGraphAsync()
+        }
+    }
+
+    private fun wireCoPlayLearning(queueManager: com.velvet.app.playback.PlayerQueueManager) {
+        queueManager.lastKnownPositionProvider = {
+            com.velvet.app.ui.PlayerConnection.currentPositionMs()
+        }
+        queueManager.onTrackTransition = { fromId, toId, playedMs, durationMs ->
+            coPlayGraph.recordPlayback(
+                fromId = fromId,
+                toId = toId,
+                completionRatio = if (durationMs > 0L) playedMs.toDouble() / durationMs else 0.0,
+                skipped = playedMs < 30_000L,
+            )
+            maybeSaveCoPlayGraphAsync()
+        }
+    }
+
     val recommendationEngine: com.velvet.app.recommendation.engine.DefaultRecommendationEngine by lazy {
         // Fast native YT Music InnerTube first (~200-350ms), bounded NewPipe supplement only when sparse.
         val searchSongsProvider: suspend (String) -> List<com.velvet.app.data.Song> = { query ->
@@ -100,7 +157,17 @@ class VelvetApp : Application(), ImageLoaderFactory {
                             minRawCandidates = 24,
                             maxContinuationPages = 1,
                         )
-                    }.getOrDefault(emptyList())
+                    }.getOrDefault(emptyList()).also { related ->
+                        // Every YouTube Music radio panel is a free "these belong together" label.
+                        // Record the panel the extractor already returned, in its own order.
+                        if (related.isNotEmpty()) {
+                            coPlayGraph.recordRadioPanel(
+                                seedId = seed.id,
+                                orderedTargets = related.map { it.id },
+                            )
+                            maybeSaveCoPlayGraphAsync()
+                        }
+                    }
                 },
             ),
             com.velvet.app.recommendation.candidates.SameReleaseCandidateSource(
@@ -257,6 +324,7 @@ class VelvetApp : Application(), ImageLoaderFactory {
         backups = Backups(this, library)
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            loadCoPlayGraph()
             if (library.loadedCleanly) {
                 runCatching {
                     recommendationEventRepo.migrateLegacyListenEventsIfNeeded(library.data.value.listenEvents)
@@ -318,6 +386,7 @@ class VelvetApp : Application(), ImageLoaderFactory {
             }
         }
 
+        wireCoPlayLearning(com.velvet.app.ui.PlayerConnection.queueManager)
         if (library.data.value.autoUpdateCheck) {
             com.velvet.app.data.UpdateCheckJobService.schedule(this)
         }
@@ -376,5 +445,9 @@ class VelvetApp : Application(), ImageLoaderFactory {
 
         fun homeRecommendationComposerOrNull(): com.velvet.app.recommendation.home.HomeRecommendationComposer? =
             if (::instance.isInitialized) runCatching { instance.homeRecommendationComposer }.getOrNull() else null
+
+        fun saveCoPlayGraphOrNull() {
+            if (::instance.isInitialized) runCatching { instance.saveCoPlayGraphAsync() }
+        }
     }
 }

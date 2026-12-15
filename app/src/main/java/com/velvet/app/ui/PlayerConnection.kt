@@ -521,6 +521,8 @@ object PlayerConnection {
         ensureConnected()
     }
 
+    fun currentPositionMs(): Long = (controller?.currentPosition ?: savedInitialPositionMs).coerceAtLeast(0L)
+
     fun disconnect() {
         started = false
         reconnectJob?.cancel()
@@ -528,6 +530,7 @@ object PlayerConnection {
         nextTapCoalescer.cancel()
         checkpointScheduler.flushNow()
         checkpointScheduler.stop()
+        VelvetApp.saveCoPlayGraphOrNull()
         future?.let(MediaController::releaseFuture)
         future = null
         controller = null

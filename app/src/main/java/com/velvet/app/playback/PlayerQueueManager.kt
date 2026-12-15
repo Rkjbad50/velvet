@@ -123,6 +123,15 @@ class QueueManager(
     @Volatile
     private var sessionContractGate: ((Song) -> Boolean)? = null
 
+    /**
+     * Fired once per real track change with the outgoing and incoming song ids. Used to learn
+     * which tracks users actually let follow each other. Null until something subscribes.
+     */
+    var onTrackTransition: ((fromId: String, toId: String, playedMs: Long, durationMs: Long) -> Unit)? = null
+
+    /** Optional provider for the outgoing track's playback position in milliseconds. */
+    var lastKnownPositionProvider: (() -> Long)? = null
+
     private val dismissedObserver: ((Song) -> Unit)? = if (syncWithDismissedRegistry) {
         { song -> markRemoved(song) }
     } else {
@@ -135,10 +144,22 @@ class QueueManager(
 
     /** Update current state via a pure transformation function. */
     fun update(transform: (QueueState) -> QueueState): QueueState {
-        val nextState = transform(state)
-        if (nextState != state) {
+        val before = state
+        val nextState = transform(before)
+        if (nextState != before) {
             state = nextState
             queueVersion++
+            val from = before.current?.song
+            val to = nextState.current?.song
+            if (from != null && to != null && from.id != to.id) {
+                val playedMs = (lastKnownPositionProvider?.invoke() ?: 0L).coerceAtLeast(0L)
+                onTrackTransition?.invoke(
+                    from.id,
+                    to.id,
+                    playedMs,
+                    from.durationSec.toLong().coerceAtLeast(0L) * 1000L,
+                )
+            }
         }
         return state
     }

@@ -190,6 +190,9 @@ internal const val SEARCH_RESULT_ARTIST_SUBTITLE_CLICKABLE = false
  * Search playback must not preserve the search-result order in the queue. The tapped song stays
  * first, while every other result is reshuffled 2-3 times before QueueManager applies its own
  * standard shuffle.
+ *
+ * Only for an explicit "play this whole list" action. A single row tap must use
+ * [PlayerConnection.playSimilarSongs] so the queue is built from the song, not from the search page.
  */
 internal fun searchShuffledPlaylist(
     songs: List<Song>,
@@ -1529,9 +1532,10 @@ private fun UnifiedSongRow(
                     song = song,
                     searchSessionId = vm.activeSearchSessionId ?: vm.activeQueryId ?: "search",
                 ) ?: PlaybackAttribution()
-                val playable = songs.ifEmpty { listOf(song) }
-                val ordered = searchShuffledPlaylist(playable, position)
-                PlayerConnection.play(ordered, startIndex = 0, shuffled = true, attribution = attr)
+                // A single tap plays THIS song and lets the recommendation engine decide what
+                // follows. Search results are ordered by text relevance to the query, not by
+                // similarity to the song, so they must never become the queue.
+                PlayerConnection.playSimilarSongs(song, attribution = attr)
             },
         )
     }
@@ -1586,14 +1590,9 @@ private fun SearchResults(vm: SearchViewModel) {
                                             song = item.song,
                                             searchSessionId = sSessId ?: qId ?: "search",
                                         ) ?: PlaybackAttribution()
-                                        val playable = songList.ifEmpty { listOf(item.song) }
-                                        val ordered = searchShuffledPlaylist(playable, songIdx)
-                                        PlayerConnection.play(
-                                            songs = ordered,
-                                            startIndex = 0,
-                                            shuffled = true,
-                                            attribution = attr,
-                                        )
+                                        // Same rule as the Songs section: one tap plays one song,
+                                        // and the engine builds the queue from it.
+                                        PlayerConnection.playSimilarSongs(item.song, attribution = attr)
                                     },
                                 )
                             }

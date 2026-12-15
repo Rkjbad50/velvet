@@ -202,42 +202,51 @@ object SearchIndex {
         else -> SearchMatchStrength.WEAK
     }
 
+    /**
+     * Ordering is decided by [SearchIndexFusionBridge] (provider order + BM25F text, then bounded
+     * boosts). The existing quality score is kept, but only as a tie-break between results whose
+     * fused relevance is exactly equal, which preserves every behaviour the test suite locks in
+     * (view count, duration, official source) without letting it decide the whole order.
+     */
     fun rank(
         entities: List<SearchEntity>,
         query: String,
         nowMillis: Long = System.currentTimeMillis(),
         tasteContext: SearchTasteContext? = null,
+        providerOrder: Map<String, Int> = emptyMap(),
+        trendIds: Set<String> = emptySet(),
     ): List<SearchEntity> {
         if (entities.isEmpty()) return emptyList()
         val intent = parseSearchIntent(query)
-        val exactish = intent.normalizedQuery
-        val qualityByKey = HashMap<String, Int>(entities.size)
+        val qualityByKey = HashMap<String, Double>(entities.size)
         for (entity in entities) {
             qualityByKey.putIfAbsent(
                 entity.key,
                 runCatching {
                     SearchRankingPolicy.entityQualityScore(entity, nowMillis, intent, tasteContext)
-                }.getOrDefault(0),
+                }.getOrDefault(0).toDouble(),
             )
         }
         val sorted = runCatching {
-            entities.sortedWith(
-                compareByDescending<SearchEntity> { matchRank(it.match) }
-                    .thenByDescending { qualityByKey[it.key] ?: 0 }
-                    .thenByDescending { it.score }
-                    .thenByDescending { it.tier == SourceTrustTier.OFFICIAL }
-                    .thenBy { if (exactish.isNotBlank() && normalize(it.title).startsWith(exactish)) 0 else 1 }
-                    .thenBy {
-                        if (intent.requestedVariant == TrackVariantType.STUDIO && isVariant(it.title)) 1 else 0
-                    }
-                    .thenBy { it.title.length }
-                    .thenBy { it.key },
+            SearchIndexFusionBridge.reorder(
+                entities = entities,
+                query = query,
+                providerOrder = providerOrder,
+                trendIds = trendIds,
+                artistAffinity = tasteContext?.artistAffinityScores.orEmpty(),
+                nowMillis = nowMillis,
+                variantPenaltyOf = { entity ->
+                    val unrequestedVariant = intent.requestedVariant == TrackVariantType.STUDIO &&
+                        isVariant(entity.title)
+                    if (unrequestedVariant) 0.8 else 0.0
+                },
+                tieBreakScore = qualityByKey,
             )
         }.getOrElse { entities.toList() }
         if (sorted.isNotEmpty() && query.isNotBlank()) {
             val preview = sorted.take(5).joinToString(" | ") { e ->
-                val qScore = qualityByKey[e.key] ?: 0
-                "${e.title} [text=${e.score}, q=$qScore, tier=${e.tier.name}]"
+                val qScore = qualityByKey[e.key] ?: 0.0
+                "${e.title} [text=${e.score}, q=${qScore.toInt()}, tier=${e.tier.name}]"
             }
             DiagnosticsLogger.i(
                 "ALGO-DEBUG",

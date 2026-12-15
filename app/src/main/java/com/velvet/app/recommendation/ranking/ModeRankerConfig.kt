@@ -37,14 +37,14 @@ object ModeRankerConfigs {
 
     fun forMode(mode: RecommendationMode): RankerWeights = when (mode) {
         RecommendationMode.SIMILAR_SONGS -> RankerWeights(
-            typeFit = 0.24,
-            genreFit = 0.36,
+            typeFit = 0.18,
+            genreFit = 0.22,
             moodFit = 0.15,
             audioFit = 0.06,
             tempoEnergyFit = 0.11,
             languageFit = 0.05,
             eraFit = 0.04,
-            contextFit = 0.04,
+            contextFit = 0.25,
             personalTasteFit = 0.04,
             searchIntentFit = 0.01,
             selectedArtistWeight = 0.0, // Music-first invariant: zero direct artist match bonus
@@ -55,14 +55,14 @@ object ModeRankerConfigs {
         )
 
         RecommendationMode.SONG_RADIO -> RankerWeights(
-            typeFit = 0.24,
-            genreFit = 0.35,
+            typeFit = 0.18,
+            genreFit = 0.22,
             moodFit = 0.15,
             audioFit = 0.06,
             tempoEnergyFit = 0.11,
             languageFit = 0.05,
             eraFit = 0.04,
-            contextFit = 0.05,
+            contextFit = 0.25,
             personalTasteFit = 0.06,
             searchIntentFit = 0.02,
             selectedArtistWeight = 0.0, // Music-first invariant
@@ -80,7 +80,7 @@ object ModeRankerConfigs {
             tempoEnergyFit = 0.05,
             languageFit = 0.04,
             eraFit = 0.03,
-            contextFit = 0.05,
+            contextFit = 0.15,
             personalTasteFit = 0.06,
             searchIntentFit = 0.02,
             selectedArtistWeight = 0.36, // Explicit selected artist intent
@@ -91,14 +91,14 @@ object ModeRankerConfigs {
         )
 
         RecommendationMode.NEXT_SONG -> RankerWeights(
-            typeFit = 0.24,
-            genreFit = 0.35,
+            typeFit = 0.18,
+            genreFit = 0.22,
             moodFit = 0.15,
             audioFit = 0.06,
             tempoEnergyFit = 0.11,
             languageFit = 0.05,
             eraFit = 0.04,
-            contextFit = 0.05,
+            contextFit = 0.25,
             personalTasteFit = 0.06,
             searchIntentFit = 0.04,
             selectedArtistWeight = 0.0,
@@ -109,14 +109,14 @@ object ModeRankerConfigs {
         )
 
         RecommendationMode.AUTOPLAY_REFILL -> RankerWeights(
-            typeFit = 0.24,
-            genreFit = 0.35,
+            typeFit = 0.18,
+            genreFit = 0.22,
             moodFit = 0.15,
             audioFit = 0.06,
             tempoEnergyFit = 0.11,
             languageFit = 0.06,
             eraFit = 0.04,
-            contextFit = 0.05,
+            contextFit = 0.25,
             personalTasteFit = 0.06,
             searchIntentFit = 0.02,
             selectedArtistWeight = 0.0,

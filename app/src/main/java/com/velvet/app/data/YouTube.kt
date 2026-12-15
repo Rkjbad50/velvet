@@ -356,6 +356,32 @@ object YouTube {
 
     suspend fun albumPage(url: String, hint: AlbumRef?): AlbumPage = withContext(Dispatchers.IO) {
         val normalized = url.replace("music.youtube.com", "www.youtube.com")
+        // A YouTube Music album is addressed by a browse id (MPREb_...), which NewPipeExtractor's
+        // PlaylistInfo does not accept - it throws "URL not accepted" and the screen shows
+        // "0 songs". InnerTube browse already handles MPREb / OLAK / VL ids, so try it first and
+        // keep NewPipe as the fallback for real playlist urls.
+        if (normalized.contains("/browse/") || !normalized.contains("list=")) {
+            val innerTubeSongs = runCatching {
+                YouTubeMusicInnertube.browseCollectionTracks(url)
+            }.getOrDefault(emptyList())
+                .filterNot { GenuineMusicPredicate.isNonMusicCollectionItem(it) }
+            if (innerTubeSongs.isNotEmpty()) {
+                val innerTubeAlbum = AlbumRef(
+                    url = url,
+                    title = hint?.title?.takeIf { it.isNotBlank() } ?: "Album",
+                    subtitle = hint?.subtitle?.takeIf { it.isNotBlank() } ?: "",
+                    thumb = hint?.thumb ?: innerTubeSongs.firstOrNull()?.thumb,
+                    isAlbum = hint?.isAlbum ?: true,
+                )
+                return@withContext AlbumPage(
+                    innerTubeAlbum,
+                    com.velvet.app.playback.CoverArtResolver.applyInitialKnownArtwork(
+                        songs = innerTubeSongs,
+                        albumArtworkUrl = innerTubeAlbum.thumb,
+                    ),
+                )
+            }
+        }
         val info = PlaylistInfo.getInfo(service, normalized)
         val songs = info.relatedItems.mapNotNull { it.toSong() }
             .filterNot { GenuineMusicPredicate.isNonMusicCollectionItem(it) }
