@@ -644,7 +644,7 @@ fun OnboardingSurveyScreen(
                                     YouTubeMusicInnertube.searchArtists(candidate.name, limit = 6)
                                 }.getOrDefault(emptyList())
                                 val innerMatches = filterVerifiedArtistMatches(candidate.name, innerRaw)
-                                npMatches + innerMatches
+                                innerMatches
                             }
                             verifiedPool.maxByOrNull { YouTubeMusicInnertube.artistMatchScore(candidate.name, it.name) }
                         }.getOrNull()

@@ -75,7 +75,6 @@ class PlaybackService : MediaSessionService() {
     private val audioFxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val requestNumber = AtomicLong()
 
-    private var retriedId: String? = null
     private var failuresInARow = 0
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
     private val healingLadder = PlaybackHealingLadder()
@@ -411,7 +410,6 @@ class PlaybackService : MediaSessionService() {
                 outgoingDurationMs = exo.duration.coerceAtLeast(0L),
                 isPlayingNow = exo.isPlaying,
             )
-            if (mediaItem.mediaId != retriedId) retriedId = null
             failuresInARow = 0
             VelvetApp.library.addRecent(newSong)
             VelvetApp.sessionHistory.record(newSong)

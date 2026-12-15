@@ -1,6 +1,8 @@
 package com.velvet.app.unit
 
+import com.grack.nanojson.JsonParser
 import com.velvet.app.data.Song
+import com.velvet.app.data.YouTubeMusicInnertube
 import com.velvet.app.playback.QueueManager
 import com.velvet.app.ranking.ReciprocalRankFusion
 import com.velvet.app.recommendation.graph.CoPlayGraph
@@ -326,5 +328,103 @@ class GraphAndFusionTest {
         restored.import(decoded)
         assertEquals(graph.edgeCount(), restored.edgeCount())
         assertEquals(graph.weight("seed", "a"), restored.weight("seed", "a"), 1e-9)
+    }
+
+    @Test
+    fun innertubeSearchBundleParsesMusicCardShelfTopResultSong() {
+        val raw = """
+        {
+          "contents": {
+            "tabbedSearchResultsRenderer": {
+              "tabs": [{
+                "tabRenderer": {
+                  "content": {
+                    "sectionListRenderer": {
+                      "contents": [{
+                        "musicCardShelfRenderer": {
+                          "title": { "runs": [{ "text": "Kesariya" }] },
+                          "subtitle": { "runs": [
+                            { "text": "Song" }, { "text": " • " },
+                            { "text": "Arijit Singh" }, { "text": " • " },
+                            { "text": "4:28" }
+                          ]},
+                          "onTap": {
+                            "watchEndpoint": {
+                              "videoId": "BddP6PYo2gs",
+                              "watchEndpointMusicSupportedConfigs": {
+                                "watchEndpointMusicConfig": {
+                                  "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                                }
+                              }
+                            }
+                          },
+                          "thumbnail": {
+                            "musicThumbnailRenderer": {
+                              "thumbnail": {
+                                "thumbnails": [{ "url": "https://lh3.googleusercontent.com/kesariya", "width": 544, "height": 544 }]
+                              }
+                            }
+                          }
+                        }
+                      }]
+                    }
+                  }
+                }
+              }]
+            }
+          }
+        }
+        """.trimIndent()
+        val root = JsonParser.`object`().from(raw)
+        val bundle = YouTubeMusicInnertube.parseSearchBundle(root)
+        assertEquals(1, bundle.songs.size)
+        assertEquals("BddP6PYo2gs", bundle.songs.first().id)
+        assertEquals("Kesariya", bundle.songs.first().title)
+        assertTrue(bundle.songs.first().isYouTubeMusicCatalog)
+    }
+
+    @Test
+    fun innertubeNextRadioPageExtractsAutomixPlaylistId() {
+        val raw = """
+        {
+          "contents": {
+            "singleColumnMusicWatchNextResultsRenderer": {
+              "tabbedRenderer": {
+                "watchNextTabbedResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "title": "Up next",
+                      "content": {
+                        "musicQueueRenderer": {
+                          "content": {
+                            "playlistPanelRenderer": {
+                              "contents": [{
+                                "automixPreviewVideoRenderer": {
+                                  "content": {
+                                    "automixPlaylistVideoRenderer": {
+                                      "navigationEndpoint": {
+                                        "watchPlaylistEndpoint": {
+                                          "playlistId": "RDAMPLOLAK5uy_test"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+          }
+        }
+        """.trimIndent()
+        val root = JsonParser.`object`().from(raw)
+        val page = YouTubeMusicInnertube.parseNextRadioPageJson(root, excludeVideoId = "BddP6PYo2gs")
+        assertEquals("RDAMPLOLAK5uy_test", page.automixPlaylistId)
     }
 }

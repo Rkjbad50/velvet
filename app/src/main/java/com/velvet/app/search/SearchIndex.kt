@@ -373,13 +373,6 @@ object SearchIndex {
         )
     }
 
-    private fun matchRank(match: SearchMatchStrength): Int = when (match) {
-        SearchMatchStrength.EXACT -> 4
-        SearchMatchStrength.STRONG -> 3
-        SearchMatchStrength.RELATED -> 2
-        SearchMatchStrength.WEAK -> 1
-    }
-
     private fun tokenScore(query: String, title: String): Int {
         val qTokens = tokens(query)
         val tTokens = tokens(title)

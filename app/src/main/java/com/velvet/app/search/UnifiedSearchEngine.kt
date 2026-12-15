@@ -192,9 +192,6 @@ class UnifiedSearchEngine(
         val providerOrder: Map<String, Int> = emptyMap(),
     )
 
-    private fun StageOneBundle.safeSongs(songs: List<Song>, query: String, source: SearchSource): List<SearchEntity> =
-        songs.mapNotNull { s -> runCatching { SearchIndex.fromSong(s, query, source) }.getOrNull() }
-
     private fun safeMapSongs(songs: List<Song>, query: String, source: SearchSource): List<SearchEntity> =
         songs.mapNotNull { s -> runCatching { SearchIndex.fromSong(s, query, source) }.getOrNull() }
 

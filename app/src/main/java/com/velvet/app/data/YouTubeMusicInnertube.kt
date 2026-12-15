@@ -182,6 +182,8 @@ object YouTubeMusicInnertube {
         val songs: List<Song>,
         val continuationToken: String? = null,
         val relatedBrowseId: String? = null,
+        val automixPlaylistId: String? = null,
+        val automixVideoId: String? = null,
     )
 
     data class NextRadioFetchStats(
@@ -269,19 +271,41 @@ object YouTubeMusicInnertube {
             "Initial rootKeys=${root.keys.joinToString(",")} songs=${firstPage.songs.size} hasNext=${!firstPage.continuationToken.isNullOrBlank()}",
         )
 
-        val resolvedPage = if (firstPage.songs.size >= 8 || firstPage.relatedBrowseId.isNullOrBlank()) {
-            firstPage
+        val afterAutomix = if (firstPage.songs.size < 8 && !firstPage.automixPlaylistId.isNullOrBlank()) {
+            val automixBody = JsonObject().apply {
+                put("context", webRemixContext())
+                put("videoId", firstPage.automixVideoId ?: videoId)
+                put("playlistId", firstPage.automixPlaylistId)
+                put("isAudioOnly", true)
+                put("enablePersistentPlaylistPanel", true)
+            }
+            val automixRoot = postJson(YTM_NEXT_URL, automixBody)
+            if (automixRoot != null) {
+                val automixPage = parseNextRadioPageJson(automixRoot, excludeVideoId = videoId, relaxed = relaxed)
+                firstPage.copy(
+                    songs = (firstPage.songs + automixPage.songs).distinctBy { it.id },
+                    continuationToken = firstPage.continuationToken ?: automixPage.continuationToken,
+                )
+            } else {
+                firstPage
+            }
         } else {
-            // Pull "Related" tab shelf if RDAMVM panel was short
+            firstPage
+        }
+
+        val resolvedPage = if (afterAutomix.songs.size >= 8 || afterAutomix.relatedBrowseId.isNullOrBlank()) {
+            afterAutomix
+        } else {
+            // Pull "Related" tab shelf if RDAMVM/automix panel was short
             val browseBody = JsonObject().apply {
                 put("context", webRemixContext())
-                put("browseId", firstPage.relatedBrowseId)
+                put("browseId", afterAutomix.relatedBrowseId)
             }
             val browseRoot = postJson(YTM_BROWSE_URL, browseBody)
             val relatedSongs = if (browseRoot != null) {
                 parseSearchOrBrowseSongsJson(browseRoot, relaxed).filter { it.id != videoId }
             } else emptyList()
-            firstPage.copy(songs = (firstPage.songs + relatedSongs).distinctBy { it.id })
+            afterAutomix.copy(songs = (afterAutomix.songs + relatedSongs).distinctBy { it.id })
         }
         if (resolvedPage.songs.isNotEmpty()) {
             radioPageCache[cacheKey] = CachedRadioPage(resolvedPage, System.currentTimeMillis())
@@ -715,6 +739,8 @@ object YouTubeMusicInnertube {
         val panelSongs = mutableListOf<Song>()
         var relatedBrowseId: String? = null
         var continuationToken: String? = null
+        var automixPlaylistId: String? = null
+        var automixVideoId: String? = null
 
         for (i in 0 until tabs.size) {
             val tabRenderer = tabs.getObject(i)?.getObject("tabRenderer") ?: continue
@@ -727,7 +753,27 @@ object YouTubeMusicInnertube {
                 .getObject("musicQueueRenderer")
                 .getObject("content")
                 .getObject("playlistPanelRenderer")
-            collectPlaylistPanelSongs(panel.getArray("contents"), excludeVideoId, panelSongs, relaxed)
+            val contents = panel.getArray("contents")
+            collectPlaylistPanelSongs(contents, excludeVideoId, panelSongs, relaxed)
+            if (automixPlaylistId == null && contents != null) {
+                for (cIdx in 0 until contents.size) {
+                    val automix = contents.getObject(cIdx)
+                        ?.getObject("automixPreviewVideoRenderer")
+                        ?.getObject("content")
+                        ?.getObject("automixPlaylistVideoRenderer")
+                        ?.getObject("navigationEndpoint")
+                        ?: continue
+                    val wp = automix.getObject("watchPlaylistEndpoint")
+                    val w = automix.getObject("watchEndpoint")
+                    val pid = wp.getString("playlistId")?.takeIf { it.isNotBlank() }
+                        ?: w.getString("playlistId")?.takeIf { it.isNotBlank() }
+                    if (pid != null) {
+                        automixPlaylistId = pid
+                        automixVideoId = w.getString("videoId")?.takeIf(::isValidVideoId)
+                        break
+                    }
+                }
+            }
             if (continuationToken == null) {
                 continuationToken = extractPanelContinuationToken(panel)
             }
@@ -737,6 +783,8 @@ object YouTubeMusicInnertube {
             songs = panelSongs.distinctBy { it.id },
             continuationToken = continuationToken,
             relatedBrowseId = relatedBrowseId,
+            automixPlaylistId = automixPlaylistId,
+            automixVideoId = automixVideoId,
         )
     }
 
@@ -774,6 +822,11 @@ object YouTubeMusicInnertube {
     @JvmOverloads
     internal fun parseSearchOrBrowseSongsJson(root: JsonObject, relaxed: Boolean = false): List<Song> {
         val songs = mutableListOf<Song>()
+        val cardShelves = mutableListOf<JsonObject>()
+        collectRenderersRecursive(root, "musicCardShelfRenderer", cardShelves)
+        for (card in cardShelves) {
+            parseCardShelfSong(card, relaxed)?.let { songs.add(it) }
+        }
         val responsiveItems = mutableListOf<JsonObject>()
         collectRenderersRecursive(root, "musicResponsiveListItemRenderer", responsiveItems)
         for (renderer in responsiveItems) {
@@ -790,6 +843,48 @@ object YouTubeMusicInnertube {
             parsePlaylistPanelVideo(renderer, excludeVideoId = "", relaxed = relaxed)?.let { songs.add(it) }
         }
         return songs.distinctBy { it.id }
+    }
+
+    private fun parseCardShelfSong(card: JsonObject, relaxed: Boolean = false): Song? {
+        val watchEndpoint = card.getObject("onTap").getObject("watchEndpoint")
+        val videoId = watchEndpoint.getString("videoId")?.takeIf(::isValidVideoId) ?: return null
+        val musicVideoType = watchEndpoint.getObject("watchEndpointMusicSupportedConfigs")
+            .getObject("watchEndpointMusicConfig")
+            .getString("musicVideoType", "")
+        if (!relaxed && musicVideoType in REJECTED_VIDEO_TYPES) return null
+
+        val title = extractRunsText(card.getObject("title").getArray("runs")) ?: return null
+        val subRuns = card.getObject("subtitle").getArray("runs")
+        val subMeta = parseResponsiveSubRuns(subRuns)
+        val (artist, artistUrl, parsedAlbum, parsedDuration) = subMeta
+
+        val thumbs = card.getObject("thumbnail")
+            .getObject("musicThumbnailRenderer")
+            .getObject("thumbnail")
+            .getArray("thumbnails")
+        val (thumbUrl, hasSquareArt) = parseThumbnails(thumbs, videoId)
+        val isAtv = musicVideoType == "MUSIC_VIDEO_TYPE_ATV"
+        val isCatalogThumb = hasSquareArt || thumbUrl.contains("googleusercontent.com")
+        if (!relaxed && !isAtv && !isCatalogThumb) return null
+
+        val song = Song(
+            id = videoId,
+            title = title,
+            artist = artist,
+            durationSec = parsedDuration,
+            thumb = thumbUrl,
+            artistUrl = artistUrl,
+            preferredMusicSource = isCatalogThumb || isAtv,
+            album = parsedAlbum,
+            isTopicRelease = isAtv,
+            isUploaderVerified = isAtv,
+            rawUploaderName = artist,
+            hasSquareArtwork = isCatalogThumb || isAtv,
+            isYouTubeMusicCatalog = isAtv || isCatalogThumb || (relaxed && musicVideoType !in REJECTED_VIDEO_TYPES),
+            viewCount = subMeta.viewCount,
+            artistCredits = subMeta.credits,
+        )
+        return if (relaxed || (song.isPureMusic() && song.isOriginalMusicAudio())) song else null
     }
 
     /** Parses every supported item type from a live YouTube Music search page, without pruning. */
@@ -810,6 +905,38 @@ object YouTubeMusicInnertube {
         collectRenderersRecursive(root, "musicResponsiveListItemRenderer", renderers)
 
         val collections = mutableListOf<YtmCollection>()
+        val cardShelves = mutableListOf<JsonObject>()
+        collectRenderersRecursive(root, "musicCardShelfRenderer", cardShelves)
+        for (card in cardShelves) {
+            val browse = card.getObject("onTap").getObject("browseEndpoint")
+            val browseId = browse.getString("browseId")?.takeIf { it.isNotBlank() } ?: continue
+            if (browseId.startsWith("UC")) continue
+            val pageType = browse.getObject("browseEndpointContextSupportedConfigs")
+                .getObject("browseEndpointContextMusicConfig")
+                .getString("pageType", "")
+            val title = extractRunsText(card.getObject("title").getArray("runs")) ?: continue
+            val subtitle = extractRunsText(card.getObject("subtitle").getArray("runs")) ?: ""
+            val isAlbum = pageType == "MUSIC_PAGE_TYPE_ALBUM" ||
+                browseId.startsWith("MPRE") || browseId.startsWith("OLAK") ||
+                subtitle.contains("album", ignoreCase = true)
+            val isPlaylist = pageType == "MUSIC_PAGE_TYPE_PLAYLIST" ||
+                browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK")
+            if (!isAlbum && !isPlaylist) continue
+            val thumbs = card.getObject("thumbnail")
+                .getObject("musicThumbnailRenderer")
+                .getObject("thumbnail")
+                .getArray("thumbnails")
+            val (thumbUrl, _) = parseThumbnails(thumbs, browseId)
+            collections.add(
+                YtmCollection(
+                    browseId = browseId,
+                    title = title,
+                    subtitle = subtitle,
+                    thumb = thumbUrl.takeIf { it.isNotBlank() && !it.contains("i.ytimg.com/vi/") },
+                    isAlbum = isAlbum && !isPlaylist,
+                ),
+            )
+        }
         for (renderer in renderers) {
             val browse = renderer.getObject("navigationEndpoint").getObject("browseEndpoint")
             val browseId = browse.getString("browseId")?.takeIf { it.isNotBlank() } ?: continue
@@ -938,6 +1065,29 @@ object YouTubeMusicInnertube {
     @JvmOverloads
     internal fun parseArtistsSearchJson(root: JsonObject, relaxed: Boolean = false): List<ArtistRef> {
         val artists = mutableListOf<ArtistRef>()
+        val cardShelves = mutableListOf<JsonObject>()
+        collectRenderersRecursive(root, "musicCardShelfRenderer", cardShelves)
+        for (card in cardShelves) {
+            val navBrowse = card.getObject("onTap").getObject("browseEndpoint")
+            val browseId = navBrowse.getString("browseId")?.takeIf { it.startsWith("UC") } ?: continue
+            val pageType = navBrowse.getObject("browseEndpointContextSupportedConfigs")
+                .getObject("browseEndpointContextMusicConfig")
+                .getString("pageType", "")
+            if (!relaxed && pageType != "MUSIC_PAGE_TYPE_ARTIST") continue
+            val name = extractRunsText(card.getObject("title").getArray("runs")) ?: continue
+            val thumbs = card.getObject("thumbnail")
+                .getObject("musicThumbnailRenderer")
+                .getObject("thumbnail")
+                .getArray("thumbnails")
+            val (thumbUrl, _) = parseThumbnails(thumbs, browseId)
+            artists.add(
+                ArtistRef(
+                    url = "$YTM_ORIGIN/channel/$browseId",
+                    name = name,
+                    thumb = thumbUrl.takeIf { !it.contains("ytimg.com") },
+                ),
+            )
+        }
         // Walk shelf renderers first to exclude "Songs", "Videos", "Albums", "Playlists" shelves cleanly
         val shelves = mutableListOf<JsonObject>()
         collectRenderersRecursive(root, "musicShelfRenderer", shelves)

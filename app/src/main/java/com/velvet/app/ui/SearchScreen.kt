@@ -1441,11 +1441,29 @@ private fun UnifiedResults(vm: SearchViewModel) {
                         SearchSectionKind.TOP_RESULT -> {
                             item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
                             section.entities.forEachIndexed { idx, entity ->
-                                entity.song?.let { song ->
-                                    item(key = "${sectionKey}_${entity.key}_$idx") {
-                                        UnifiedSongRow(
-                                            vm, song, 0, listOf(song),
+                                item(key = "${sectionKey}_${entity.key}_$idx") {
+                                    when {
+                                        entity.song != null -> UnifiedSongRow(
+                                            vm, entity.song, 0, listOf(entity.song),
                                             modifier = Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement),
+                                        )
+                                        entity.artist != null -> BrowseRow(
+                                            title = entity.artist.name,
+                                            subtitle = "Artist",
+                                            thumb = entity.artist.thumb,
+                                            round = true,
+                                            placeholder = Icons.Default.Person,
+                                            onClick = { nav.open(Route.Artist(entity.artist)) },
+                                        )
+                                        entity.album != null -> BrowseRow(
+                                            title = entity.album.title,
+                                            subtitle = entity.album.subtitle.ifBlank {
+                                                if (entity.album.isAlbum) "Album" else "Playlist"
+                                            },
+                                            thumb = entity.album.thumb,
+                                            round = false,
+                                            placeholder = AppIcons.Album,
+                                            onClick = { nav.open(Route.Album(entity.album)) },
                                         )
                                     }
                                 }

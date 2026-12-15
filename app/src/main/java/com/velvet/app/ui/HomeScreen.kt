@@ -253,7 +253,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val nowMs = System.currentTimeMillis()
             val personalizedFresh = (nowMs - lastPersonalizedFetchedAtMs) in 0 until personalizedFeedMaxAge
             if (cachedBundle.jumpBackIn.isNotEmpty()) jumpBackIn = cachedBundle.jumpBackIn
-            if (cachedBundle.quickPicks.isNotEmpty() && (personalizedFresh || cachedBundle.quickPicks.isNotEmpty())) {
+            if (cachedBundle.quickPicks.isNotEmpty()) {
                 quickPicks = cachedBundle.quickPicks
             }
             if (!cachedBundle.becauseTitle.isNullOrBlank() && cachedBundle.becauseSongs.isNotEmpty()) {
