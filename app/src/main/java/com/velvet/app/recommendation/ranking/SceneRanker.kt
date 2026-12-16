@@ -71,20 +71,8 @@ object SceneRegistry {
                 Regex("""(19\d0|20\d0)""").find(bucket)?.groupValues?.getOrNull(1)?.toIntOrNull()
             }
         var scene = sceneOf(primaryArtist, song.title)
-        if (scene == Scene.UNKNOWN && features != null) {
-            val isFeatureDevotional = features.devotionalFormatIds.isNotEmpty() ||
-                features.musicTypes.keys.any {
-                    it == com.velvet.app.recommendation.model.MusicType.DEVOTIONAL ||
-                        it == com.velvet.app.recommendation.model.MusicType.BHAJAN ||
-                        it == com.velvet.app.recommendation.model.MusicType.AARTI ||
-                        it == com.velvet.app.recommendation.model.MusicType.CHALISA ||
-                        it == com.velvet.app.recommendation.model.MusicType.MANTRA ||
-                        it == com.velvet.app.recommendation.model.MusicType.QAWALI
-                } ||
-                features.genreIds.keys.any {
-                    it.contains("devotional", ignoreCase = true) || it.contains("bhajan", ignoreCase = true)
-                }
-            if (isFeatureDevotional) scene = Scene.DEVOTIONAL
+        if (scene == Scene.UNKNOWN) {
+            scene = inferDynamicScene(song, features)
         }
         return RankFacts(
             artist = normalise(primaryArtist),
@@ -95,6 +83,69 @@ object SceneRegistry {
             scene = scene,
         )
     }
+
+    private fun inferDynamicScene(
+        song: Song,
+        features: TrackFeatureRecord?,
+    ): Scene {
+        val regionTokens = features?.regionIds.orEmpty().map { it.lowercase() }
+        val genreTokens = (
+            features?.genreIds?.keys.orEmpty() +
+                features?.subgenreIds?.keys.orEmpty() +
+                features?.musicTypes?.keys.orEmpty().map { it.name }
+            ).map { it.lowercase() }
+        val metaText = listOfNotNull(song.album, song.releaseDescriptionHint, song.rawUploaderName)
+            .joinToString(" ")
+            .lowercase()
+
+        val isFeatureDevotional = (features?.devotionalFormatIds?.isNotEmpty() == true) ||
+            features?.musicTypes?.keys?.any {
+                it == com.velvet.app.recommendation.model.MusicType.DEVOTIONAL ||
+                    it == com.velvet.app.recommendation.model.MusicType.BHAJAN ||
+                    it == com.velvet.app.recommendation.model.MusicType.AARTI ||
+                    it == com.velvet.app.recommendation.model.MusicType.CHALISA ||
+                    it == com.velvet.app.recommendation.model.MusicType.MANTRA ||
+                    it == com.velvet.app.recommendation.model.MusicType.QAWALI
+            } == true ||
+            genreTokens.any {
+                it.contains("devotional") || it.contains("bhajan") || it.contains("aarti") ||
+                    it.contains("chalisa") || it.contains("mantra") || it.contains("kirtan") ||
+                    it.contains("gurbani") || it.contains("shabad") || it.contains("qawwali") ||
+                    it.contains("qawali")
+            }
+        if (isFeatureDevotional) return Scene.DEVOTIONAL
+
+        val combined = (regionTokens + genreTokens + listOf(metaText)).joinToString(" ")
+        return when {
+            regionTokens.any { it.contains("haryanvi") || it == "hr" } ||
+                HARYANVI_REGEX.containsMatchIn(combined) -> Scene.REGIONAL_HARYANVI
+            regionTokens.any { it.contains("bhojpuri") || it == "bh" } ||
+                BHOJPURI_REGEX.containsMatchIn(combined) -> Scene.REGIONAL_BHOJPURI
+            regionTokens.any { it.contains("punjabi") || it == "pa" } ||
+                PUNJABI_REGEX.containsMatchIn(combined) -> Scene.REGIONAL_PUNJABI
+            genreTokens.any {
+                it.contains("classical") || it.contains("hindustani") ||
+                    it.contains("carnatic") || it.contains("ghazal")
+            } || CLASSICAL_REGEX.containsMatchIn(metaText) ->
+                Scene.CLASSICAL
+            genreTokens.any {
+                it.contains("indie") || it.contains("lofi") || it.contains("lo-fi") ||
+                    it.contains("synth") || it.contains("alt_pop")
+            } || INDIE_REGEX.containsMatchIn(metaText) ->
+                Scene.INDIE_POP
+            genreTokens.any {
+                it.contains("bollywood") || it.contains("filmi") || it.contains("soundtrack")
+            } || BOLLYWOOD_REGEX.containsMatchIn(metaText) -> Scene.BOLLYWOOD_PLAYBACK
+            else -> Scene.UNKNOWN
+        }
+    }
+
+    private val HARYANVI_REGEX = Regex("""\bharyanvi\b""")
+    private val BHOJPURI_REGEX = Regex("""\bbhojpuri\b""")
+    private val PUNJABI_REGEX = Regex("""\bpunjabi\b""")
+    private val CLASSICAL_REGEX = Regex("""\b(classical|hindustani|carnatic|ghazal)\b""")
+    private val INDIE_REGEX = Regex("""\b(indie|lo-fi|lofi)\b""")
+    private val BOLLYWOOD_REGEX = Regex("""\b(from\s+"|original motion picture|soundtrack|bollywood)\b""")
 
     fun normalise(artist: String): String = artist
         .lowercase()

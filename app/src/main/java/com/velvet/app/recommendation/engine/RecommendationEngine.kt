@@ -64,6 +64,7 @@ class DefaultRecommendationEngine(
     private val sequenceOptimizer: SequenceOptimizer = DefaultSequenceOptimizer(),
     val diagnosticsLog: RecommendationDiagnosticsLog = RecommendationDiagnosticsLog(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val coPlayGraphProvider: (() -> com.velvet.app.recommendation.graph.CoPlayGraph?)? = null,
 ) : RecommendationEngine {
 
     private val recentSurfacedLock = Any()
@@ -159,38 +160,88 @@ class DefaultRecommendationEngine(
                 primarySeed,
                 seedFeatures,
             )
-            if (seedRankFacts.scene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN) {
-                // Boost matching regional/devotional scene without forcing same-artist dominance,
+            val candFactsById = rankedRaw.associate { item ->
+                item.candidate.song.id to com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
+                    item.candidate.song,
+                    item.candidate.features,
+                )
+            }
+            val effectiveScene = if (seedRankFacts.scene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN) {
+                seedRankFacts.scene
+            } else {
+                val relatedItems = rankedRaw.filter { item ->
+                    item.candidate.sourceIds.any { it.equals("g1_related", ignoreCase = true) }
+                }
+                if (relatedItems.size >= 3) {
+                    val counts = relatedItems
+                        .mapNotNull { candFactsById[it.candidate.song.id]?.scene }
+                        .filter { it != com.velvet.app.recommendation.ranking.Scene.UNKNOWN }
+                        .groupingBy { it }
+                        .eachCount()
+                    val topEntry = counts.maxByOrNull { it.value }
+                    if (topEntry != null && topEntry.value >= 2 && topEntry.value.toDouble() / relatedItems.size >= 0.35) {
+                        topEntry.key
+                    } else {
+                        com.velvet.app.recommendation.ranking.Scene.UNKNOWN
+                    }
+                } else {
+                    com.velvet.app.recommendation.ranking.Scene.UNKNOWN
+                }
+            }
+            val graph = coPlayGraphProvider?.invoke()
+            val graphNeighbours = if (graph != null && graph.edgeCount() > 0) {
+                graph.neighbours(primarySeed.id)
+            } else {
+                emptyMap()
+            }
+            if (effectiveScene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN || graphNeighbours.isNotEmpty()) {
+                // Boost matching scene + observed CoPlayGraph neighbours without forcing same-artist dominance,
                 // so SequenceOptimizer can still vary artists across the queue.
                 val scored = rankedRaw.map { item ->
-                    val candFacts = com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
-                        item.candidate.song,
-                        item.candidate.features,
-                    )
-                    val sameScene = candFacts.scene == seedRankFacts.scene
-                    val boosted = if (sameScene) item.rankScore * 1.45 else item.rankScore
-                    Triple(item, candFacts, boosted)
+                    val candFacts = candFactsById[item.candidate.song.id]
+                        ?: com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
+                            item.candidate.song,
+                            item.candidate.features,
+                        )
+                    val sameScene = effectiveScene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN &&
+                        effectiveScene != com.velvet.app.recommendation.ranking.Scene.BOLLYWOOD_PLAYBACK &&
+                        candFacts.scene == effectiveScene
+                    val sceneMultiplier = if (sameScene) 1.45 else 1.0
+                    val graphProb = graphNeighbours[item.candidate.song.id] ?: 0.0
+                    val graphMultiplier = if (graphProb > 0.0) 1.0 + minOf(0.45, graphProb * 1.5) else 1.0
+                    val boosted = item.rankScore * sceneMultiplier * graphMultiplier
+                    Triple(item.copy(rankScore = boosted), candFacts, boosted)
                 }.sortedByDescending { it.third }
 
-                val localMates = scored.filter { it.second.scene == seedRankFacts.scene }
-                com.velvet.app.diagnostics.DiagnosticsLogger.i(
-                    "ALGO-DEBUG",
-                    "SceneSeed artist='${primarySeed.artist}' scene=${seedRankFacts.scene} localCount=${localMates.size}/${scored.size}",
-                )
-                if (seedRankFacts.scene == com.velvet.app.recommendation.ranking.Scene.DEVOTIONAL || localMates.size >= 8) {
-                    val byId = scored.associateBy { it.first.candidate.song.id }
-                    val localPairs = localMates.map { it.first.candidate.song.id to it.second }
-                    val generalPairs = scored
-                        .filterNot { it.second.scene == seedRankFacts.scene }
-                        .map { it.first.candidate.song.id to it.second }
-                    val selectedIds = com.velvet.app.recommendation.ranking.QueueFiller.fill(
-                        seed = seedRankFacts,
-                        local = localPairs,
-                        general = generalPairs,
-                        target = scored.size.coerceAtLeast(passRequest.limit),
-                        minLocal = 8,
+                if (effectiveScene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN) {
+                    val localMates = scored.filter { it.second.scene == effectiveScene }
+                    com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                        "ALGO-DEBUG",
+                        "SceneSeed artist='${primarySeed.artist}' scene=$effectiveScene inferred=${seedRankFacts.scene == com.velvet.app.recommendation.ranking.Scene.UNKNOWN} localCount=${localMates.size}/${scored.size} graphHits=${graphNeighbours.size}",
                     )
-                    selectedIds.mapNotNull { byId[it]?.first }
+                    val isStrictSceneFilter = seedRankFacts.scene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN && (
+                        effectiveScene == com.velvet.app.recommendation.ranking.Scene.DEVOTIONAL ||
+                            effectiveScene == com.velvet.app.recommendation.ranking.Scene.REGIONAL_HARYANVI ||
+                            effectiveScene == com.velvet.app.recommendation.ranking.Scene.REGIONAL_BHOJPURI ||
+                            effectiveScene == com.velvet.app.recommendation.ranking.Scene.REGIONAL_PUNJABI
+                        )
+                    if (isStrictSceneFilter && (effectiveScene == com.velvet.app.recommendation.ranking.Scene.DEVOTIONAL || localMates.size >= 8)) {
+                        val byId = scored.associateBy { it.first.candidate.song.id }
+                        val localPairs = localMates.map { it.first.candidate.song.id to it.second }
+                        val generalPairs = scored
+                            .filterNot { it.second.scene == effectiveScene }
+                            .map { it.first.candidate.song.id to it.second }
+                        val selectedIds = com.velvet.app.recommendation.ranking.QueueFiller.fill(
+                            seed = seedRankFacts.copy(scene = effectiveScene),
+                            local = localPairs,
+                            general = generalPairs,
+                            target = scored.size.coerceAtLeast(passRequest.limit),
+                            minLocal = 8,
+                        )
+                        selectedIds.mapNotNull { byId[it]?.first }
+                    } else {
+                        scored.map { it.first }
+                    }
                 } else {
                     scored.map { it.first }
                 }

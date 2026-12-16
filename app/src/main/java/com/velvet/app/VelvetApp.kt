@@ -221,6 +221,7 @@ class VelvetApp : Application(), ImageLoaderFactory {
             ),
             userProfileRepository = userProfileRepository,
             featureRepository = trackFeatureRepository,
+            coPlayGraphProvider = { coPlayGraph },
         )
     }
 
