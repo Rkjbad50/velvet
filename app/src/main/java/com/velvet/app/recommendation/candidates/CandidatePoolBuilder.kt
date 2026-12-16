@@ -205,7 +205,11 @@ class CandidatePoolBuilder(
         }
 
         // Apply per-artist pre-rank pool diversity cap in non-Artist-Radio modes
-        val maxPerArtist = if (request.mode == RecommendationMode.ARTIST_RADIO) Int.MAX_VALUE else 6
+        val maxPerArtist = when {
+            request.mode == RecommendationMode.ARTIST_RADIO -> Int.MAX_VALUE
+            rawMergedByVideoId.size >= 24 -> 3
+            else -> 6
+        }
         val artistCounts = mutableMapOf<String, Int>()
         val keptEntries = mutableListOf<Pair<String, List<RawTrackCandidate>>>()
 
@@ -213,6 +217,9 @@ class CandidatePoolBuilder(
             if (keptEntries.size >= maxRawPoolSize) break
             val song = evidences.first().song
             val primaryArtist = normalizePrimaryArtist(song.artist)
+                .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
             if (primaryArtist.isNotBlank() && maxPerArtist != Int.MAX_VALUE) {
                 val count = artistCounts[primaryArtist] ?: 0
                 if (count >= maxPerArtist) continue

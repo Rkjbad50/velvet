@@ -215,7 +215,8 @@ class DefaultSequenceOptimizer(
                     val stepScore = cand.rankScore + config.transitionWeight * trans.total + jitter
                     val nextArtists = state.artistCounts.toMutableMap()
                     cand.candidate.features?.primaryArtistIds?.forEach { a ->
-                        nextArtists[a] = (nextArtists[a] ?: 0) + 1
+                        val norm = normArtistKey(a)
+                        if (norm.isNotBlank()) nextArtists[norm] = (nextArtists[norm] ?: 0) + 1
                     }
                     val nextRecSet = state.usedRecordingIds + cand.candidate.identity.canonicalRecordingId
                     val nextWorkSet = state.usedWorkIds + cand.candidate.identity.workId
@@ -395,6 +396,8 @@ class DefaultSequenceOptimizer(
             }
 
             val artists = cand.features?.primaryArtistIds.orEmpty()
+                .mapTo(LinkedHashSet()) { normArtistKey(it) }
+                .filterTo(LinkedHashSet()) { it.isNotBlank() }
             if (strictArtistCap && artists.isNotEmpty()) {
                 val exceedsCap = artists.any { a -> (state.artistCounts[a] ?: 0) >= config.maxArtistCountInBatch }
                 if (exceedsCap) return@filter false
@@ -402,12 +405,22 @@ class DefaultSequenceOptimizer(
 
             if (cooldownSlice.isNotEmpty() && artists.isNotEmpty()) {
                 val hitsCooldown = cooldownSlice.any { recent ->
-                    artists.any { a -> a in recent.primaryArtistIds }
+                    val recentNorm = recent.primaryArtistIds.map { normArtistKey(it) }
+                    artists.any { a -> a in recentNorm }
                 }
                 if (hitsCooldown) return@filter false
+            }
+
+            val albumId = cand.features?.albumOrReleaseId?.takeIf { it.isNotBlank() }
+            if (strictArtistCooldown && config.albumCooldownWindow > 0 && albumId != null) {
+                val albumSlice = state.recentFeatures.takeLast(config.albumCooldownWindow)
+                if (albumSlice.any { it.albumOrReleaseId == albumId }) return@filter false
             }
 
             true
         }
     }
+
+    private fun normArtistKey(raw: String): String =
+        raw.replace(Regex("[^\\p{L}\\p{N}]+"), " ").replace(Regex("\\s+"), " ").trim()
 }
