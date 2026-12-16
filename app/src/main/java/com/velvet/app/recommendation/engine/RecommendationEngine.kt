@@ -159,44 +159,43 @@ class DefaultRecommendationEngine(
                 primarySeed,
                 seedFeatures,
             )
-            val scored = rankedRaw.map { item ->
-                val candFacts = com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
-                    item.candidate.song,
-                    item.candidate.features,
-                )
-                val pop = (kotlin.math.log10(item.candidate.song.viewCount.toDouble() + 1.0) / 9.0)
-                    .coerceIn(0.0, 1.0)
-                val sceneScore = com.velvet.app.recommendation.ranking.SceneRanker.score(
-                    relevance = item.rankScore.coerceAtLeast(0.05),
-                    seed = seedRankFacts,
-                    candidate = candFacts,
-                    popularityPercentile = pop,
-                )
-                Triple(item, candFacts, sceneScore)
-            }.sortedByDescending { it.third }
-
-            val localMates = scored.filter {
-                com.velvet.app.recommendation.ranking.SceneRanker.isSceneMate(seedRankFacts, it.second)
-            }
-            com.velvet.app.diagnostics.DiagnosticsLogger.i(
-                "ALGO-DEBUG",
-                "SceneSeed artist='${primarySeed.artist}' scene=${seedRankFacts.scene} composer='${seedRankFacts.composer.orEmpty()}' label='${seedRankFacts.label.orEmpty()}' localCount=${localMates.size}/${scored.size}",
-            )
             if (seedRankFacts.scene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN) {
-                val byId = scored.associateBy { it.first.candidate.song.id }
-                val localPairs = localMates.map { it.first.candidate.song.id to it.second }
-                val generalPairs = scored
-                    .filterNot { com.velvet.app.recommendation.ranking.SceneRanker.isSceneMate(seedRankFacts, it.second) }
-                    .map { it.first.candidate.song.id to it.second }
-                val selectedIds = com.velvet.app.recommendation.ranking.QueueFiller.fill(
-                    seed = seedRankFacts,
-                    local = localPairs,
-                    general = generalPairs,
-                    target = scored.size.coerceAtLeast(passRequest.limit),
+                // Boost matching regional/devotional scene without forcing same-artist dominance,
+                // so SequenceOptimizer can still vary artists across the queue.
+                val scored = rankedRaw.map { item ->
+                    val candFacts = com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
+                        item.candidate.song,
+                        item.candidate.features,
+                    )
+                    val sameScene = candFacts.scene == seedRankFacts.scene
+                    val boosted = if (sameScene) item.rankScore * 1.45 else item.rankScore
+                    Triple(item, candFacts, boosted)
+                }.sortedByDescending { it.third }
+
+                val localMates = scored.filter { it.second.scene == seedRankFacts.scene }
+                com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                    "ALGO-DEBUG",
+                    "SceneSeed artist='${primarySeed.artist}' scene=${seedRankFacts.scene} localCount=${localMates.size}/${scored.size}",
                 )
-                selectedIds.mapNotNull { byId[it]?.first }
+                if (seedRankFacts.scene == com.velvet.app.recommendation.ranking.Scene.DEVOTIONAL || localMates.size >= 8) {
+                    val byId = scored.associateBy { it.first.candidate.song.id }
+                    val localPairs = localMates.map { it.first.candidate.song.id to it.second }
+                    val generalPairs = scored
+                        .filterNot { it.second.scene == seedRankFacts.scene }
+                        .map { it.first.candidate.song.id to it.second }
+                    val selectedIds = com.velvet.app.recommendation.ranking.QueueFiller.fill(
+                        seed = seedRankFacts,
+                        local = localPairs,
+                        general = generalPairs,
+                        target = scored.size.coerceAtLeast(passRequest.limit),
+                        minLocal = 8,
+                    )
+                    selectedIds.mapNotNull { byId[it]?.first }
+                } else {
+                    scored.map { it.first }
+                }
             } else {
-                scored.map { it.first }
+                rankedRaw
             }
         } else {
             rankedRaw
