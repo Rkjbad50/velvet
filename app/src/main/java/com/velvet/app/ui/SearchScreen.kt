@@ -1437,6 +1437,7 @@ private fun UnifiedResults(vm: SearchViewModel) {
     val state = rememberLazyListState()
     val nav = LocalNav.current
     val response = vm.unified
+    var expandMoreFromYt by remember(response?.query) { mutableStateOf(false) }
 
     LaunchedEffect(state, response?.query, response?.continuationToken) {
         snapshotFlow {
@@ -1504,9 +1505,31 @@ private fun UnifiedResults(vm: SearchViewModel) {
                         SearchSectionKind.RELATED_SONGS,
                         SearchSectionKind.MORE_FROM_YOUTUBE,
                         -> {
-                            item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
-                            val songList = section.entities.mapNotNull { it.song }
-                            itemsIndexed(section.entities, key = { idx, entity -> "${sectionKey}_${entity.key}_$idx" }) { idx, entity ->
+                            val isMoreFromYt = section.kind == SearchSectionKind.MORE_FROM_YOUTUBE
+                            val seeAllAction: (() -> Unit)? = when (section.kind) {
+                                SearchSectionKind.SONGS -> { { vm.selectFilter(SearchFilter.Songs) } }
+                                SearchSectionKind.MORE_FROM_YOUTUBE -> {
+                                    if (section.entities.size > 3 && !expandMoreFromYt) {
+                                        { expandMoreFromYt = true }
+                                    } else {
+                                        null
+                                    }
+                                }
+                                else -> null
+                            }
+                            val seeAllLabel = if (seeAllAction != null) {
+                                if (isMoreFromYt) "Show more" else "See all"
+                            } else null
+                            item(key = "${sectionKey}_hdr") {
+                                BrowseSection(section.title, action = seeAllLabel, onAction = seeAllAction ?: {})
+                            }
+                            val displayedEntities = if (isMoreFromYt && !expandMoreFromYt) {
+                                section.entities.take(3)
+                            } else {
+                                section.entities
+                            }
+                            val songList = displayedEntities.mapNotNull { it.song }
+                            itemsIndexed(displayedEntities, key = { idx, entity -> "${sectionKey}_${entity.key}_$idx" }) { idx, entity ->
                                 val song = entity.song ?: return@itemsIndexed
                                 UnifiedSongRow(
                                     vm = vm,
@@ -1514,7 +1537,7 @@ private fun UnifiedResults(vm: SearchViewModel) {
                                     position = idx.coerceIn(0, (songList.size - 1).coerceAtLeast(0)),
                                     songs = songList,
                                     modifier = Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement),
-                                    showTier = section.kind == SearchSectionKind.MORE_FROM_YOUTUBE,
+                                    showTier = isMoreFromYt,
                                 )
                             }
                         }

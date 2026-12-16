@@ -184,7 +184,10 @@ object PlayerConnection {
             return "PLAYING FROM PLAYLIST" to playlistName
         }
         val albumName = current?.album?.takeIf { it.isNotBlank() }
-        if (queueState.sourceList.size > 1 && albumName != null) {
+        val contextSourceCount = queueState.sourceList.count {
+            it.sourceType == com.velvet.app.playback.QueueSourceType.CONTEXT
+        }
+        if (contextSourceCount > 1 && albumName != null && !albumName.equals(current?.artist, ignoreCase = true)) {
             return "PLAYING FROM ALBUM" to albumName
         }
         val isAutoplay = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(false)

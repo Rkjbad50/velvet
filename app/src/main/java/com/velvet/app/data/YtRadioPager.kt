@@ -154,7 +154,7 @@ fun JsonObject.readPanelPage(): PanelPage? {
         val panel = content.getObject("musicQueueRenderer")
             .getObject("content")
             .getObject("playlistPanelRenderer")
-        if (panel.isEmpty) continue
+        if (panel.isEmpty()) continue
         return PanelPage(
             playlistId = panel.getString("playlistId")?.takeIf { it.isNotBlank() },
             params = panel.getString("params")?.takeIf { it.isNotBlank() },

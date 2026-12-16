@@ -131,7 +131,56 @@ class DefaultRecommendationEngine(
         val evalReasonsById = eval.evalReasonsById
         val rejectionCounts = eval.rejectionCounts
         val dedupedResult = eval.deduped
-        val ranked = ranker.rank(dedupedResult.kept, passRequest, profile, seedFeatures)
+        val seedFacts = primarySeed?.let {
+            com.velvet.app.recommendation.filtering.SessionThemeClassifier.factsFor(it, seedFeatures)
+        }
+        val gatedCandidates = if (
+            seedFacts != null &&
+            seedFacts.theme != com.velvet.app.recommendation.filtering.SessionTheme.UNKNOWN &&
+            passRequest.mode != RecommendationMode.ARTIST_RADIO &&
+            !passRequest.allowExplicitUserIntentOverride
+        ) {
+            dedupedResult.kept.filter { cand ->
+                val candFacts = com.velvet.app.recommendation.filtering.SessionThemeClassifier.factsFor(
+                    cand.song,
+                    cand.features,
+                )
+                if (seedFacts.theme == com.velvet.app.recommendation.filtering.SessionTheme.DEVOTIONAL) {
+                    com.velvet.app.recommendation.filtering.QueueCoherenceGate.isCoherent(seedFacts, candFacts)
+                } else {
+                    candFacts.theme == com.velvet.app.recommendation.filtering.SessionTheme.UNKNOWN ||
+                        candFacts.theme in com.velvet.app.recommendation.filtering.SessionThemeClassifier.allowedFollowers(seedFacts.theme)
+                }
+            }
+        } else {
+            dedupedResult.kept
+        }
+        val rankedRaw = ranker.rank(gatedCandidates, passRequest, profile, seedFeatures)
+        val ranked = if (
+            seedFacts != null &&
+            seedFacts.theme != com.velvet.app.recommendation.filtering.SessionTheme.UNKNOWN &&
+            passRequest.mode != RecommendationMode.ARTIST_RADIO
+        ) {
+            rankedRaw.sortedByDescending { item ->
+                val candFacts = com.velvet.app.recommendation.filtering.SessionThemeClassifier.factsFor(
+                    item.candidate.song,
+                    item.candidate.features,
+                )
+                val artistMatch = primarySeed.artist.isNotBlank() &&
+                    primarySeed.artist.equals(item.candidate.song.artist, ignoreCase = true)
+                val pop = (kotlin.math.log10(item.candidate.song.viewCount.toDouble() + 1.0) / 9.0)
+                    .coerceIn(0.0, 1.0)
+                val coh = com.velvet.app.recommendation.filtering.CoherenceScorer.score(
+                    seed = seedFacts,
+                    candidate = candFacts,
+                    artistMatches = artistMatch,
+                    popularityPercentile = pop,
+                ).total()
+                item.rankScore * 0.55 + coh * 0.45
+            }
+        } else {
+            rankedRaw
+        }
 
         val chronologicalLeadIn = (
             passRequest.recentSongs.takeLast(4) +

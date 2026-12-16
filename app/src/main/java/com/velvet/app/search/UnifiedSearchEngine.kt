@@ -5,6 +5,7 @@ import com.velvet.app.data.Song
 import com.velvet.app.data.YouTube
 import com.velvet.app.data.YouTubeMusicInnertube
 import com.velvet.app.data.YtmSearchBundle
+import com.velvet.app.data.isOriginalMusicAudio
 import com.velvet.app.recommendation.model.SourceTrustTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -256,13 +257,38 @@ class UnifiedSearchEngine(
                 SearchIndex.rank(artistEntities, query, tasteContext = tasteContext).firstOrNull()
             SearchIntent.ALBUM ->
                 SearchIndex.rank(collectionEntities, query, tasteContext = tasteContext).firstOrNull()
-            else ->
-                SearchIndex.rank(
+            else -> {
+                val rankedSongPool = SearchIndex.rank(
                     songEntities,
                     query,
                     tasteContext = tasteContext,
                     providerOrder = providerOrder,
-                ).firstOrNull()
+                )
+                val firstSong = rankedSongPool.firstOrNull()
+                if (firstSong != null && firstSong.tier == SourceTrustTier.OFFICIAL) {
+                    firstSong
+                } else {
+                    val byKey = rankedSongPool.associateBy { it.key }
+                    val topCandidates = rankedSongPool.mapIndexedNotNull { idx, entity ->
+                        val s = entity.song ?: return@mapIndexedNotNull null
+                        val profile = com.velvet.app.playback.SongIdentity.extractTrackProfile(s)
+                        val isOrig = profile.variantType == com.velvet.app.playback.SongIdentity.TrackVariantType.STUDIO &&
+                            s.isOriginalMusicAudio()
+                        TopCandidate(
+                            id = entity.key,
+                            title = s.title,
+                            isOriginalAudio = isOrig,
+                            isOfficial = entity.tier == SourceTrustTier.OFFICIAL,
+                            viewCount = s.viewCount,
+                            providerRank = providerOrder[entity.key] ?: (idx + 1),
+                        )
+                    }
+                    val promoted = if (topCandidates.any { it.isOriginalAudio }) {
+                        TopResultPolicy.choose(query, topCandidates)?.let { byKey[it.id] }
+                    } else null
+                    promoted ?: firstSong
+                }
+            }
         } ?: SearchIndex.rank(
             songEntities + artistEntities + collectionEntities,
             query,
@@ -330,12 +356,28 @@ class UnifiedSearchEngine(
             }
 
         // Tier A rows stay in the primary sections. Tier 2 rows are still fully discoverable,
-        // but they are grouped under "More from YouTube" instead of being silently rejected.
+        // but they are grouped under "More from YouTube" and pruned of podcasts/non-music & off-topic rows.
         val officialSongs = rankedSongs.filter { it.tier == SourceTrustTier.OFFICIAL }
         val officialRelated = rankedRelated.filter { it.tier == SourceTrustTier.OFFICIAL }
+        val aboveKeys = buildSet {
+            topEntity?.let { add(it.key) }
+            officialSongs.forEach { add(it.key) }
+            officialRelated.forEach { add(it.key) }
+            rankedPlaylists.forEach { add(it.key) }
+            rankedAlbums.forEach { add(it.key) }
+            rankedArtists.forEach { add(it.key) }
+        }
         val moreFromYouTube = SearchIndex.rank(
-            rankedSongs.filter { it.tier == SourceTrustTier.THIRD_PARTY } +
-                rankedRelated.filter { it.tier == SourceTrustTier.THIRD_PARTY },
+            (rankedSongs.filter { it.tier == SourceTrustTier.THIRD_PARTY } +
+                rankedRelated.filter { it.tier == SourceTrustTier.THIRD_PARTY })
+                .filter { entity ->
+                    entity.key !in aboveKeys &&
+                        MoreFromYouTubeFilter.keep(
+                            query = query,
+                            title = entity.title,
+                            subtitle = entity.subtitle,
+                        )
+                },
             query,
             tasteContext = tasteContext,
         )

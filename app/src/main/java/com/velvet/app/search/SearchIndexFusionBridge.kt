@@ -58,10 +58,11 @@ object SearchIndexFusionBridge {
     ): List<SearchEntity> {
         if (entities.size <= 1 || query.isBlank()) return entities.toList()
 
-        val intent = guessIntent(query, entities)
+        val coreQuery = SearchIndex.normalizeQueryCore(query).ifBlank { query }
+        val intent = guessIntent(coreQuery, entities)
         val artistIntent = intent == SearchIntent.ARTIST
         val textScores = SearchTextModel.score(
-            query,
+            coreQuery,
             entities.map { entity -> textFields(entity, artistIntent) },
         )
 
@@ -108,7 +109,8 @@ object SearchIndexFusionBridge {
      */
     private fun textFields(entity: SearchEntity, artistIntent: Boolean): List<TextField> {
         val fields = ArrayList<TextField>(4)
-        fields.add(TextField(entity.title, if (artistIntent) 1.5 else TITLE_WEIGHT))
+        val coreTitle = SearchIndex.normalizeQueryCore(entity.title).ifBlank { entity.title }
+        fields.add(TextField(coreTitle, if (artistIntent) 1.5 else TITLE_WEIGHT))
         val segments = entity.subtitle.split('\u2022', '\u00B7', '|')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
