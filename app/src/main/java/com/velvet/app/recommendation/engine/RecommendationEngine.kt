@@ -136,7 +136,7 @@ class DefaultRecommendationEngine(
         }
         val gatedCandidates = if (
             seedFacts != null &&
-            seedFacts.theme != com.velvet.app.recommendation.filtering.SessionTheme.UNKNOWN &&
+            seedFacts.theme == com.velvet.app.recommendation.filtering.SessionTheme.DEVOTIONAL &&
             passRequest.mode != RecommendationMode.ARTIST_RADIO &&
             !passRequest.allowExplicitUserIntentOverride
         ) {
@@ -145,38 +145,58 @@ class DefaultRecommendationEngine(
                     cand.song,
                     cand.features,
                 )
-                if (seedFacts.theme == com.velvet.app.recommendation.filtering.SessionTheme.DEVOTIONAL) {
-                    com.velvet.app.recommendation.filtering.QueueCoherenceGate.isCoherent(seedFacts, candFacts)
-                } else {
-                    candFacts.theme == com.velvet.app.recommendation.filtering.SessionTheme.UNKNOWN ||
-                        candFacts.theme in com.velvet.app.recommendation.filtering.SessionThemeClassifier.allowedFollowers(seedFacts.theme)
-                }
+                com.velvet.app.recommendation.filtering.QueueCoherenceGate.isCoherent(seedFacts, candFacts)
             }
         } else {
             dedupedResult.kept
         }
         val rankedRaw = ranker.rank(gatedCandidates, passRequest, profile, seedFeatures)
         val ranked = if (
-            seedFacts != null &&
-            seedFacts.theme != com.velvet.app.recommendation.filtering.SessionTheme.UNKNOWN &&
+            primarySeed != null &&
             passRequest.mode != RecommendationMode.ARTIST_RADIO
         ) {
-            rankedRaw.sortedByDescending { item ->
-                val candFacts = com.velvet.app.recommendation.filtering.SessionThemeClassifier.factsFor(
+            val seedRankFacts = com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
+                primarySeed,
+                seedFeatures,
+            )
+            val scored = rankedRaw.map { item ->
+                val candFacts = com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
                     item.candidate.song,
                     item.candidate.features,
                 )
-                val artistMatch = primarySeed.artist.isNotBlank() &&
-                    primarySeed.artist.equals(item.candidate.song.artist, ignoreCase = true)
                 val pop = (kotlin.math.log10(item.candidate.song.viewCount.toDouble() + 1.0) / 9.0)
                     .coerceIn(0.0, 1.0)
-                val coh = com.velvet.app.recommendation.filtering.CoherenceScorer.score(
-                    seed = seedFacts,
+                val sceneScore = com.velvet.app.recommendation.ranking.SceneRanker.score(
+                    relevance = item.rankScore.coerceAtLeast(0.05),
+                    seed = seedRankFacts,
                     candidate = candFacts,
-                    artistMatches = artistMatch,
                     popularityPercentile = pop,
-                ).total()
-                item.rankScore * 0.55 + coh * 0.45
+                )
+                Triple(item, candFacts, sceneScore)
+            }.sortedByDescending { it.third }
+
+            val localMates = scored.filter {
+                com.velvet.app.recommendation.ranking.SceneRanker.isSceneMate(seedRankFacts, it.second)
+            }
+            com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                "ALGO-DEBUG",
+                "SceneSeed artist='${primarySeed.artist}' scene=${seedRankFacts.scene} composer='${seedRankFacts.composer.orEmpty()}' label='${seedRankFacts.label.orEmpty()}' localCount=${localMates.size}/${scored.size}",
+            )
+            if (seedRankFacts.scene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN) {
+                val byId = scored.associateBy { it.first.candidate.song.id }
+                val localPairs = localMates.map { it.first.candidate.song.id to it.second }
+                val generalPairs = scored
+                    .filterNot { com.velvet.app.recommendation.ranking.SceneRanker.isSceneMate(seedRankFacts, it.second) }
+                    .map { it.first.candidate.song.id to it.second }
+                val selectedIds = com.velvet.app.recommendation.ranking.QueueFiller.fill(
+                    seed = seedRankFacts,
+                    local = localPairs,
+                    general = generalPairs,
+                    target = scored.size.coerceAtLeast(passRequest.limit),
+                )
+                selectedIds.mapNotNull { byId[it]?.first }
+            } else {
+                scored.map { it.first }
             }
         } else {
             rankedRaw
