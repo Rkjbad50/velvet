@@ -154,7 +154,11 @@ object VelvetMotion {
 fun rememberVelvetShimmerBrush(
     baseColor: Color = velvetColors.raised,
     highlightColor: Color = velvetColors.pressed.copy(alpha = 0.85f),
+    animate: Boolean = true,
 ): Brush {
+    if (!animate) {
+        return androidx.compose.ui.graphics.SolidColor(baseColor)
+    }
     val transition = rememberInfiniteTransition(label = "velvetShimmer")
     val shift by transition.animateFloat(
         initialValue = -600f,
@@ -282,12 +286,12 @@ object OriginTransformCalculator {
     // Fast, crisp, fluid 120Hz springs: responsive entry & zero end-of-close snap
     val windowOpenSpring = spring<Float>(
         dampingRatio = 0.90f,
-        stiffness = 560f,
+        stiffness = 420f,
         visibilityThreshold = 0.001f,
     )
     val windowCloseSpring = spring<Float>(
-        dampingRatio = 0.94f,
-        stiffness = 620f,
+        dampingRatio = 0.92f,
+        stiffness = 460f,
         visibilityThreshold = 0.001f,
     )
     val queueReboundSpring = spring<Float>(
@@ -396,6 +400,10 @@ fun OriginTransformBox(
         fallbackOffsetYPx = 28f * densityPx,
     )
 
+    val specState = remember(origin, boxW, boxH, isExiting) {
+        androidx.compose.runtime.derivedStateOf { currentSpec() }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -412,7 +420,7 @@ fun OriginTransformBox(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = currentSpec().scrimAlpha
+                        alpha = specState.value.scrimAlpha
                     }
                     .background(Color.Black),
             )
@@ -421,7 +429,7 @@ fun OriginTransformBox(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val spec = currentSpec()
+                    val spec = specState.value
                     translationX = spec.translationX
                     translationY = spec.translationY
                     scaleX = spec.scale

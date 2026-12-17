@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -140,10 +141,11 @@ class LibraryStore(private val dir: File) {
     }
 
     /** Writes [data]; throws on failure so the caller can retry and report. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun save(data: LibraryData) {
         val tmp = File(dir, "library.json.tmp")
         FileOutputStream(tmp).use { out ->
-            out.write(json.encodeToString(LibraryData.serializer(), data).toByteArray())
+            json.encodeToStream(LibraryData.serializer(), data, out)
             out.flush()
         }
         if (!tmp.renameTo(file)) {

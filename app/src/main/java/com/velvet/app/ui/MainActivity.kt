@@ -426,11 +426,14 @@ private fun AppRoot() {
             }
 
             if (renderNowPlaying && hasPlayer) {
+                val playerSpec by remember(miniPlayerOrigin, rootWidthPx, rootHeightPx) {
+                    derivedStateOf { computePlayerSpec() }
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
                         .absorbUnhandledMainPointers(isPlayerOpen)
-                        .graphicsLayer { alpha = computePlayerSpec().scrimAlpha }
+                        .graphicsLayer { alpha = playerSpec.scrimAlpha }
                         .background(Color.Black),
                 )
                 Box(
@@ -438,7 +441,6 @@ private fun AppRoot() {
                         .fillMaxSize()
                         .focusGroup()
                         .graphicsLayer {
-                            val playerSpec = computePlayerSpec()
                             translationX = playerSpec.translationX
                             translationY = playerSpec.translationY
                             scaleX = playerSpec.scale
@@ -617,7 +619,7 @@ private fun RouteOverlayHost(
                     }
                 }
                 val entryInteractive = !item.isExiting && !coveredByAbove && !isPlayerOpen && !onboardingVisible
-                if (!item.isExiting && !coveredByAbove) {
+                if (!item.isExiting && !coveredByAbove && item.anim.value >= 0.995f) {
                     Box(Modifier.fillMaxSize().absorbUnhandledMainPointers(true))
                 }
                 OriginTransformBox(
@@ -632,7 +634,9 @@ private fun RouteOverlayHost(
                         .focusProperties { canFocus = entryInteractive }
                         .graphicsLayer { alpha = if (coveredByAbove) 0f else 1f },
                 ) {
-                    RenderDetailRoute(item.entry.route, nav)
+                    FrozenOnExit(frozen = item.isExiting) {
+                        RenderDetailRoute(item.entry.route, nav)
+                    }
                 }
             }
         }
