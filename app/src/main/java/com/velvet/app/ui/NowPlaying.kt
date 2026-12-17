@@ -390,7 +390,7 @@ fun MiniPlayer(
 
     val baseBg = velvetColors.raised
     val gradientBrush = remember(artColor, isDark, baseBg) {
-        val subtleAlpha = if (isDark) 0.28f else 0.16f
+        val subtleAlpha = if (isDark) 0.14f else 0.08f
         Brush.horizontalGradient(
             colors = listOf(
                 artColor.copy(alpha = subtleAlpha),
@@ -400,19 +400,12 @@ fun MiniPlayer(
         )
     }
 
-    val miniCorner = if (isLiquidGlass) 22.dp else 16.dp
+    val miniCorner = 20.dp
     val miniShape = RoundedCornerShape(miniCorner)
-    val miniBgModifier = if (isLiquidGlass) {
-        Modifier
-            .liquidGlassSurface(shape = miniShape, baseColor = baseBg)
-            .background(gradientBrush)
-    } else {
-        Modifier
-            .clip(miniShape)
-            .background(baseBg)
-            .background(gradientBrush)
-            .border(1.dp, velvetColors.glassBorder, miniShape)
-    }
+    val miniBgModifier = Modifier
+        .clip(miniShape)
+        .background(baseBg)
+        .background(gradientBrush)
 
     Column(
         Modifier

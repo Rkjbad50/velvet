@@ -161,40 +161,40 @@ internal fun createLightGlassColors(accent: Color) = VelvetColors(
     glassBorder = VelvetLightPalette.GlassBorder,
 )
 
-/** Apple Music / Samsung OneUI Icy Frosted dark palette: high-density frosted obsidian with crisp specular edges. */
-internal fun createLiquidGlassDarkColors(accent: Color) = VelvetColors(
-    background = Color(0xFF07090E),
-    surface = Color(0xF212161F),
-    raised = Color(0xF51B202C),
-    pressed = Color(0xFA262D3D),
-    text = Color(0xFFF9FAFB),
-    muted = Color(0xFFA6B0C3),
+/** Minimal, fresh & airy Google Material 3 Expressive dark palette. */
+internal fun createM3ExpressiveDarkColors(accent: Color) = VelvetColors(
+    background = Color(0xFF0E1013),
+    surface = Color(0xFF16191E),
+    raised = Color(0xFF1E2229),
+    pressed = Color(0xFF282D36),
+    text = Color(0xFFF3F5F8),
+    muted = Color(0xFF9BA3B0),
     accentText = accent,
-    danger = Color(0xFFFF5A5F),
+    danger = Color(0xFFFF6B6B),
     swipeAdd = Color(0xFF22C55E),
-    rule = Color(0x1FFFFFFF),
-    track = Color(0x2EFFFFFF),
-    glassBorder = Color(0x2EFFFFFF),
+    rule = Color(0xFF252A33),
+    track = Color(0xFF2F3540),
+    glassBorder = Color(0x14FFFFFF),
 )
 
-/** Apple Music / Samsung OneUI Icy Frosted light palette: high-density frosted pearl with crisp white specular rim. */
-internal fun createLiquidGlassLightColors(accent: Color) = VelvetColors(
-    background = Color(0xFFE6EBF3),
-    surface = Color(0xEDFFFFFF),
-    raised = Color(0xF2FFFFFF),
-    pressed = Color(0xFFE0E7F1),
-    text = Color(0xFF14171F),
-    muted = Color(0xFF5D6678),
+/** Minimal, fresh & airy Google Material 3 Expressive light palette. */
+internal fun createM3ExpressiveLightColors(accent: Color) = VelvetColors(
+    background = Color(0xFFF8F9FC),
+    surface = Color(0xFFFFFFFF),
+    raised = Color(0xFFF0F3F8),
+    pressed = Color(0xFFE4E9F2),
+    text = Color(0xFF161922),
+    muted = Color(0xFF5E6675),
     accentText = accent,
     danger = Color(0xFFDC2626),
     swipeAdd = Color(0xFF2E7D32),
-    rule = Color(0x1E0F172A),
-    track = Color(0x280F172A),
-    glassBorder = Color(0xFFCBD5E1),
+    rule = Color(0xFFE5E9F0),
+    track = Color(0xFFD6DCE6),
+    glassBorder = Color(0x140F172A),
 )
 
-private val LocalVelvetColors = staticCompositionLocalOf { createLiquidGlassDarkColors(VelvetAccents.Purple) }
-private val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
+private val LocalVelvetColors = staticCompositionLocalOf { createM3ExpressiveDarkColors(VelvetAccents.Purple) }
+private val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
 
 internal val velvetColors: VelvetColors
     @Composable get() = LocalVelvetColors.current
@@ -203,56 +203,31 @@ internal val isLiquidGlass: Boolean
     @Composable get() = LocalLiquidGlassEnabled.current
 
 /**
- * Samsung OneUI / Apple Music Icy Frosted surface modifier: high-density frosted fill,
- * subtle top-down icy sheen, and crisp directional specular rim highlight.
+ * Clean Material 3 Expressive tonal surface (replaces legacy glass sheen/rim).
  */
 @Composable
 internal fun Modifier.liquidGlassSurface(
     shape: Shape,
     baseColor: Color = velvetColors.surface,
-    sheenAlpha: Float? = null,
-): Modifier {
-    val isDark = velvetColors.background.luminance() < 0.5f
-    val topSheen = sheenAlpha ?: if (isDark) 0.06f else 0.24f
-    val rimTop = if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.96f)
-    val rimBottom = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0x99CBD5E1)
-    return this
-        .clip(shape)
-        .background(baseColor)
-        .background(
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = topSheen),
-                    Color.White.copy(alpha = topSheen * 0.20f),
-                    Color.Transparent,
-                ),
-            ),
-        )
-        .border(
-            width = 1.dp,
-            brush = Brush.verticalGradient(colors = listOf(rimTop, rimBottom)),
-            shape = shape,
-        )
-}
+    @Suppress("UNUSED_PARAMETER") sheenAlpha: Float? = null,
+): Modifier = this
+    .clip(shape)
+    .background(baseColor)
 
-/** Material 3 Expressive / iOS 18 Liquid Glass card surface helper */
+/** Material 3 Expressive tonal card surface helper. */
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(20.dp),
     color: Color = velvetColors.surface,
-    borderColor: Color = velvetColors.glassBorder,
+    @Suppress("UNUSED_PARAMETER") borderColor: Color = velvetColors.glassBorder,
     content: @Composable () -> Unit,
 ) {
-    val surfaceMod = if (isLiquidGlass) {
-        modifier.liquidGlassSurface(shape = shape, baseColor = color)
-    } else {
-        modifier
+    Box(
+        modifier = modifier
             .clip(shape)
-            .background(color)
-            .border(1.dp, borderColor, shape)
-    }
-    Box(modifier = surfaceMod) {
+            .background(color),
+    ) {
         content()
     }
 }
@@ -361,14 +336,14 @@ fun VelvetTheme(content: @Composable () -> Unit) {
     val isDark = config.isDark
     val colors = remember(config.isDark, config.accentColor) {
         val accent = VelvetAccents.colorFor(config.accentColor, config.isDark)
-        if (config.isDark) createLiquidGlassDarkColors(accent) else createLiquidGlassLightColors(accent)
+        if (config.isDark) createM3ExpressiveDarkColors(accent) else createM3ExpressiveLightColors(accent)
     }
     val typography = remember { createTypography(FontFamily.Default, isMonospace = false) }
     val colorScheme = remember(colors, isDark) { colors.colorScheme(dark = isDark) }
 
     CompositionLocalProvider(
         LocalVelvetColors provides colors,
-        LocalLiquidGlassEnabled provides true,
+        LocalLiquidGlassEnabled provides false,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

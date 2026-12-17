@@ -400,7 +400,7 @@ private fun AppRoot() {
                         translationY = -10.dp.toPx() * p
                         alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
                     }
-                    .background(velvetColors.background.copy(alpha = 0.94f))
+                    .background(velvetColors.surface)
                     .navigationBarsPadding(),
             ) {
                 Column(
