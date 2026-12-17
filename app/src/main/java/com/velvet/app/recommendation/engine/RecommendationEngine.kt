@@ -160,12 +160,7 @@ class DefaultRecommendationEngine(
                 primarySeed,
                 seedFeatures,
             )
-            val candFactsById = rankedRaw.associate { item ->
-                item.candidate.song.id to com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
-                    item.candidate.song,
-                    item.candidate.features,
-                )
-            }
+            val relatedFactsById = mutableMapOf<String, com.velvet.app.recommendation.ranking.RankFacts>()
             val effectiveScene = if (seedRankFacts.scene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN) {
                 seedRankFacts.scene
             } else {
@@ -174,7 +169,14 @@ class DefaultRecommendationEngine(
                 }
                 if (relatedItems.size >= 3) {
                     val counts = relatedItems
-                        .mapNotNull { candFactsById[it.candidate.song.id]?.scene }
+                        .map { item ->
+                            relatedFactsById.getOrPut(item.candidate.song.id) {
+                                com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
+                                    item.candidate.song,
+                                    item.candidate.features,
+                                )
+                            }.scene
+                        }
                         .filter { it != com.velvet.app.recommendation.ranking.Scene.UNKNOWN }
                         .groupingBy { it }
                         .eachCount()
@@ -201,7 +203,7 @@ class DefaultRecommendationEngine(
                 // Boost matching scene + observed CoPlayGraph neighbours without forcing same-artist dominance,
                 // so SequenceOptimizer can still vary artists across the queue.
                 val scored = rankedRaw.map { item ->
-                    val candFacts = candFactsById[item.candidate.song.id]
+                    val candFacts = relatedFactsById[item.candidate.song.id]
                         ?: com.velvet.app.recommendation.ranking.SceneRegistry.factsFor(
                             item.candidate.song,
                             item.candidate.features,

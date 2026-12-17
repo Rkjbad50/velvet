@@ -190,10 +190,6 @@ internal fun rememberPosition(intervalMs: Long = 140): Long {
     return position
 }
 
-/** Horizontal swipe skips tracks: left = next, right = previous. */
-private fun Modifier.swipeToSkip(offset: () -> Float, onOffset: (Float) -> Unit): Modifier =
-    swipeToSkip(containerWidth = 0.dp, offset = offset, onOffset = onOffset)
-
 /** Horizontal swipe skips tracks: left = next, right = previous with dynamic threshold. */
 private fun Modifier.swipeToSkip(
     containerWidth: Dp,
@@ -1930,11 +1926,6 @@ private fun DockButton(icon: ImageVector, label: String, iconSize: Int = 24, tin
     ) {
         Icon(icon, label, tint = tint, modifier = Modifier.size(iconSize.dp))
     }
-}
-
-@Composable
-private fun TimeLabel(ms: Long) {
-    Text(formatDuration(ms / 1000), style = MaterialTheme.typography.labelSmall, color = velvetColors.muted)
 }
 
 @Composable

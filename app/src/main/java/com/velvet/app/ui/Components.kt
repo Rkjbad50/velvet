@@ -436,10 +436,6 @@ fun LikedCover(size: Dp, corner: Dp = 14.dp) =
     IconCover(size, corner, velvetColors.accent, Icons.Default.Favorite, velvetColors.onAccent)
 
 @Composable
-fun RecentCover(size: Dp, corner: Dp = 14.dp) =
-    IconCover(size, corner, velvetColors.raised, AppIcons.History, velvetColors.accentText)
-
-@Composable
 fun DownloadsCover(size: Dp, corner: Dp = 14.dp) =
     IconCover(size, corner, velvetColors.raised, AppIcons.Download, velvetColors.accentText)
 
@@ -927,8 +923,6 @@ fun BrowseRow(
         if (showChevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = velvetColors.muted)
     }
 }
-
-fun artistSubtitle(artist: ArtistRef): String = "Artist"
 
 // ------------------------------------------------------------------ collection pages
 

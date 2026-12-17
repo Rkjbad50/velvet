@@ -145,7 +145,11 @@ class Backups(private val context: Context, private val library: Library) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && data.autoBackup && !data.isEmptyLibrary()) {
                     val digest = buildString {
                         append(data.liked.size).append('|')
-                        append(data.playlists.size).append(':').append(data.playlists.sumOf { it.songs.size }).append('|')
+                        append(data.playlists.size).append(':').append(
+                            data.playlists.joinToString(";") { p ->
+                                "${p.id}:${p.name}:${p.customCover.orEmpty()}:${p.coverRef.orEmpty()}:${p.songs.joinToString(",") { it.id }}"
+                            }.hashCode(),
+                        ).append('|')
                         append(data.albums.size).append(':').append(data.artists.size).append('|')
                         append(data.musicLanguages.joinToString(",")).append('|')
                         append(data.eq.hashCode()).append('|').append(data.onboardingCompleted).append('|')
@@ -180,6 +184,12 @@ class Backups(private val context: Context, private val library: Library) {
             ?: throw IOException("Couldn't open that file")
         val incoming = BackupCodec.decode(text)
         library.restore(incoming)
+        val merged = library.data.value
+        if (merged.autoUpdateCheck) {
+            UpdateCheckJobService.schedule(context)
+        } else {
+            UpdateCheckJobService.cancel(context)
+        }
         return incoming.playlists.size
     }
 

@@ -128,10 +128,6 @@ internal fun songCountLabel(count: Int): String = if (count == 1) "1 song" else 
 private fun songMeta(songs: List<Song>): String =
     listOf(songCountLabel(songs.size), totalDuration(songs)).filter { it.isNotBlank() }.joinToString(" • ")
 
-private fun shuffle(songs: List<Song>, playlistId: String? = null, context: PlaybackContext? = null) {
-    if (songs.isNotEmpty()) PlayerConnection.play(songs, 0, shuffled = true, playlistId = playlistId, context = context)
-}
-
 // ------------------------------------------------------------------ YouTube albums & playlists
 
 class AlbumViewModel : ViewModel() {
@@ -626,9 +622,6 @@ fun LocalPlaylistScreen(id: String, onBack: () -> Unit) {
         }
     }
 
-    var recentlyRemoved by remember { mutableStateOf<Pair<Int, PlaylistEntry>?>(null) }
-    var showUndoToast by remember { mutableStateOf(false) }
-
     val songCountStr = songCountLabel(activeEntries.size)
     val coverUrl = when (playlist.coverMode) {
         CoverMode.CUSTOM_IMAGE -> playlist.coverRef?.let { "file://${File(File(context.filesDir, "covers"), it).absolutePath}" }
@@ -933,40 +926,6 @@ fun LocalPlaylistScreen(id: String, onBack: () -> Unit) {
             }
         }
 
-        // 2-second Undo snackbar prompt
-        if (showUndoToast && recentlyRemoved != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
-            ) {
-                GlassSurface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = velvetColors.surface,
-                    borderColor = velvetColors.glassBorder,
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Track removed", color = velvetColors.text, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.width(16.dp))
-                        TextButton(onClick = {
-                            val removed = recentlyRemoved
-                            if (removed != null) {
-                                val currentEntries = playlist.resolvedEntries().toMutableList()
-                                currentEntries.add(removed.first.coerceAtMost(currentEntries.size), removed.second)
-                                library.setPlaylistEntries(playlist.id, currentEntries)
-                                showUndoToast = false
-                                recentlyRemoved = null
-                            }
-                        }) {
-                            Text("UNDO (2s)", color = velvetColors.accentText, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if (showEditSheet) {

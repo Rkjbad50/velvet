@@ -272,16 +272,18 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                 val featuring = artistFeaturingSongs(page)
                 if (featuring.isNotEmpty()) {
                     item(key = "artist_featuring_header") {
-                        SectionTitle("Featuring ${info.name}", action = "Show all") { popularExpanded = true }
+                        SectionTitle("Featuring ${info.name}", action = if (featuring.size > 10) "Show all" else null) {
+                            releasesExpanded = true
+                        }
                     }
                     item(key = "artist_featuring_row") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(featuring, key = { "feat-" + it.id }) { song ->
+                            itemsIndexed(featuring, key = { _, s -> "feat-" + s.id }) { index, song ->
                                 ArtistMiniSongCard(song) {
-                                    PlayerConnection.play(featuring, 0, playlistId = artistSessionId, context = playbackContext)
+                                    PlayerConnection.play(featuring, index, playlistId = artistSessionId, context = playbackContext)
                                 }
                             }
                         }

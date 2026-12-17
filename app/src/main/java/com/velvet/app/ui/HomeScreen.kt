@@ -250,8 +250,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             if (cached.isNotEmpty()) trending = cached
             if (cachedSurveySeeds.isNotEmpty()) surveySeeds = cachedSurveySeeds
             if (cachedSpeedDial.isNotEmpty()) speedDial = cachedSpeedDial.take(9)
-            val nowMs = System.currentTimeMillis()
-            val personalizedFresh = (nowMs - lastPersonalizedFetchedAtMs) in 0 until personalizedFeedMaxAge
             if (cachedBundle.jumpBackIn.isNotEmpty()) jumpBackIn = cachedBundle.jumpBackIn
             if (cachedBundle.quickPicks.isNotEmpty()) {
                 quickPicks = cachedBundle.quickPicks

@@ -522,7 +522,6 @@ internal fun QueueSheet(
     // during Half -> Full and clamping Full -> Half before a separate gesture closes.
     fun atExpanded(): Boolean = liveHeightPx() >= expandedHeightPx - 2f
     fun atPeek(): Boolean = abs(liveHeightPx() - peekHeightPx) <= 4f
-    fun atHidden(): Boolean = liveHeightPx() <= 2f
 
     fun ensureTouchSession(): QueueVerticalSession =
         activeSession ?: QueueVerticalSession(

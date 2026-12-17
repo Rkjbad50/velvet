@@ -315,7 +315,11 @@ fun DeveloperScreen(onBack: () -> Unit) {
                             type = "text/plain"
                         }
                         val shareIntent = Intent.createChooser(sendIntent, "Share VELVET Diagnostics")
-                        context.startActivity(shareIntent)
+                        try {
+                            context.startActivity(shareIntent)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            Toast.makeText(context, "No share app available", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp),

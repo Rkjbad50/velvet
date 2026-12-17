@@ -130,6 +130,9 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
         exo.addListener(listener)
+        if (SleepTimer.state.value is SleepTimer.State.EndOfSong) {
+            exo.pauseAtEndOfMediaItems = true
+        }
         player = exo
         onAudioSession(exo.audioSessionId)
         scope.launch {

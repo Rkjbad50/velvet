@@ -454,12 +454,13 @@ fun SettingsScreen(onBack: () -> Unit) {
         val restoreBackup = rememberRestoreAction()
         SettingsGroup("Backup & restore") {
             ToggleRow(
-                "Back up automatically",
-                if (!VelvetApp.backups.autoSupported) "Needs Android 10 or newer. Use Export below instead"
+                title = "Back up automatically",
+                subtitle = if (!VelvetApp.backups.autoSupported) "Needs Android 10 or newer. Use Export below instead"
                 else "Keeps a copy in Download/VELVET that survives uninstalling" +
-                    if (lastBackup > 0) " · last saved just now" else "",
-                data.autoBackup && VelvetApp.backups.autoSupported,
-                library::setAutoBackup,
+                    if (lastBackup > 0) " · auto-backup active" else "",
+                checked = data.autoBackup && VelvetApp.backups.autoSupported,
+                enabled = VelvetApp.backups.autoSupported,
+                onChange = library::setAutoBackup,
             )
             ActionRow("Export backup", "Save your playlists, likes and settings to a file you choose") { exportBackup() }
             ActionRow("Restore from backup", "Pick a VELVET backup file; it's merged with what's here") { restoreBackup() }
@@ -485,6 +486,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             ActionRow("Reset recommendation profile", "Clears learned listening affinities, skips, and session taste state") {
                 confirm = ConfirmRequest("Reset recommendation profile?", "Your liked songs and playlists remain saved; personalized learning starts fresh.", "Reset profile") {
                     scope.launch {
+                        library.clearListenEvents()
                         VelvetApp.userProfileRepository.resetLocalProfile()
                         Toast.makeText(context, "Recommendation profile reset", Toast.LENGTH_SHORT).show()
                     }
@@ -700,9 +702,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            ActionRow("Project releases", "Narayan") {
-                openReleases(context, "https://github.com/Rkjbad50/velvet")
-            }
             ActionRow(
                 title = "Version",
                 subtitle = "Velvet for Android • Build ${BuildConfig.VERSION_CODE}",
@@ -735,11 +734,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     nav.open(Route.Developer)
                 }
             }
-            val releasesUrl = BuildConfig.RELEASES_URL
-            if (releasesUrl.isNotBlank() && releasesUrl != UPSTREAM_RELEASES_URL && releasesUrl != "$UPSTREAM_RELEASES_URL/latest") {
-                ActionRow("Project releases", "Opens the GitHub releases page") {
-                    openReleases(context, releasesUrl)
-                }
+            val releasesUrl = BuildConfig.RELEASES_URL.ifBlank { UPSTREAM_RELEASES_URL }
+            ActionRow("Project releases", "Opens the GitHub releases page") {
+                openReleases(context, releasesUrl)
             }
         }
 
@@ -1041,11 +1038,25 @@ private fun VelvetSwitch(
 }
 
 @Composable
-private fun ToggleRow(title: String, subtitle: String = "", checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun ToggleRow(
+    title: String,
+    subtitle: String = "",
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) = ToggleRow(title = title, subtitle = subtitle, checked = checked, enabled = true, onChange = onChange)
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String = "",
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

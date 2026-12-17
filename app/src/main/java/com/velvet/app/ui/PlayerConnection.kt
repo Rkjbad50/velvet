@@ -458,9 +458,10 @@ object PlayerConnection {
         pendingExpectedExoSongId = queueManager.current?.id
         pendingExpectedExoUntilMs = monoNowMs() + 900L
         exoSyncSerializer.submit {
-            withController { c ->
+            val directPlayer = controller ?: PlaybackService.player
+            if (directPlayer != null) {
                 QueueExoAdapter.syncToExoPlayer(
-                    player = c,
+                    player = directPlayer,
                     state = queueManager.state,
                     playlistStart = playlistStart,
                     isRadio = isRadio,
@@ -468,6 +469,18 @@ object PlayerConnection {
                     startPositionMs = startPositionMs,
                     fallbackAlbumArt = parentArt,
                 )
+            } else {
+                withController { c ->
+                    QueueExoAdapter.syncToExoPlayer(
+                        player = c,
+                        state = queueManager.state,
+                        playlistStart = playlistStart,
+                        isRadio = isRadio,
+                        autoPlay = autoPlay,
+                        startPositionMs = startPositionMs,
+                        fallbackAlbumArt = parentArt,
+                    )
+                }
             }
         }
     }
@@ -1600,9 +1613,10 @@ object PlayerConnection {
     }
 
     private fun performNextAdvance() {
-        controller?.let { reconcileFromPlayer(it, source = "before_next", force = true) }
+        val activeP = controller ?: PlaybackService.player
+        activeP?.let { reconcileFromPlayer(it, source = "before_next", force = true) }
         val outgoing = current ?: queueManager.current
-        val outgoingPos = controller?.currentPosition ?: savedInitialPositionMs
+        val outgoingPos = activeP?.currentPosition ?: savedInitialPositionMs
         val outgoingDur = durationMs
         val hasUpcoming = queueManager.userQueue.isNotEmpty() ||
             queueManager.upNext.isNotEmpty() ||
@@ -2101,39 +2115,46 @@ object PlayerConnection {
     }
 
     fun previous() {
-        withController { c ->
-            reconcileFromPlayer(c, source = "before_previous", force = true)
-            val pos = c.currentPosition.coerceAtLeast(0L)
-            val dur = durationMs
-            val outgoing = current
-            if (pos > 3000L) {
+        val activeP = controller ?: PlaybackService.player
+        if (activeP != null) {
+            runPreviousWithPlayer(activeP)
+        } else {
+            withController { c -> runPreviousWithPlayer(c) }
+        }
+    }
+
+    private fun runPreviousWithPlayer(p: androidx.media3.common.Player) {
+        reconcileFromPlayer(p, source = "before_previous", force = true)
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        val dur = durationMs
+        val outgoing = current
+        if (pos > 3000L) {
+            outgoing?.let {
+                VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
+            }
+            p.seekTo(0)
+        } else {
+            val prevSong = queueManager.previous(pos)
+            if (prevSong != null) {
+                VelvetApp.eventRecorderOrNull()?.onExplicitTrackAdvance(
+                    outgoingSong = outgoing,
+                    nextSong = prevSong,
+                    positionMs = pos,
+                    durationMs = dur,
+                    repeatModeLabel = currentRepeatLabel(),
+                    transitionReason = "MANUAL_PREVIOUS",
+                )
+                syncQueueState()
+                syncToExoPlayer()
+                requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
+            } else {
                 outgoing?.let {
                     VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
                 }
-                c.seekTo(0)
-            } else {
-                val prevSong = queueManager.previous(pos)
-                if (prevSong != null) {
-                    VelvetApp.eventRecorderOrNull()?.onExplicitTrackAdvance(
-                        outgoingSong = outgoing,
-                        nextSong = prevSong,
-                        positionMs = pos,
-                        durationMs = dur,
-                        repeatModeLabel = currentRepeatLabel(),
-                        transitionReason = "MANUAL_PREVIOUS",
-                    )
-                    syncQueueState()
-                    syncToExoPlayer()
-                    requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
-                } else {
-                    outgoing?.let {
-                        VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
-                    }
-                    savedInitialPositionMs = 0L
-                    pendingSeekTargetMs = 0L
-                    pendingSeekUntilMs = monoNowMs() + 900L
-                    c.seekTo(0)
-                }
+                savedInitialPositionMs = 0L
+                pendingSeekTargetMs = 0L
+                pendingSeekUntilMs = monoNowMs() + 900L
+                p.seekTo(0)
             }
         }
     }

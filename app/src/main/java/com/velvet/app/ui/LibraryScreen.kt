@@ -244,7 +244,7 @@ fun LibraryScreen() {
                         entry.second.add("Liked Songs")
                     }
                     if (!primaryPlaylistMap.containsKey(song.id)) {
-                        primaryPlaylistMap[song.id] = "liked"
+                        primaryPlaylistMap[song.id] = "__liked__"
                     }
                 }
 
@@ -255,7 +255,7 @@ fun LibraryScreen() {
                         entry.second.add("Downloads")
                     }
                     if (!primaryPlaylistMap.containsKey(song.id)) {
-                        primaryPlaylistMap[song.id] = "downloads"
+                        primaryPlaylistMap[song.id] = "__downloads__"
                     }
                 }
 
@@ -520,10 +520,11 @@ fun LibraryScreen() {
                             BrowseSection("Songs in Library (${matchingSongs.size})")
                         }
                         items(matchingSongs, key = { "search-song-${it.song.id}" }) { item ->
+                            val realPlaylistId = item.playlistId?.takeUnless { it == "__liked__" || it == "__downloads__" }
                             SongRow(
                                 song = item.song,
                                 sourceHint = item.sourceHint,
-                                playlistId = item.playlistId,
+                                playlistId = realPlaylistId,
                                 onClick = {
                                     val songList = matchingSongs.map { it.song }
                                     val index = matchingSongs.indexOf(item).coerceAtLeast(0)
