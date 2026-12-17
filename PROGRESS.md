@@ -1,5 +1,43 @@
 # VELVET Offline Development Progress
 
+## Completed: Swipe Artwork Blink Fix, Camera Background Stutter Fix & Apple iOS 18 Liquid Glass UI (Build 9044)
+
+### Backup Snapshot
+- Created pre-edit local backup at `_local_backups/before_blink_and_camera_fix_20261217_1321/` with `RESTORE_NOTE.txt` covering all modified files.
+
+### Task A — Now Playing & MiniPlayer Swipe Artwork Blink Fix
+- **Root Causes Found**:
+  1. `NowPlaying.kt` snapped `artDragAnim` / `miniDragAnim` back to `0f` immediately after `PlayerConnection.next()` / `previous()`, before `NextTapCoalescer` (150ms) emitted the new `PlayerConnection.current` song, causing a 1-frame flash of the previous artwork.
+  2. `Artwork(...)` in `Components.kt` had `crossfade(true)` enabled and no per-track `memoryCacheKey` / `key(song.id)` isolation, and adjacent tracks were not preloaded.
+- **Files Modified**: `app/src/main/java/com/velvet/app/ui/Components.kt`, `app/src/main/java/com/velvet/app/ui/NowPlaying.kt`
+- **Fixes Applied**:
+  - Added `crossfade: Boolean = true` and `memoryCacheKey: String? = null` (`placeholderMemoryCacheKey` locked to the same track only) to `Artwork(...)`.
+  - Added `pendingArtTargetId` / `pendingMiniTargetId` handoff guards so settled swipe cards stay locked in place until `PlayerConnection.current` emits the target song.
+  - Wrapped carousel & MiniPlayer cards in `key(...)` with `crossfade = false` and preloaded `prevSong` + `nextSong` thumbnails into Coil memory cache.
+
+### Task B — Background Audio Stutter & Camera RAM Pressure Fix
+- **Root Causes Found**:
+  1. `PlaybackService.kt` used `DefaultLoadControl` with tight 15s min / 500ms playback buffers and `C.WAKE_MODE_LOCAL`.
+  2. `VelvetApp.kt` had no `onTrimMemory(level)` handler to release Coil's ~25% RAM image cache during Camera launch spikes.
+- **Files Modified**: `app/src/main/java/com/velvet/app/playback/PlaybackService.kt`, `app/src/main/java/com/velvet/app/data/StreamResolver.kt`, `app/src/main/java/com/velvet/app/VelvetApp.kt`
+- **Fixes Applied**:
+  - Upgraded `DefaultLoadControl` to `30_000ms` min / `90_000ms` max / `2_500ms` playback / `5_000ms` rebuffer (`8 MB` target buffer) + `C.WAKE_MODE_NETWORK`.
+  - Added `onTrimMemory(level)` in `VelvetApp.kt` to clear Coil's memory cache on memory pressure without touching active ExoPlayer buffers.
+  - Added lightweight `[PERF-DEBUG]` logs for audio-only stream selection, ExoPlayer rebuffer duration, and `onTrimMemory`.
+  - Confirmed `rememberPosition` in `NowPlaying.kt` already pauses polling via `repeatOnLifecycle(Lifecycle.State.STARTED)` and `AndroidManifest.xml` already declares `foregroundServiceType="mediaPlayback"` + `WAKE_LOCK`.
+
+### iOS 18 Liquid Glass UI + Settings Toggle
+- **Files Modified**: `app/src/main/java/com/velvet/app/data/Library.kt`, `app/src/main/java/com/velvet/app/data/Backup.kt`, `app/src/main/java/com/velvet/app/ui/Theme.kt`, `app/src/main/java/com/velvet/app/ui/MainActivity.kt`, `app/src/main/java/com/velvet/app/ui/NowPlaying.kt`, `app/src/main/java/com/velvet/app/ui/SettingsScreen.kt`
+- **Changes**: Added `LibraryData.liquidGlassEnabled` (default `true`) + `"Liquid Glass UI"` toggle in **Settings -> Appearance & Theme**, iOS 18 translucent frosted dark/light palettes, directional specular rim + top sheen (`liquidGlassSurface` / `GlassSurface`), floating iOS 18 capsule `BottomTabs`, and Liquid Glass `MiniPlayer` / `SettingsScreen` cards.
+
+### User Test Guide
+1. Open **Now Playing**, swipe left/right 5 times rapidly -> incoming artwork should glide in continuously with **zero flash** of the previous cover.
+2. Swipe left/right on the **MiniPlayer** -> track artwork/title should slide smoothly in sync.
+3. Play a song in the background, open **Camera**, take 3–4 photos -> audio should play smoothly without stutter.
+4. Open **Settings -> Appearance & Theme** -> toggle **Liquid Glass UI** ON/OFF and switch **Dark theme** ON/OFF to preview both iOS 18 Liquid Glass and classic modes.
+
+---
+
 ## Completed: Queue Gesture Lock, Developer Options Cleanup & Settings Verification (Build 9024)
 
 ### Backup Snapshot

@@ -202,7 +202,15 @@ private fun MiniPlayerTrackContent(song: Song, modifier: Modifier = Modifier) {
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(song.thumb, 42.dp, corner = 8.dp)
+        androidx.compose.runtime.key(song.id) {
+            Artwork(
+                url = song.thumb,
+                size = 42.dp,
+                corner = 8.dp,
+                crossfade = false,
+                memoryCacheKey = "mini_art_${song.id}",
+            )
+        }
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
             Text(song.title, style = MaterialTheme.typography.titleSmall, color = velvetColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(song.artist, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -248,7 +256,13 @@ private fun NowPlayingArtworkCard(
                 .clip(RoundedCornerShape(artworkCorner)),
             contentAlignment = Alignment.Center,
         ) {
-            Artwork(cardSong.thumb, artworkSize, corner = artworkCorner)
+            Artwork(
+                url = cardSong.thumb,
+                size = artworkSize,
+                corner = artworkCorner,
+                crossfade = false,
+                memoryCacheKey = "np_art_${cardSong.id}",
+            )
 
             Box(
                 modifier = Modifier
@@ -311,8 +325,38 @@ fun MiniPlayer(
     val song = PlayerConnection.current ?: return
     val nextSong = PlayerConnection.upcomingNextSong
     val prevSong = PlayerConnection.previousTrackSong
+    val miniContext = LocalContext.current
+    val miniPx = with(LocalDensity.current) { 42.dp.roundToPx() }
+    LaunchedEffect(song.id, prevSong?.id, nextSong?.id) {
+        listOfNotNull(prevSong, nextSong).forEach { adj ->
+            val url = adj.thumb?.let { com.velvet.app.data.thumbSized(it, miniPx) } ?: return@forEach
+            coil.Coil.imageLoader(miniContext).enqueue(
+                coil.request.ImageRequest.Builder(miniContext)
+                    .data(url)
+                    .memoryCacheKey("mini_art_${adj.id}")
+                    .build(),
+            )
+        }
+    }
     val miniScope = rememberCoroutineScope()
     val miniDragAnim = remember { Animatable(0f) }
+    var pendingMiniTargetId by remember { mutableStateOf<String?>(null) }
+    var pendingMiniSettledSong by remember { mutableStateOf<Song?>(null) }
+    LaunchedEffect(song.id, pendingMiniTargetId) {
+        val targetId = pendingMiniTargetId ?: return@LaunchedEffect
+        if (song.id == targetId) {
+            miniDragAnim.snapTo(0f)
+            pendingMiniTargetId = null
+            pendingMiniSettledSong = null
+        } else {
+            delay(450L)
+            if (pendingMiniTargetId == targetId) {
+                miniDragAnim.snapTo(0f)
+                pendingMiniTargetId = null
+                pendingMiniSettledSong = null
+            }
+        }
+    }
     var trackViewportWidthPx by remember { mutableFloatStateOf(0f) }
     var dragUpY by remember { mutableFloatStateOf(0f) }
     val latestOnOpen by rememberUpdatedState(onOpen)
@@ -345,13 +389,27 @@ fun MiniPlayer(
         )
     }
 
+    val miniCorner = if (isLiquidGlass) 22.dp else 16.dp
+    val miniShape = RoundedCornerShape(miniCorner)
+    val miniBgModifier = if (isLiquidGlass) {
+        Modifier
+            .liquidGlassSurface(shape = miniShape, baseColor = baseBg)
+            .background(gradientBrush)
+    } else {
+        Modifier
+            .clip(miniShape)
+            .background(baseBg)
+            .background(gradientBrush)
+            .border(1.dp, velvetColors.glassBorder, miniShape)
+    }
+
     Column(
         Modifier
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .fillMaxWidth()
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) {
-                    onBoundsInRoot(NavOrigin.fromRect(coords.boundsInRoot(), cornerRadiusDp = 16f))
+                    onBoundsInRoot(NavOrigin.fromRect(coords.boundsInRoot(), cornerRadiusDp = miniCorner.value))
                 }
             }
             .graphicsLayer {
@@ -359,10 +417,7 @@ fun MiniPlayer(
                 scaleY = pressScale
                 translationY = smoothDragUp * 0.25f
             }
-            .clip(RoundedCornerShape(16.dp))
-            .background(baseBg)
-            .background(gradientBrush)
-            .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(16.dp))
+            .then(miniBgModifier)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -442,20 +497,34 @@ fun MiniPlayer(
                             miniScope.launch {
                                 when {
                                     goNext -> {
+                                        val target = latestNextSong
+                                        pendingMiniTargetId = target?.id
+                                        pendingMiniSettledSong = target
                                         miniDragAnim.animateTo(
                                             -slideSpan,
                                             spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
                                         )
                                         PlayerConnection.next()
-                                        miniDragAnim.snapTo(0f)
+                                        if (PlayerConnection.current?.id == target?.id) {
+                                            miniDragAnim.snapTo(0f)
+                                            pendingMiniTargetId = null
+                                            pendingMiniSettledSong = null
+                                        }
                                     }
                                     goPrev -> {
+                                        val target = latestPrevSong
+                                        pendingMiniTargetId = target?.id
+                                        pendingMiniSettledSong = target
                                         miniDragAnim.animateTo(
                                             slideSpan,
                                             spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
                                         )
                                         PlayerConnection.previous()
-                                        miniDragAnim.snapTo(0f)
+                                        if (PlayerConnection.current?.id == target?.id) {
+                                            miniDragAnim.snapTo(0f)
+                                            pendingMiniTargetId = null
+                                            pendingMiniSettledSong = null
+                                        }
                                     }
                                     else -> {
                                         miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
@@ -487,36 +556,45 @@ fun MiniPlayer(
                 val offset = miniDragAnim.value
                 val progress = (abs(offset) / span).coerceIn(0f, 1f)
 
-                if (offset > 1f && prevSong != null) {
+                val shownPrevSong = if (pendingMiniTargetId != null && offset > 1f) pendingMiniSettledSong ?: prevSong else prevSong
+                val shownNextSong = if (pendingMiniTargetId != null && offset < -1f) pendingMiniSettledSong ?: nextSong else nextSong
+
+                if (offset > 1f && shownPrevSong != null) {
+                    androidx.compose.runtime.key("mini_prev_${shownPrevSong.id}") {
+                        MiniPlayerTrackContent(
+                            song = shownPrevSong,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationX = offset - span
+                                    alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
+                                },
+                        )
+                    }
+                }
+                androidx.compose.runtime.key("mini_curr_${song.id}") {
                     MiniPlayerTrackContent(
-                        song = prevSong,
+                        song = song,
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationX = offset - span
-                                alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
+                                translationX = offset
+                                alpha = (1f - 0.35f * progress).coerceIn(0f, 1f)
                             },
                     )
                 }
-                MiniPlayerTrackContent(
-                    song = song,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            translationX = offset
-                            alpha = (1f - 0.35f * progress).coerceIn(0f, 1f)
-                        },
-                )
-                if (offset < -1f && nextSong != null) {
-                    MiniPlayerTrackContent(
-                        song = nextSong,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                translationX = offset + span
-                                alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
-                            },
-                    )
+                if (offset < -1f && shownNextSong != null) {
+                    androidx.compose.runtime.key("mini_next_${shownNextSong.id}") {
+                        MiniPlayerTrackContent(
+                            song = shownNextSong,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationX = offset + span
+                                    alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
+                                },
+                        )
+                    }
                 }
             }
             DockButton(AppIcons.SkipPrevious, "Previous track", iconSize = 22, tint = velvetColors.muted, onClick = PlayerConnection::previous)
@@ -941,11 +1019,28 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(gap))
 
-                // Artwork with Connected Continuous Card Transition + floating Share button
+                // Artwork with Connected Continuous Card Transition + zero-blink preloading
                 val nextSong = PlayerConnection.upcomingNextSong
                 val prevSong = PlayerConnection.previousTrackSong
                 val latestNextSong by rememberUpdatedState(nextSong)
                 val latestPrevSong by rememberUpdatedState(prevSong)
+                var pendingArtTargetId by remember { mutableStateOf<String?>(null) }
+                var pendingArtSettledSong by remember { mutableStateOf<Song?>(null) }
+                LaunchedEffect(song.id, pendingArtTargetId) {
+                    val targetId = pendingArtTargetId ?: return@LaunchedEffect
+                    if (song.id == targetId) {
+                        artDragAnim.snapTo(0f)
+                        pendingArtTargetId = null
+                        pendingArtSettledSong = null
+                    } else {
+                        delay(450L)
+                        if (pendingArtTargetId == targetId) {
+                            artDragAnim.snapTo(0f)
+                            pendingArtTargetId = null
+                            pendingArtSettledSong = null
+                        }
+                    }
+                }
                 BoxWithConstraints(
                     Modifier
                         .weight(1f)
@@ -957,6 +1052,18 @@ fun NowPlayingScreen(
                     if (artworkSize > 16.dp) {
                         val artworkCorner = 24.dp
                         val density = LocalDensity.current
+                        val artPx = with(density) { artworkSize.roundToPx() }
+                        LaunchedEffect(song.id, prevSong?.id, nextSong?.id, artPx) {
+                            listOfNotNull(prevSong, nextSong).forEach { adj ->
+                                val url = adj.thumb?.let { com.velvet.app.data.thumbSized(it, artPx) } ?: return@forEach
+                                coil.Coil.imageLoader(context).enqueue(
+                                    coil.request.ImageRequest.Builder(context)
+                                        .data(url)
+                                        .memoryCacheKey("np_art_${adj.id}")
+                                        .build(),
+                                )
+                            }
+                        }
                         val stridePx = with(density) { (artworkSize + 24.dp).toPx() }.coerceAtLeast(1f)
                         val thresholdPx = with(density) { artworkSize.toPx() * 0.34f }.coerceAtLeast(110f)
                         val offset = artDragAnim.value
@@ -1017,20 +1124,34 @@ fun NowPlayingScreen(
                                             scope.launch {
                                                 when {
                                                     goNext -> {
+                                                        val target = latestNextSong
+                                                        pendingArtTargetId = target?.id
+                                                        pendingArtSettledSong = target
                                                         artDragAnim.animateTo(
                                                             -stridePx,
                                                             spring(stiffness = 420f, dampingRatio = 0.88f),
                                                         )
                                                         PlayerConnection.next()
-                                                        artDragAnim.snapTo(0f)
+                                                        if (PlayerConnection.current?.id == target?.id) {
+                                                            artDragAnim.snapTo(0f)
+                                                            pendingArtTargetId = null
+                                                            pendingArtSettledSong = null
+                                                        }
                                                     }
                                                     goPrev -> {
+                                                        val target = latestPrevSong
+                                                        pendingArtTargetId = target?.id
+                                                        pendingArtSettledSong = target
                                                         artDragAnim.animateTo(
                                                             stridePx,
                                                             spring(stiffness = 420f, dampingRatio = 0.88f),
                                                         )
                                                         PlayerConnection.previous()
-                                                        artDragAnim.snapTo(0f)
+                                                        if (PlayerConnection.current?.id == target?.id) {
+                                                            artDragAnim.snapTo(0f)
+                                                            pendingArtTargetId = null
+                                                            pendingArtSettledSong = null
+                                                        }
                                                     }
                                                     else -> {
                                                         artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
@@ -1042,53 +1163,62 @@ fun NowPlayingScreen(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (offset > 1f && prevSong != null) {
+                            val shownPrevSong = if (pendingArtTargetId != null && offset > 1f) pendingArtSettledSong ?: prevSong else prevSong
+                            val shownNextSong = if (pendingArtTargetId != null && offset < -1f) pendingArtSettledSong ?: nextSong else nextSong
+
+                            if (offset > 1f && shownPrevSong != null) {
+                                androidx.compose.runtime.key("np_prev_${shownPrevSong.id}") {
+                                    NowPlayingArtworkCard(
+                                        cardSong = shownPrevSong,
+                                        artworkSize = artworkSize,
+                                        artworkCorner = artworkCorner,
+                                        isDark = isDark,
+                                        artColor = artColor,
+                                        modifier = Modifier.graphicsLayer {
+                                            translationX = offset - stridePx
+                                            val s = 0.88f + 0.12f * absProgress
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = (0.45f + 0.55f * absProgress).coerceIn(0f, 1f)
+                                        },
+                                    )
+                                }
+                            }
+
+                            androidx.compose.runtime.key("np_curr_${song.id}") {
                                 NowPlayingArtworkCard(
-                                    cardSong = prevSong,
+                                    cardSong = song,
                                     artworkSize = artworkSize,
                                     artworkCorner = artworkCorner,
                                     isDark = isDark,
                                     artColor = artColor,
                                     modifier = Modifier.graphicsLayer {
-                                        translationX = offset - stridePx
-                                        val s = 0.88f + 0.12f * absProgress
+                                        translationX = offset
+                                        val s = 1f - 0.10f * absProgress
                                         scaleX = s
                                         scaleY = s
-                                        alpha = (0.45f + 0.55f * absProgress).coerceIn(0f, 1f)
+                                        alpha = (1f - 0.25f * absProgress).coerceIn(0f, 1f)
                                     },
                                 )
                             }
 
-                            NowPlayingArtworkCard(
-                                cardSong = song,
-                                artworkSize = artworkSize,
-                                artworkCorner = artworkCorner,
-                                isDark = isDark,
-                                artColor = artColor,
-                                modifier = Modifier.graphicsLayer {
-                                    translationX = offset
-                                    val s = 1f - 0.10f * absProgress
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = (1f - 0.25f * absProgress).coerceIn(0f, 1f)
-                                },
-                            )
-
-                            if (offset < -1f && nextSong != null) {
-                                NowPlayingArtworkCard(
-                                    cardSong = nextSong,
-                                    artworkSize = artworkSize,
-                                    artworkCorner = artworkCorner,
-                                    isDark = isDark,
-                                    artColor = artColor,
-                                    modifier = Modifier.graphicsLayer {
-                                        translationX = offset + stridePx
-                                        val s = 0.88f + 0.12f * absProgress
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = (0.45f + 0.55f * absProgress).coerceIn(0f, 1f)
-                                    },
-                                )
+                            if (offset < -1f && shownNextSong != null) {
+                                androidx.compose.runtime.key("np_next_${shownNextSong.id}") {
+                                    NowPlayingArtworkCard(
+                                        cardSong = shownNextSong,
+                                        artworkSize = artworkSize,
+                                        artworkCorner = artworkCorner,
+                                        isDark = isDark,
+                                        artColor = artColor,
+                                        modifier = Modifier.graphicsLayer {
+                                            translationX = offset + stridePx
+                                            val s = 0.88f + 0.12f * absProgress
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = (0.45f + 0.55f * absProgress).coerceIn(0f, 1f)
+                                        },
+                                    )
+                                }
                             }
 
                             // Floating Share Button directly positioned underneath top bar's 3-dot icon

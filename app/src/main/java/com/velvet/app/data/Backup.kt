@@ -88,6 +88,7 @@ fun mergeLibraries(current: LibraryData, incoming: LibraryData): LibraryData {
         autoBackup = incoming.autoBackup,
         eq = incoming.eq,
         isDarkTheme = incoming.isDarkTheme,
+        liquidGlassEnabled = incoming.liquidGlassEnabled,
         amoledMode = incoming.amoledMode,
         accentColor = incoming.accentColor,
         fontPreference = incoming.fontPreference,
@@ -153,7 +154,7 @@ class Backups(private val context: Context, private val library: Library) {
                         append(data.albums.size).append(':').append(data.artists.size).append('|')
                         append(data.musicLanguages.joinToString(",")).append('|')
                         append(data.eq.hashCode()).append('|').append(data.onboardingCompleted).append('|')
-                        append(data.isDarkTheme).append(':').append(data.accentColor).append(':')
+                        append(data.isDarkTheme).append(':').append(data.liquidGlassEnabled).append(':').append(data.accentColor).append(':')
                         append(data.fontPreference).append(':').append(data.seekbarStyle).append(':')
                         append(data.showPulseWave).append(':').append(data.pulseVisualizerStyle).append(':')
                         append(data.country).append(':').append(data.autoplay).append(':')

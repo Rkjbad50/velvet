@@ -411,6 +411,20 @@ class VelvetApp : Application(), ImageLoaderFactory {
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(200L * 1024 * 1024).build() }
         .build()
 
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) {
+            runCatching {
+                coil.Coil.imageLoader(this).memoryCache?.clear()
+            }
+            com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                "PERF-DEBUG",
+                "onTrimMemory level=$level cleared Coil memory cache",
+            )
+        }
+    }
+
     companion object {
         lateinit var instance: VelvetApp
             private set

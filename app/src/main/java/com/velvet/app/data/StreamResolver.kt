@@ -651,14 +651,21 @@ object StreamResolver {
 
     // ---------------------------------------------------------------- shared
 
-    private fun resolved(c: Candidate, fast: Boolean) = Resolved(
-        url = c.url,
-        headers = headersFor(c.url),
-        expiresAtMs = expiryOf(c.url),
-        quality = qualityLabel(c),
-        rendition = "${c.itag}${if (c.drc) "d" else ""}",
-        fast = fast,
-    )
+    private fun resolved(c: Candidate, fast: Boolean): Resolved {
+        val label = qualityLabel(c)
+        com.velvet.app.diagnostics.DiagnosticsLogger.i(
+            "PERF-DEBUG",
+            "AudioOnly stream selected: $label itag=${c.itag} fast=$fast",
+        )
+        return Resolved(
+            url = c.url,
+            headers = headersFor(c.url),
+            expiresAtMs = expiryOf(c.url),
+            quality = label,
+            rendition = "${c.itag}${if (c.drc) "d" else ""}",
+            fast = fast,
+        )
+    }
 
     /** Highest bitrate (Opus wins ties), or the lowest in data-saver mode. */
     internal fun <T> pickBest(items: List<T>, saver: Boolean, kbps: (T) -> Int, opus: (T) -> Boolean): T? {

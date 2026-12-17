@@ -160,15 +160,23 @@ fun Artwork(
     modifier: Modifier = Modifier,
     corner: Dp = 14.dp,
     placeholder: ImageVector = AppIcons.MusicNote,
+    crossfade: Boolean = true,
+    memoryCacheKey: String? = null,
 ) {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
     val sizedUrl = remember(url, px) { url?.let { thumbSized(it, px) } }
-    val request = remember(context, sizedUrl) {
+    val request = remember(context, sizedUrl, crossfade, memoryCacheKey) {
         sizedUrl?.let { target ->
             ImageRequest.Builder(context)
                 .data(target)
-                .crossfade(VelvetMotion.Duration.ArtworkCrossfade)
+                .apply {
+                    if (crossfade) crossfade(VelvetMotion.Duration.ArtworkCrossfade) else crossfade(false)
+                    if (memoryCacheKey != null) {
+                        memoryCacheKey(memoryCacheKey)
+                        placeholderMemoryCacheKey(memoryCacheKey)
+                    }
+                }
                 .build()
         }
     }

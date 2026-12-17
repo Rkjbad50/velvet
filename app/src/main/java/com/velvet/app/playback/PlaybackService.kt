@@ -121,11 +121,13 @@ class PlaybackService : MediaSessionService() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            // start after half a second of audio instead of the default 2.5 s
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Audio-first buffer tuned to survive Camera CPU/network spikes without stutter
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 60_000, 500, 2_000)
+                    .setBufferDurationsMs(30_000, 90_000, 2_500, 5_000)
+                    .setTargetBufferBytes(8 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             )
             .build()
@@ -443,13 +445,32 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        private var rebufferStartedAtMs: Long = 0L
+
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) {
-                if (exo.hasNextMediaItem()) {
-                    exo.seekToNextMediaItem()
-                    exo.prepare()
-                    exo.play()
+            when (playbackState) {
+                Player.STATE_BUFFERING -> {
+                    if (rebufferStartedAtMs == 0L) rebufferStartedAtMs = System.currentTimeMillis()
                 }
+                Player.STATE_READY -> {
+                    if (rebufferStartedAtMs > 0L) {
+                        val durMs = (System.currentTimeMillis() - rebufferStartedAtMs).coerceAtLeast(0L)
+                        rebufferStartedAtMs = 0L
+                        com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                            "PERF-DEBUG",
+                            "ExoPlayer ready after ${durMs}ms buffer",
+                        )
+                    }
+                }
+                Player.STATE_ENDED -> {
+                    rebufferStartedAtMs = 0L
+                    if (exo.hasNextMediaItem()) {
+                        exo.seekToNextMediaItem()
+                        exo.prepare()
+                        exo.play()
+                    }
+                }
+                else -> Unit
             }
         }
 

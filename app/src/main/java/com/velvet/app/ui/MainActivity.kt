@@ -400,7 +400,7 @@ private fun AppRoot() {
                         translationY = -10.dp.toPx() * p
                         alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
                     }
-                    .background(velvetColors.background)
+                    .background(if (isLiquidGlass) Color.Transparent else velvetColors.background)
                     .navigationBarsPadding(),
             ) {
                 Column(
@@ -748,20 +748,41 @@ private fun PersistentRootTabs(
 
 @Composable
 private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
-    HorizontalDivider(color = velvetColors.rule)
-    Row(
+    val liquid = isLiquidGlass
+    if (!liquid) {
+        HorizontalDivider(color = velvetColors.rule)
+    }
+    val barModifier = if (liquid) {
+        Modifier
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                baseColor = velvetColors.raised,
+            )
+            .selectableGroup()
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    } else {
         Modifier
             .fillMaxWidth()
             .background(velvetColors.background)
             .selectableGroup()
-            .padding(horizontal = 16.dp, vertical = 5.dp),
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+    }
+    Row(
+        barModifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEachIndexed { i, tab ->
             val active = i == selected
             val background by animateColorAsState(
-                if (active) velvetColors.surface else velvetColors.background,
+                when {
+                    liquid && active -> velvetColors.accent.copy(alpha = 0.22f)
+                    liquid -> Color.Transparent
+                    active -> velvetColors.surface
+                    else -> velvetColors.background
+                },
                 VelvetMotion.fastTween(),
                 label = "tabBackground",
             )
@@ -770,10 +791,11 @@ private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
                 VelvetMotion.fastTween(),
                 label = "tabContent",
             )
+            val tabShape = if (liquid) RoundedCornerShape(22.dp) else RoundedCornerShape(12.dp)
             Column(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(tabShape)
                     .background(background)
                     .selectable(selected = active, role = Role.Tab) { onSelect(i) }
                     .semantics { contentDescription = tab.label }

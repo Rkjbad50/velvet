@@ -264,6 +264,16 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             SettingsDivider(inset = true)
 
+            ToggleRow(
+                title = "Liquid Glass UI",
+                subtitle = "Apple iOS 18 frosted glass surfaces & specular highlights",
+                checked = data.liquidGlassEnabled,
+                icon = AppIcons.Sparkles,
+                onChange = library::setLiquidGlassEnabled,
+            )
+
+            SettingsDivider(inset = true)
+
             // Accent Color Chooser (Horizontal scrollable with all 10 color swatches + active name badge)
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(
@@ -1128,13 +1138,21 @@ private fun SettingsHeroCard(
     onToggleAutoplay: () -> Unit,
     onOpenDownloads: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = velvetColors.raised,
-        border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+    val heroShape = RoundedCornerShape(26.dp)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .then(
+                if (isLiquidGlass) {
+                    Modifier.liquidGlassSurface(shape = heroShape, baseColor = velvetColors.raised)
+                } else {
+                    Modifier
+                        .clip(heroShape)
+                        .background(velvetColors.raised)
+                        .border(1.dp, velvetColors.glassBorder, heroShape)
+                },
+            ),
     ) {
         Box(
             Modifier
@@ -1143,7 +1161,7 @@ private fun SettingsHeroCard(
                     Brush.linearGradient(
                         colors = listOf(
                             velvetColors.accent.copy(alpha = 0.18f),
-                            velvetColors.raised,
+                            Color.Transparent,
                         ),
                     ),
                 )
@@ -1254,11 +1272,20 @@ private fun SettingsGroup(text: String, content: @Composable ColumnScope.() -> U
             )
             HorizontalDivider(Modifier.weight(1f), color = velvetColors.glassBorder.copy(alpha = 0.5f))
         }
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = velvetColors.raised,
-            border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
-            modifier = Modifier.fillMaxWidth(),
+        val groupShape = RoundedCornerShape(24.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isLiquidGlass) {
+                        Modifier.liquidGlassSurface(shape = groupShape, baseColor = velvetColors.raised)
+                    } else {
+                        Modifier
+                            .clip(groupShape)
+                            .background(velvetColors.raised)
+                            .border(1.dp, velvetColors.glassBorder, groupShape)
+                    },
+                ),
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), content = content)
         }

@@ -57,6 +57,7 @@ data class LibraryData(
     val autoBackup: Boolean = true,
     val eq: EqSettings = EqSettings(),
     val isDarkTheme: Boolean = true,
+    val liquidGlassEnabled: Boolean = true,
     val amoledMode: Boolean = true,
     val accentColor: String = "VELVET",
     val fontPreference: String = "SYSTEM",
@@ -607,6 +608,8 @@ class Library(dir: File) {
     fun setQueueDragReorderEnabled(enabled: Boolean) = update { it.copy(queueDragReorderEnabled = enabled) }
 
     fun setDarkTheme(dark: Boolean) = update { it.copy(isDarkTheme = dark) }
+
+    fun setLiquidGlassEnabled(enabled: Boolean) = update { it.copy(liquidGlassEnabled = enabled) }
 
     fun setAmoledMode(amoled: Boolean) = update { it.copy(amoledMode = amoled) }
 
