@@ -256,20 +256,10 @@ fun SettingsScreen(onBack: () -> Unit) {
         SettingsGroup("Appearance & Theme") {
             ToggleRow(
                 title = "Dark theme",
-                subtitle = if (data.isDarkTheme) "Pitch AMOLED dark surface" else "Translucent daylight glass",
+                subtitle = if (data.isDarkTheme) "Icy obsidian frosted dark" else "Icy pearl frosted light",
                 checked = data.isDarkTheme,
                 icon = Icons.Default.Star,
                 onChange = library::setDarkTheme,
-            )
-
-            SettingsDivider(inset = true)
-
-            ToggleRow(
-                title = "Liquid Glass UI",
-                subtitle = "Apple iOS 18 frosted glass surfaces & specular highlights",
-                checked = data.liquidGlassEnabled,
-                icon = AppIcons.Sparkles,
-                onChange = library::setLiquidGlassEnabled,
             )
 
             SettingsDivider(inset = true)
@@ -338,41 +328,6 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             SettingsDivider(inset = true)
 
-            // Font Chooser Modal Dialog (high-contrast themed popup)
-            var fontDialogOpen by remember { mutableStateOf(false) }
-            val fontOptions = listOf(
-                Triple("SYSTEM", "System font (default)", "Default system typography"),
-                Triple("SPACE_GROTESK", "Space Grotesk", "Modern geometric display sans-serif"),
-                Triple("SOURCE_SERIF", "Source Serif", "Editorial literary serif aesthetic"),
-                Triple("MONOSPACE", "Monospace", "Clean fixed-width code aesthetic"),
-                Triple("COOL_JAZZ", "Cool Jazz", "Expressive handwritten casual style"),
-                Triple("CHOCO_COOKY", "Choco Cooky", "Playful rounded friendly typeface"),
-                Triple("ROSEMARY", "Rosemary", "Graceful rhythmic script"),
-            )
-            val currentFontLabel = fontOptions.firstOrNull { it.first.equals(data.fontPreference, ignoreCase = true) }?.second ?: "System font (default)"
-
-            ActionRow(
-                title = "Font style",
-                subtitle = currentFontLabel,
-                readout = "Change",
-                icon = Icons.Default.Settings,
-            ) {
-                fontDialogOpen = true
-            }
-
-            if (fontDialogOpen) {
-                ThemedRadioSelectionDialog(
-                    title = "Font style",
-                    subtitle = "Select app-wide typography",
-                    options = fontOptions,
-                    selected = data.fontPreference,
-                    onSelect = { library.setFontPreference(it) },
-                    onDismiss = { fontDialogOpen = false },
-                )
-            }
-
-            SettingsDivider(inset = true)
-
             // Seekbar Style inline quick pills + modal dialog
             var seekbarDialogOpen by remember { mutableStateOf(false) }
             val seekbarOptions = listOf(
@@ -400,48 +355,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                     onSelect = { library.setSeekbarStyle(it) },
                     onDismiss = { seekbarDialogOpen = false },
                 )
-            }
-
-            SettingsDivider(inset = true)
-
-            ToggleRow(
-                title = "Pulse wave visualizer",
-                subtitle = "Show beat-synchronized waveform animation in player",
-                checked = data.showPulseWave,
-                icon = AppIcons.Sparkles,
-                onChange = library::setShowPulseWave,
-            )
-
-            if (data.showPulseWave) {
-                var visualizerDialogOpen by remember { mutableStateOf(false) }
-                val visualizerOptions = listOf(
-                    Triple("FLUID_WAVE", "Fluid Wave", "Silky continuous harmonic flow"),
-                    Triple("BEAT_BARS", "Beat Equalizer", "Symmetric studio spectrum bars"),
-                    Triple("NEON_RIPPLE", "Neon Ripple", "Concentric radial acoustic ripples & particles"),
-                    Triple("MINIMAL_CREST", "Minimal Crest", "Acoustic needle & oscilloscope profile"),
-                )
-                val currentVisualizerLabel = visualizerOptions.find { it.first == data.pulseVisualizerStyle }?.second ?: "Fluid Wave"
-
-                SettingsDivider(inset = true)
-                ActionRow(
-                    title = "Visualizer style",
-                    subtitle = "Select motion dynamics and waveform design",
-                    readout = currentVisualizerLabel,
-                    icon = AppIcons.Sparkles,
-                ) {
-                    visualizerDialogOpen = true
-                }
-
-                if (visualizerDialogOpen) {
-                    ThemedRadioSelectionDialog(
-                        title = "Visualizer style",
-                        subtitle = "Select motion dynamics and acoustic waveform design",
-                        options = visualizerOptions,
-                        selected = data.pulseVisualizerStyle,
-                        onSelect = { library.setPulseVisualizerStyle(it) },
-                        onDismiss = { visualizerDialogOpen = false },
-                    )
-                }
             }
         }
 
@@ -921,19 +834,20 @@ fun SettingsScreen(onBack: () -> Unit) {
                         )
                     }
 
+                    val warningColor = if (velvetColors.background.luminance() < 0.5f) Color(0xFFE5A93C) else Color(0xFFB45309)
                     if (info.isRateLimited) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "GitHub API rate limit reached. Cached info shown.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE5A93C),
+                            color = warningColor,
                         )
                     } else if (info.isOffline) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Network offline. Cached info shown.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE5A93C),
+                            color = warningColor,
                         )
                     }
 
@@ -1483,7 +1397,7 @@ private fun MusicLanguagesDialog(
                                 },
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = velvetColors.accent,
-                                    checkmarkColor = Color.White,
+                                    checkmarkColor = velvetColors.onAccent,
                                     uncheckedColor = velvetColors.muted,
                                 ),
                             )

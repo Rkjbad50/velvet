@@ -435,6 +435,7 @@ fun MiniPlayer(
                     velocityTracker.addPosition(down.uptimeMillis, down.position)
                     var totalDx = 0f
                     var totalDy = 0f
+                    var dragDx = 0f
                     var mode = 0 // 0 = undecided, 1 = horizontal skip, 2 = vertical swipe-up open
 
                     while (true) {
@@ -460,9 +461,10 @@ fun MiniPlayer(
                                 adx >= lockSlop && adx > ady * 1.15f -> {
                                     mode = 1
                                     change.consume()
+                                    dragDx = totalDx
                                     val span = (if (trackViewportWidthPx > 0f) trackViewportWidthPx else size.width * 0.55f)
-                                    val nextVal = (miniDragAnim.value + delta.x).coerceIn(-span, span)
-                                    miniScope.launch { miniDragAnim.snapTo(nextVal) }
+                                    val displayDx = dragDx.coerceIn(-span, span)
+                                    miniScope.launch { miniDragAnim.snapTo(displayDx) }
                                 }
                                 ady >= lockSlop && totalDy < -lockSlop && ady >= adx -> {
                                     mode = 2
@@ -473,14 +475,14 @@ fun MiniPlayer(
                             }
                         } else if (mode == 1) {
                             change.consume()
+                            dragDx += delta.x
                             val span = (if (trackViewportWidthPx > 0f) trackViewportWidthPx else size.width * 0.55f)
-                            val raw = miniDragAnim.value + delta.x
-                            val resisted = when {
-                                raw < 0f && latestNextSong == null -> raw * 0.35f
-                                raw > 0f && latestPrevSong == null -> raw * 0.35f
-                                else -> raw
+                            val displayDx = when {
+                                dragDx < 0f && latestNextSong == null -> (dragDx * 0.4f).coerceIn(-span * 0.45f, 0f)
+                                dragDx > 0f && latestPrevSong == null -> (dragDx * 0.4f).coerceIn(0f, span * 0.45f)
+                                else -> dragDx.coerceIn(-span, span)
                             }
-                            miniScope.launch { miniDragAnim.snapTo(resisted.coerceIn(-span, span)) }
+                            miniScope.launch { miniDragAnim.snapTo(displayDx) }
                         } else {
                             change.consume()
                             dragUpY = (dragUpY + delta.y).coerceIn(-160f, 0f)
@@ -490,40 +492,50 @@ fun MiniPlayer(
                     when (mode) {
                         1 -> {
                             val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
-                            val dx = miniDragAnim.value
+                            val dx = dragDx
                             val slideSpan = if (trackViewportWidthPx > 0f) trackViewportWidthPx else size.width * 0.55f
-                            val goNext = (dx < -skipThreshold || (dx < -48f && velX < -480f)) && latestNextSong != null
-                            val goPrev = (dx > skipThreshold || (dx > 48f && velX > 480f)) && latestPrevSong != null
+                            val goNext = dx < -skipThreshold || (dx < -40f && velX < -420f)
+                            val goPrev = dx > skipThreshold || (dx > 40f && velX > 420f)
                             miniScope.launch {
                                 when {
                                     goNext -> {
                                         val target = latestNextSong
-                                        pendingMiniTargetId = target?.id
-                                        pendingMiniSettledSong = target
-                                        miniDragAnim.animateTo(
-                                            -slideSpan,
-                                            spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-                                        )
-                                        PlayerConnection.next()
-                                        if (PlayerConnection.current?.id == target?.id) {
-                                            miniDragAnim.snapTo(0f)
-                                            pendingMiniTargetId = null
-                                            pendingMiniSettledSong = null
+                                        if (target != null) {
+                                            pendingMiniTargetId = target.id
+                                            pendingMiniSettledSong = target
+                                            miniDragAnim.animateTo(
+                                                -slideSpan,
+                                                spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+                                            )
+                                            PlayerConnection.next()
+                                            if (PlayerConnection.current?.id == target.id) {
+                                                miniDragAnim.snapTo(0f)
+                                                pendingMiniTargetId = null
+                                                pendingMiniSettledSong = null
+                                            }
+                                        } else {
+                                            PlayerConnection.next()
+                                            miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                         }
                                     }
                                     goPrev -> {
                                         val target = latestPrevSong
-                                        pendingMiniTargetId = target?.id
-                                        pendingMiniSettledSong = target
-                                        miniDragAnim.animateTo(
-                                            slideSpan,
-                                            spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-                                        )
-                                        PlayerConnection.previous()
-                                        if (PlayerConnection.current?.id == target?.id) {
-                                            miniDragAnim.snapTo(0f)
-                                            pendingMiniTargetId = null
-                                            pendingMiniSettledSong = null
+                                        if (target != null) {
+                                            pendingMiniTargetId = target.id
+                                            pendingMiniSettledSong = target
+                                            miniDragAnim.animateTo(
+                                                slideSpan,
+                                                spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+                                            )
+                                            PlayerConnection.previous()
+                                            if (PlayerConnection.current?.id == target.id) {
+                                                miniDragAnim.snapTo(0f)
+                                                pendingMiniTargetId = null
+                                                pendingMiniSettledSong = null
+                                            }
+                                        } else {
+                                            PlayerConnection.previous()
+                                            miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                         }
                                     }
                                     else -> {
@@ -1079,6 +1091,7 @@ fun NowPlayingScreen(
                                         velocityTracker.addPosition(down.uptimeMillis, down.position)
                                         var totalDx = 0f
                                         var totalDy = 0f
+                                        var dragDx = 0f
                                         var dragging = false
                                         val slop = viewConfiguration.touchSlop
 
@@ -1096,61 +1109,78 @@ fun NowPlayingScreen(
                                             totalDx += delta.x
                                             totalDy += delta.y
                                             if (!dragging) {
-                                                if (abs(totalDx) >= slop * 0.7f && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                                if (abs(totalDx) >= slop * 0.65f && abs(totalDx) > abs(totalDy) * 1.1f) {
                                                     dragging = true
+                                                    dragDx = totalDx
                                                     change.consume()
+                                                    val displayDx = when {
+                                                        dragDx < 0f && latestNextSong == null -> (dragDx * 0.4f).coerceIn(-stridePx * 0.45f, 0f)
+                                                        dragDx > 0f && latestPrevSong == null -> (dragDx * 0.4f).coerceIn(0f, stridePx * 0.45f)
+                                                        else -> dragDx.coerceIn(-stridePx, stridePx)
+                                                    }
+                                                    scope.launch { artDragAnim.snapTo(displayDx) }
                                                 } else if (abs(totalDy) >= slop) {
                                                     break
                                                 }
                                             } else {
                                                 change.consume()
-                                                val raw = artDragAnim.value + delta.x
-                                                val resisted = when {
-                                                    raw < 0f && latestNextSong == null -> raw * 0.32f
-                                                    raw > 0f && latestPrevSong == null -> raw * 0.32f
-                                                    else -> raw
+                                                dragDx += delta.x
+                                                val displayDx = when {
+                                                    dragDx < 0f && latestNextSong == null -> (dragDx * 0.4f).coerceIn(-stridePx * 0.45f, 0f)
+                                                    dragDx > 0f && latestPrevSong == null -> (dragDx * 0.4f).coerceIn(0f, stridePx * 0.45f)
+                                                    else -> dragDx.coerceIn(-stridePx, stridePx)
                                                 }
                                                 scope.launch {
-                                                    artDragAnim.snapTo(resisted.coerceIn(-stridePx, stridePx))
+                                                    artDragAnim.snapTo(displayDx)
                                                 }
                                             }
                                         }
 
                                         if (dragging) {
                                             val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
-                                            val dx = artDragAnim.value
-                                            val goNext = (dx < -thresholdPx || (dx < -48f && velX < -420f)) && latestNextSong != null
-                                            val goPrev = (dx > thresholdPx || (dx > 48f && velX > 420f)) && latestPrevSong != null
+                                            val dx = dragDx
+                                            val goNext = dx < -thresholdPx || (dx < -40f && velX < -380f)
+                                            val goPrev = dx > thresholdPx || (dx > 40f && velX > 380f)
                                             scope.launch {
                                                 when {
                                                     goNext -> {
                                                         val target = latestNextSong
-                                                        pendingArtTargetId = target?.id
-                                                        pendingArtSettledSong = target
-                                                        artDragAnim.animateTo(
-                                                            -stridePx,
-                                                            spring(stiffness = 420f, dampingRatio = 0.88f),
-                                                        )
-                                                        PlayerConnection.next()
-                                                        if (PlayerConnection.current?.id == target?.id) {
-                                                            artDragAnim.snapTo(0f)
-                                                            pendingArtTargetId = null
-                                                            pendingArtSettledSong = null
+                                                        if (target != null) {
+                                                            pendingArtTargetId = target.id
+                                                            pendingArtSettledSong = target
+                                                            artDragAnim.animateTo(
+                                                                -stridePx,
+                                                                spring(stiffness = 420f, dampingRatio = 0.88f),
+                                                            )
+                                                            PlayerConnection.next()
+                                                            if (PlayerConnection.current?.id == target.id) {
+                                                                artDragAnim.snapTo(0f)
+                                                                pendingArtTargetId = null
+                                                                pendingArtSettledSong = null
+                                                            }
+                                                        } else {
+                                                            PlayerConnection.next()
+                                                            artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                                         }
                                                     }
                                                     goPrev -> {
                                                         val target = latestPrevSong
-                                                        pendingArtTargetId = target?.id
-                                                        pendingArtSettledSong = target
-                                                        artDragAnim.animateTo(
-                                                            stridePx,
-                                                            spring(stiffness = 420f, dampingRatio = 0.88f),
-                                                        )
-                                                        PlayerConnection.previous()
-                                                        if (PlayerConnection.current?.id == target?.id) {
-                                                            artDragAnim.snapTo(0f)
-                                                            pendingArtTargetId = null
-                                                            pendingArtSettledSong = null
+                                                        if (target != null) {
+                                                            pendingArtTargetId = target.id
+                                                            pendingArtSettledSong = target
+                                                            artDragAnim.animateTo(
+                                                                stridePx,
+                                                                spring(stiffness = 420f, dampingRatio = 0.88f),
+                                                            )
+                                                            PlayerConnection.previous()
+                                                            if (PlayerConnection.current?.id == target.id) {
+                                                                artDragAnim.snapTo(0f)
+                                                                pendingArtTargetId = null
+                                                                pendingArtSettledSong = null
+                                                            }
+                                                        } else {
+                                                            PlayerConnection.previous()
+                                                            artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                                         }
                                                     }
                                                     else -> {
@@ -1251,19 +1281,6 @@ fun NowPlayingScreen(
                             }
                         }
                     }
-                }
-
-                // Pulse Wave Visualizer (Positioned BETWEEN Cover Art and Song Title)
-                if (settings.showPulseWave) {
-                    Spacer(Modifier.height(gap))
-                    AudioWaveformVisualizer(
-                        isPlaying = isPlaying,
-                        accent = accent,
-                        style = settings.pulseVisualizerStyle,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                    )
                 }
 
                 Spacer(Modifier.height(gap))
@@ -1911,7 +1928,7 @@ private fun ModernControlDock(accent: Color) {
             animationSpec = VelvetMotion.Springs.TactilePress,
             label = "playPauseScale",
         )
-        val playPauseIconColor = if (accent.luminance() > 0.55f) Color(0xFF09140D) else Color.White
+        val playPauseIconColor = velvetColors.onAccent
         val playVisualState = when {
             PlayerConnection.isBuffering -> 2
             PlayerConnection.isPlaying -> 1
@@ -2228,7 +2245,7 @@ private fun PlayerBottomCards(
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
                     ),
-                    color = if (sleepActive) (if (isDark) Color.White else accent) else velvetColors.muted,
+                    color = if (sleepActive) (if (isDark) Color.White else velvetColors.text) else velvetColors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2239,11 +2256,27 @@ private fun PlayerBottomCards(
 
 @Composable
 private fun DockButton(icon: ImageVector, label: String, iconSize: Int = 24, tint: Color = velvetColors.text, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = VelvetMotion.Springs.TactilePress,
+        label = "dockBtnScale",
+    )
     Box(
         Modifier
             .size(48.dp)
+            .scale(scale)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, label, tint = tint, modifier = Modifier.size(iconSize.dp))

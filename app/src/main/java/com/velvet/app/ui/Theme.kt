@@ -161,39 +161,39 @@ internal fun createLightGlassColors(accent: Color) = VelvetColors(
     glassBorder = VelvetLightPalette.GlassBorder,
 )
 
-/** Apple iOS 18 Liquid Glass dark palette: frosted obsidian surfaces with luminous specular edges. */
+/** Apple Music / Samsung OneUI Icy Frosted dark palette: high-density frosted obsidian with crisp specular edges. */
 internal fun createLiquidGlassDarkColors(accent: Color) = VelvetColors(
-    background = Color(0xFF06080D),
-    surface = Color(0xB3141924),
-    raised = Color(0xCC1E2534),
-    pressed = Color(0xDE2A3346),
+    background = Color(0xFF07090E),
+    surface = Color(0xF212161F),
+    raised = Color(0xF51B202C),
+    pressed = Color(0xFA262D3D),
     text = Color(0xFFF9FAFB),
     muted = Color(0xFFA6B0C3),
     accentText = accent,
     danger = Color(0xFFFF5A5F),
     swipeAdd = Color(0xFF22C55E),
-    rule = Color(0x28FFFFFF),
-    track = Color(0x38FFFFFF),
-    glassBorder = Color(0x42FFFFFF),
+    rule = Color(0x1FFFFFFF),
+    track = Color(0x2EFFFFFF),
+    glassBorder = Color(0x2EFFFFFF),
 )
 
-/** Apple iOS 18 Liquid Glass light palette: airy translucent pearl glass with crisp white specular rim. */
+/** Apple Music / Samsung OneUI Icy Frosted light palette: high-density frosted pearl with crisp white specular rim. */
 internal fun createLiquidGlassLightColors(accent: Color) = VelvetColors(
-    background = Color(0xFFF1F4F9),
-    surface = Color(0xC8FFFFFF),
-    raised = Color(0xDEFFFFFF),
-    pressed = Color(0xEBE7ECF4),
+    background = Color(0xFFE6EBF3),
+    surface = Color(0xEDFFFFFF),
+    raised = Color(0xF2FFFFFF),
+    pressed = Color(0xFFE0E7F1),
     text = Color(0xFF14171F),
     muted = Color(0xFF5D6678),
     accentText = accent,
     danger = Color(0xFFDC2626),
     swipeAdd = Color(0xFF2E7D32),
-    rule = Color(0x240F172A),
-    track = Color(0x2E0F172A),
-    glassBorder = Color(0xB8FFFFFF),
+    rule = Color(0x1E0F172A),
+    track = Color(0x280F172A),
+    glassBorder = Color(0xFFCBD5E1),
 )
 
-private val LocalVelvetColors = staticCompositionLocalOf { createPitchAmoledColors(VelvetAccents.Purple) }
+private val LocalVelvetColors = staticCompositionLocalOf { createLiquidGlassDarkColors(VelvetAccents.Purple) }
 private val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
 
 internal val velvetColors: VelvetColors
@@ -203,8 +203,8 @@ internal val isLiquidGlass: Boolean
     @Composable get() = LocalLiquidGlassEnabled.current
 
 /**
- * Apple iOS 18 Liquid Glass surface modifier: translucent glass fill, top-down specular sheen,
- * and directional specular rim highlight (brighter on the top edge where light hits the glass).
+ * Samsung OneUI / Apple Music Icy Frosted surface modifier: high-density frosted fill,
+ * subtle top-down icy sheen, and crisp directional specular rim highlight.
  */
 @Composable
 internal fun Modifier.liquidGlassSurface(
@@ -213,9 +213,9 @@ internal fun Modifier.liquidGlassSurface(
     sheenAlpha: Float? = null,
 ): Modifier {
     val isDark = velvetColors.background.luminance() < 0.5f
-    val topSheen = sheenAlpha ?: if (isDark) 0.11f else 0.36f
-    val rimTop = Color.White.copy(alpha = if (isDark) 0.34f else 0.90f)
-    val rimBottom = Color.White.copy(alpha = if (isDark) 0.06f else 0.24f)
+    val topSheen = sheenAlpha ?: if (isDark) 0.06f else 0.24f
+    val rimTop = if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.96f)
+    val rimBottom = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0x99CBD5E1)
     return this
         .clip(shape)
         .background(baseColor)
@@ -223,7 +223,7 @@ internal fun Modifier.liquidGlassSurface(
             Brush.verticalGradient(
                 colors = listOf(
                     Color.White.copy(alpha = topSheen),
-                    Color.White.copy(alpha = topSheen * 0.25f),
+                    Color.White.copy(alpha = topSheen * 0.20f),
                     Color.Transparent,
                 ),
             ),
@@ -344,41 +344,31 @@ private fun createTypography(family: FontFamily, isMonospace: Boolean = false) =
 @Immutable
 private data class VelvetThemeConfig(
     val isDark: Boolean,
-    val liquidGlass: Boolean,
     val accentColor: String,
-    val fontPreference: String,
 )
 
 @Composable
 fun VelvetTheme(content: @Composable () -> Unit) {
     val library = VelvetApp.library
     val initialConfig = remember(library) {
-        library.data.value.let { VelvetThemeConfig(it.isDarkTheme, it.liquidGlassEnabled, it.accentColor, it.fontPreference) }
+        library.data.value.let { VelvetThemeConfig(it.isDarkTheme, it.accentColor) }
     }
     val config by remember(library) {
         library.data
-            .map { VelvetThemeConfig(it.isDarkTheme, it.liquidGlassEnabled, it.accentColor, it.fontPreference) }
+            .map { VelvetThemeConfig(it.isDarkTheme, it.accentColor) }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = initialConfig)
     val isDark = config.isDark
-    val colors = remember(config.isDark, config.liquidGlass, config.accentColor) {
+    val colors = remember(config.isDark, config.accentColor) {
         val accent = VelvetAccents.colorFor(config.accentColor, config.isDark)
-        when {
-            config.liquidGlass && config.isDark -> createLiquidGlassDarkColors(accent)
-            config.liquidGlass && !config.isDark -> createLiquidGlassLightColors(accent)
-            config.isDark -> createPitchAmoledColors(accent)
-            else -> createLightGlassColors(accent)
-        }
+        if (config.isDark) createLiquidGlassDarkColors(accent) else createLiquidGlassLightColors(accent)
     }
-    val typography = remember(config.fontPreference) {
-        val fontName = config.fontPreference
-        createTypography(getFontFamily(fontName), isMonospace = fontName.equals("MONOSPACE", ignoreCase = true))
-    }
+    val typography = remember { createTypography(FontFamily.Default, isMonospace = false) }
     val colorScheme = remember(colors, isDark) { colors.colorScheme(dark = isDark) }
 
     CompositionLocalProvider(
         LocalVelvetColors provides colors,
-        LocalLiquidGlassEnabled provides config.liquidGlass,
+        LocalLiquidGlassEnabled provides true,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

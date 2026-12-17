@@ -362,13 +362,14 @@ internal object ReleaseCheck {
 
         val installedCode = if (installedVersionCode > 0) installedVersionCode else BuildConfig.VERSION_CODE
 
-        val appUpdateState = if ((rateLimited || offline) && cached == null) {
+        val hasError = rateLimited || offline || errorMsg != null
+        val appUpdateState = if (hasError && cached == null) {
             AppUpdateState.Error(
                 message = errorMsg ?: "Failed to check for updates",
                 isRateLimited = rateLimited,
                 isOffline = offline,
             )
-        } else if (cached != null && (rateLimited || offline)) {
+        } else if (cached != null && hasError) {
             cached.appUpdateState
         } else {
             evaluateAppUpdate(
@@ -431,7 +432,7 @@ internal object ReleaseCheck {
             trigger = trigger,
         )
 
-        if (!rateLimited && !offline) {
+        if (!hasError) {
             cachedUpdateInfo = result
             lastCheckTimestamp = now
             lastIncludedPrereleases = includePrereleases

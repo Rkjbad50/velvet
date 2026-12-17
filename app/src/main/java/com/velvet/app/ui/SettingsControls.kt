@@ -54,10 +54,14 @@ internal fun ConsoleReadout(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier = modifier
-            .panel(RoundedCornerShape(5.dp), fill = VelvetInk, stroke = VelvetAmber.copy(alpha = 0.24f))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .panel(
+                RoundedCornerShape(8.dp),
+                fill = velvetColors.accent.copy(alpha = 0.14f),
+                stroke = velvetColors.accent.copy(alpha = 0.28f),
+            )
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         style = MaterialTheme.typography.labelSmall,
-        color = VelvetAmber,
+        color = velvetColors.accentText,
         textAlign = TextAlign.End,
     )
 }

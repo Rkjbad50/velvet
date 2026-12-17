@@ -400,7 +400,7 @@ private fun AppRoot() {
                         translationY = -10.dp.toPx() * p
                         alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
                     }
-                    .background(if (isLiquidGlass) Color.Transparent else velvetColors.background)
+                    .background(velvetColors.background.copy(alpha = 0.94f))
                     .navigationBarsPadding(),
             ) {
                 Column(

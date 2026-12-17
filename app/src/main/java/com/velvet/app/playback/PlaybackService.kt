@@ -185,10 +185,10 @@ class PlaybackService : MediaSessionService() {
         SleepTimer.cancel()
         announce(announcedSessionId, open = false)
         player = null
-        session?.run {
+        if (::exo.isInitialized) {
             exo.release()
-            release()
         }
+        session?.release()
         session = null
         super.onDestroy()
     }
@@ -349,13 +349,13 @@ class PlaybackService : MediaSessionService() {
                     scope.launch(Dispatchers.Main) {
                         PlayerConnection.next()
                     }
-                    return SessionResult.RESULT_SUCCESS
+                    return androidx.media3.session.SessionError.INFO_CANCELLED
                 }
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
                     scope.launch(Dispatchers.Main) {
                         PlayerConnection.previous()
                     }
-                    return SessionResult.RESULT_SUCCESS
+                    return androidx.media3.session.SessionError.INFO_CANCELLED
                 }
             }
             return super.onPlayerCommandRequest(session, controller, playerCommand)

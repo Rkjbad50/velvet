@@ -254,6 +254,7 @@ private fun Modifier.seekBarPointerInput(
                     break
                 }
                 if (!change.pressed) {
+                    change.consume()
                     latestDrag(null)
                     latestPreview(null)
                     latestCommit(latestFraction)

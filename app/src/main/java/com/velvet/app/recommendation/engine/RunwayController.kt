@@ -4,11 +4,8 @@ import com.velvet.app.data.LibraryData
 import com.velvet.app.data.Song
 import com.velvet.app.diagnostics.DiagnosticsLogger
 import com.velvet.app.diagnostics.QueueHealthMonitor
-import com.velvet.app.playback.SongIdentity
-import com.velvet.app.recommendation.candidates.InstantTrackCatalog
 import com.velvet.app.recommendation.candidates.LibraryIndex
 import com.velvet.app.recommendation.features.TrackFeatureRepository
-import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -246,7 +243,8 @@ class RunwayController(
 
         val job = scope.launch {
             val t0 = clock()
-            if (!snap.isArtistRadioActive && directYtmRadioProvider != null) {
+            val isRepeatOne = snap.repeatMode == com.velvet.app.playback.RepeatMode.ONE
+            if (!snap.isArtistRadioActive && !isRepeatOne && directYtmRadioProvider != null) {
                 val anchor = (if (seedId != null) {
                     (listOfNotNull(snap.currentSong) + snap.upcomingSongs + snap.userQueueSongs + snap.historySongs)
                         .firstOrNull { it.id == seedId }
@@ -260,6 +258,10 @@ class RunwayController(
                         snap.historySongs.forEach { add(it.id) }
                     }
                     val rawYtm = runCatching { directYtmRadioProvider.invoke(anchor) }.getOrDefault(emptyList())
+                    val latestSnap = snapshotProvider()
+                    if (latestSnap.queueVersion != snap.queueVersion && !force) {
+                        return@launch
+                    }
                     val directSongs = rawYtm
                         .filter { it.id !in excludedIds && !dismissedFilter(it) }
                         .distinctBy { it.id }

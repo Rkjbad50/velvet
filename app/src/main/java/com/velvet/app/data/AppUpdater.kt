@@ -206,37 +206,39 @@ object AppUpdater {
             requestBuilder.header("Range", "bytes=$existingLength-")
         }
 
-        val response = http.newCall(requestBuilder.build()).execute()
-        if (!response.isSuccessful && response.code != 206) {
-            // If Range was not accepted (e.g. 416), delete and restart from scratch
-            if (existingLength > 0L) {
-                destinationFile.delete()
-                return downloadApk(http, downloadUrl, destinationFile, onProgress)
-            }
-            throw IOException("Download failed with HTTP ${response.code}: ${response.message}")
-        }
-
-        val body = response.body ?: throw IOException("Empty response body from $downloadUrl")
-        val isAppend = response.code == 206 && existingLength > 0L
-        val totalBytes = if (isAppend) {
-            existingLength + body.contentLength()
-        } else {
-            body.contentLength()
-        }
-
-        val fos = FileOutputStream(destinationFile, isAppend)
-        val buffer = ByteArray(8192)
-        var bytesReadTotal = if (isAppend) existingLength else 0L
-
-        fos.use { output ->
-            body.byteStream().use { input ->
-                var read: Int
-                while (input.read(buffer).also { read = it } != -1) {
-                    output.write(buffer, 0, read)
-                    bytesReadTotal += read
-                    onProgress(bytesReadTotal, totalBytes)
+        http.newCall(requestBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful && response.code != 206) {
+                // If Range was not accepted (e.g. 416), delete and restart from scratch
+                if (existingLength > 0L) {
+                    destinationFile.delete()
+                    return downloadApk(http, downloadUrl, destinationFile, onProgress)
                 }
-                output.flush()
+                throw IOException("Download failed with HTTP ${response.code}: ${response.message}")
+            }
+
+            val body = response.body ?: throw IOException("Empty response body from $downloadUrl")
+            val isAppend = response.code == 206 && existingLength > 0L
+            val contentLength = body.contentLength()
+            val totalBytes = when {
+                contentLength <= 0L -> -1L
+                isAppend -> existingLength + contentLength
+                else -> contentLength
+            }
+
+            val fos = FileOutputStream(destinationFile, isAppend)
+            val buffer = ByteArray(8192)
+            var bytesReadTotal = if (isAppend) existingLength else 0L
+
+            fos.use { output ->
+                body.byteStream().use { input ->
+                    var read: Int
+                    while (input.read(buffer).also { read = it } != -1) {
+                        output.write(buffer, 0, read)
+                        bytesReadTotal += read
+                        onProgress(bytesReadTotal, totalBytes)
+                    }
+                    output.flush()
+                }
             }
         }
 
