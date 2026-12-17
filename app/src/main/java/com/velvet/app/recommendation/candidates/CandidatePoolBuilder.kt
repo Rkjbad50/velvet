@@ -207,7 +207,8 @@ class CandidatePoolBuilder(
         // Apply per-artist pre-rank pool diversity cap in non-Artist-Radio modes
         val maxPerArtist = when {
             request.mode == RecommendationMode.ARTIST_RADIO -> Int.MAX_VALUE
-            rawMergedByVideoId.size >= 24 -> 3
+            rawMergedByVideoId.size >= 40 -> 3
+            rawMergedByVideoId.size >= 24 -> 4
             else -> 6
         }
         val artistCounts = mutableMapOf<String, Int>()

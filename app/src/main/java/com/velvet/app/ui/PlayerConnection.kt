@@ -315,6 +315,14 @@ object PlayerConnection {
     var queue by mutableStateOf<List<QueueItem>>(emptyList())
         private set
 
+    val upcomingNextSong: Song?
+        get() = queueState.userQueue.firstOrNull()?.song
+            ?: queueState.upNext.firstOrNull()?.song
+            ?: if (queueState.repeatMode == RepeatMode.ALL) queueState.sourceList.firstOrNull()?.song else null
+
+    val previousTrackSong: Song?
+        get() = queueState.history.lastOrNull()?.song
+
     /** Always 0: the current item is always the first element of [queue]. */
     val index: Int get() = 0
 

@@ -36,7 +36,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -227,24 +238,70 @@ fun SettingsScreen(onBack: () -> Unit) {
     ) {
         SettingsHeading("Settings", onBack)
 
+        // Modern Hero Overview Card with quick-glance Velvet status pills
+        SettingsHeroCard(
+            version = version,
+            accentName = data.accentColor,
+            isDarkTheme = data.isDarkTheme,
+            isHiRes = !data.dataSaver,
+            autoplay = data.autoplay,
+            downloadsCount = data.downloads.size,
+            downloadsMb = downloadsMb,
+            onToggleTheme = { library.setDarkTheme(!data.isDarkTheme) },
+            onToggleHiRes = { PlayerConnection.setHiRes(data.dataSaver) },
+            onToggleAutoplay = { library.setAutoplay(!data.autoplay) },
+            onOpenDownloads = { nav.open(Route.Downloads) },
+        )
+
         SettingsGroup("Appearance & Theme") {
             ToggleRow(
-                "Dark theme",
-                "",
-                data.isDarkTheme,
-                library::setDarkTheme,
+                title = "Dark theme",
+                subtitle = if (data.isDarkTheme) "Pitch AMOLED dark surface" else "Translucent daylight glass",
+                checked = data.isDarkTheme,
+                icon = Icons.Default.Star,
+                onChange = library::setDarkTheme,
             )
 
-            // Accent Color Chooser (Horizontal scrollable with all 10 color swatches)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text("Accent color", style = MaterialTheme.typography.titleMedium)
-                Text("Choose your preferred theme accent", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
-                Spacer(Modifier.size(10.dp))
+            SettingsDivider(inset = true)
+
+            // Accent Color Chooser (Horizontal scrollable with all 10 color swatches + active name badge)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Accent color", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Personalize buttons, highlights & glow",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = velvetColors.muted,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = velvetColors.accent.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            velvetColors.accent.copy(alpha = 0.35f),
+                        ),
+                    ) {
+                        Text(
+                            text = data.accentColor.replaceFirstChar { it.uppercase() },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = velvetColors.accentText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.size(12.dp))
                 val isDark = velvetColors.surface.luminance() < 0.5f
                 val selectionRingColor = if (isDark) Color.White else velvetColors.text
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     VelvetAccents.available.forEach { (name, color) ->
@@ -252,7 +309,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         val checkTint = if (color.luminance() > 0.55f) VelvetInk else Color.White
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(color)
                                 .clickable { library.setAccentColor(name) }
@@ -269,9 +326,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-
-
-            SettingsDivider()
+            SettingsDivider(inset = true)
 
             // Font Chooser Modal Dialog (high-contrast themed popup)
             var fontDialogOpen by remember { mutableStateOf(false) }
@@ -289,7 +344,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             ActionRow(
                 title = "Font style",
                 subtitle = currentFontLabel,
-                readout = "Select",
+                readout = "Change",
+                icon = Icons.Default.Settings,
             ) {
                 fontDialogOpen = true
             }
@@ -305,9 +361,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
-            SettingsDivider()
+            SettingsDivider(inset = true)
 
-            // Seekbar Style selector (Minimal, Wide, DotMatrix) via Themed Modal Dialog
+            // Seekbar Style inline quick pills + modal dialog
             var seekbarDialogOpen by remember { mutableStateOf(false) }
             val seekbarOptions = listOf(
                 Triple("MINIMAL", "Minimal", "Ultra-clean thin timeline bar"),
@@ -318,7 +374,9 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             ActionRow(
                 title = "Seekbar style",
-                subtitle = currentSeekbarLabel,
+                subtitle = "Now Playing timeline appearance",
+                readout = currentSeekbarLabel,
+                icon = Icons.Default.PlayArrow,
             ) {
                 seekbarDialogOpen = true
             }
@@ -334,12 +392,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
-            SettingsDivider()
+            SettingsDivider(inset = true)
 
             ToggleRow(
                 title = "Pulse wave visualizer",
                 subtitle = "Show beat-synchronized waveform animation in player",
                 checked = data.showPulseWave,
+                icon = AppIcons.Sparkles,
                 onChange = library::setShowPulseWave,
             )
 
@@ -353,10 +412,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
                 val currentVisualizerLabel = visualizerOptions.find { it.first == data.pulseVisualizerStyle }?.second ?: "Fluid Wave"
 
+                SettingsDivider(inset = true)
                 ActionRow(
                     title = "Visualizer style",
                     subtitle = "Select motion dynamics and waveform design",
                     readout = currentVisualizerLabel,
+                    icon = AppIcons.Sparkles,
                 ) {
                     visualizerDialogOpen = true
                 }
@@ -374,7 +435,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
         }
 
-        SettingsGroup("Playback") {
+        SettingsGroup("Playback & Audio") {
             // Multiple choice music listening languages
             var languagesDialogOpen by remember { mutableStateOf(false) }
             val currentLangs = data.musicLanguages.ifEmpty { listOf("Hindi", "English") }
@@ -384,6 +445,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 title = "Listening languages",
                 subtitle = langsSummary,
                 readout = "${currentLangs.size} active",
+                icon = AppIcons.QueueMusic,
             ) {
                 languagesDialogOpen = true
             }
@@ -399,6 +461,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
+            SettingsDivider(inset = true)
+
             var countryDialogOpen by remember { mutableStateOf(false) }
             val currentCountry = ChartCountries.normalize(
                 data.country,
@@ -408,6 +472,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 title = "Chart region",
                 subtitle = "Region used for the Home trending chart",
                 readout = currentCountry,
+                icon = Icons.Default.Star,
             ) {
                 countryDialogOpen = true
             }
@@ -423,36 +488,58 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
-            SettingsDivider()
-            ToggleRow("Autoplay", "Keep playing similar songs when your queue ends", data.autoplay, library::setAutoplay)
+            SettingsDivider(inset = true)
             ToggleRow(
-                "Mix languages in Autoplay",
-                "Allow Autoplay to mix across all listening languages instead of locking to the current session vibe",
-                data.allowMixedLanguagesInAutoplay,
-                library::setAllowMixedLanguagesInAutoplay,
+                title = "Autoplay",
+                subtitle = "Keep playing similar songs when your queue ends",
+                checked = data.autoplay,
+                icon = Icons.Default.PlayArrow,
+                onChange = library::setAutoplay,
             )
-            SettingsDivider()
+            SettingsDivider(inset = true)
             ToggleRow(
-                "Self-healing",
-                "Automatically retry transient errors, re-resolve expired links, and skip broken songs",
-                data.selfHealingEnabled,
-                library::setSelfHealing
+                title = "Mix languages in Autoplay",
+                subtitle = "Allow Autoplay to mix across all listening languages instead of locking to the current session vibe",
+                checked = data.allowMixedLanguagesInAutoplay,
+                icon = AppIcons.Shuffle,
+                onChange = library::setAllowMixedLanguagesInAutoplay,
             )
-            ToggleRow("Hi-Res audio", "Stream the best quality YouTube offers. Off saves mobile data", !data.dataSaver) { PlayerConnection.setHiRes(it) }
+            SettingsDivider(inset = true)
             ToggleRow(
-                "Look up lyrics automatically",
-                "Sends the song title and artist to lrclib.net when Now Playing opens. Off: only when you tap Lyrics",
-                data.autoLyrics,
-                library::setAutoLyrics,
+                title = "Self-healing",
+                subtitle = "Automatically retry transient errors, re-resolve expired links, and skip broken songs",
+                checked = data.selfHealingEnabled,
+                icon = Icons.Default.Refresh,
+                onChange = library::setSelfHealing,
             )
-            SettingsDivider()
-            ActionRow("Equalizer & ULT Bass", "Bass boost, 5-band EQ, 3D sound and loudness") { nav.open(Route.Equalizer) }
+            SettingsDivider(inset = true)
+            ToggleRow(
+                title = "Hi-Res audio",
+                subtitle = "Stream the best quality YouTube offers. Off saves mobile data",
+                checked = !data.dataSaver,
+                icon = AppIcons.Sparkles,
+            ) { PlayerConnection.setHiRes(it) }
+            SettingsDivider(inset = true)
+            ToggleRow(
+                title = "Look up lyrics automatically",
+                subtitle = "Sends the song title and artist to lrclib.net when Now Playing opens. Off: only when you tap Lyrics",
+                checked = data.autoLyrics,
+                icon = Icons.Default.Info,
+                onChange = library::setAutoLyrics,
+            )
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Equalizer & ULT Bass",
+                subtitle = "Bass boost, 5-band EQ, 3D sound and loudness",
+                readout = if (data.eq.enabled) "Active" else "Off",
+                icon = Icons.Default.Build,
+            ) { nav.open(Route.Equalizer) }
         }
 
         val lastBackup by VelvetApp.backups.lastBackupAt.collectAsStateWithLifecycle()
         val exportBackup = rememberExportAction()
         val restoreBackup = rememberRestoreAction()
-        SettingsGroup("Backup & restore") {
+        SettingsGroup("Backup & Restore") {
             ToggleRow(
                 title = "Back up automatically",
                 subtitle = if (!VelvetApp.backups.autoSupported) "Needs Android 10 or newer. Use Export below instead"
@@ -460,30 +547,69 @@ fun SettingsScreen(onBack: () -> Unit) {
                     if (lastBackup > 0) " · auto-backup active" else "",
                 checked = data.autoBackup && VelvetApp.backups.autoSupported,
                 enabled = VelvetApp.backups.autoSupported,
+                icon = AppIcons.Download,
                 onChange = library::setAutoBackup,
             )
-            ActionRow("Export backup", "Save your playlists, likes and settings to a file you choose") { exportBackup() }
-            ActionRow("Restore from backup", "Pick a VELVET backup file; it's merged with what's here") { restoreBackup() }
-            SettingsDivider()
-            ActionRow("Import a playlist", "From Spotify, YouTube Music, or a CSV / text file") { nav.open(Route.Import) }
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Export backup",
+                subtitle = "Save your playlists, likes and settings to a file you choose",
+                icon = AppIcons.Download,
+            ) { exportBackup() }
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Restore from backup",
+                subtitle = "Pick a VELVET backup file; it's merged with what's here",
+                icon = Icons.Default.Refresh,
+            ) { restoreBackup() }
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Import a playlist",
+                subtitle = "From Spotify, YouTube Music, or a CSV / text file",
+                icon = AppIcons.QueueMusic,
+            ) { nav.open(Route.Import) }
         }
 
-        SettingsGroup("Storage") {
-            ActionRow("Downloads", "${data.downloads.size} songs • $downloadsMb MB") { nav.open(Route.Downloads) }
-            ActionRow("Streaming cache", "Up to 512 MB of recently played audio, cleared automatically")
-            SettingsDivider()
-            ActionRow("Clear listening history", "${data.contextRecents.size.takeIf { it > 0 } ?: data.recent.size} items in Recently played") {
+        SettingsGroup("Storage & Privacy") {
+            ActionRow(
+                title = "Downloads",
+                subtitle = "${data.downloads.size} songs saved offline",
+                readout = "$downloadsMb MB",
+                icon = AppIcons.Download,
+            ) { nav.open(Route.Downloads) }
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Streaming cache",
+                subtitle = "Up to 512 MB of recently played audio, cleared automatically",
+                icon = Icons.Default.Info,
+            )
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Clear listening history",
+                subtitle = "${data.contextRecents.size.takeIf { it > 0 } ?: data.recent.size} items in Recently played",
+                icon = AppIcons.History,
+            ) {
                 confirm = ConfirmRequest("Clear listening history?", "Recently played and Quick picks will start fresh.", "Clear history") {
                     library.clearRecent()
                     library.clearContextRecents()
                 }
             }
-            ActionRow("Clear search history", "${data.searches.size} recent searches") {
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Clear search history",
+                subtitle = "${data.searches.size} recent searches",
+                icon = Icons.Default.Delete,
+            ) {
                 confirm = ConfirmRequest("Clear search history?", "Your recent searches will be removed.", "Clear history") {
                     library.clearSearches()
                 }
             }
-            ActionRow("Reset recommendation profile", "Clears learned listening affinities, skips, and session taste state") {
+            SettingsDivider(inset = true)
+            ActionRow(
+                title = "Reset recommendation profile",
+                subtitle = "Clears learned listening affinities, skips, and session taste state",
+                icon = Icons.Default.Refresh,
+            ) {
                 confirm = ConfirmRequest("Reset recommendation profile?", "Your liked songs and playlists remain saved; personalized learning starts fresh.", "Reset profile") {
                     scope.launch {
                         library.clearListenEvents()
@@ -957,41 +1083,184 @@ private fun openReleases(context: android.content.Context, url: String) {
 
 /** Quiet divider used between logical groups inside one settings card. */
 @Composable
-private fun SettingsDivider() {
+private fun SettingsDivider(inset: Boolean = false) {
     HorizontalDivider(
-        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        Modifier.padding(
+            start = if (inset) 64.dp else 16.dp,
+            end = 16.dp,
+            top = 2.dp,
+            bottom = 2.dp,
+        ),
+        color = velvetColors.glassBorder.copy(alpha = 0.65f),
     )
+}
+
+@Composable
+private fun SettingsIconBadge(icon: ImageVector) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(velvetColors.accent.copy(alpha = 0.14f))
+            .border(1.dp, velvetColors.accent.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = velvetColors.accentText,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingsHeroCard(
+    version: String,
+    accentName: String,
+    isDarkTheme: Boolean,
+    isHiRes: Boolean,
+    autoplay: Boolean,
+    downloadsCount: Int,
+    downloadsMb: Long,
+    onToggleTheme: () -> Unit,
+    onToggleHiRes: () -> Unit,
+    onToggleAutoplay: () -> Unit,
+    onOpenDownloads: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = velvetColors.raised,
+        border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            velvetColors.accent.copy(alpha = 0.18f),
+                            velvetColors.raised,
+                        ),
+                    ),
+                )
+                .padding(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "VELVET",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = velvetColors.text,
+                        )
+                        Text(
+                            "$version • Build ${BuildConfig.VERSION_CODE}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = velvetColors.muted,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = velvetColors.surface.copy(alpha = 0.72f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onToggleTheme),
+                    ) {
+                        Text(
+                            text = "${if (isDarkTheme) "Dark" else "Light"} • ${accentName.replaceFirstChar { it.uppercase() }}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = velvetColors.accentText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsHeroChip(
+                        label = if (isHiRes) "Hi-Res Audio" else "Data Saver",
+                        active = isHiRes,
+                        onClick = onToggleHiRes,
+                    )
+                    SettingsHeroChip(
+                        label = if (autoplay) "Autoplay On" else "Autoplay Off",
+                        active = autoplay,
+                        onClick = onToggleAutoplay,
+                    )
+                    SettingsHeroChip(
+                        label = "$downloadsCount Offline • $downloadsMb MB",
+                        active = downloadsCount > 0,
+                        onClick = onOpenDownloads,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeroChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (active) velvetColors.accent.copy(alpha = 0.18f) else velvetColors.surface.copy(alpha = 0.55f),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (active) velvetColors.accent.copy(alpha = 0.42f) else velvetColors.glassBorder,
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) velvetColors.accentText else velvetColors.muted,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
 }
 
 @Composable
 private fun SettingsGroup(text: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp, start = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(velvetColors.accent))
-            Spacer(Modifier.width(10.dp))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(velvetColors.accent))
+            Spacer(Modifier.width(9.dp))
             Text(
-                text,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
+                text.uppercase(),
+                style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.9.sp),
+                color = velvetColors.accentText,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(end = 12.dp),
             )
-            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(Modifier.weight(1f), color = velvetColors.glassBorder.copy(alpha = 0.5f))
         }
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            ),
+            shape = RoundedCornerShape(22.dp),
+            color = velvetColors.raised,
+            border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), content = content)
         }
     }
 }
@@ -1043,14 +1312,15 @@ private fun ToggleRow(
     subtitle: String = "",
     checked: Boolean,
     onChange: (Boolean) -> Unit,
-) = ToggleRow(title = title, subtitle = subtitle, checked = checked, enabled = true, onChange = onChange)
+) = ToggleRow(title = title, subtitle = subtitle, checked = checked, enabled = true, icon = null, onChange = onChange)
 
 @Composable
 private fun ToggleRow(
     title: String,
     subtitle: String = "",
     checked: Boolean,
-    enabled: Boolean,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
     onChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -1060,10 +1330,18 @@ private fun ToggleRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            SettingsIconBadge(icon)
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (enabled) velvetColors.text else velvetColors.muted,
+            )
             if (subtitle.isNotBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
             }
         }
         VelvetSwitch(
@@ -1079,6 +1357,7 @@ private fun ActionRow(
     subtitle: String,
     readout: String? = null,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
@@ -1096,16 +1375,24 @@ private fun ActionRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            SettingsIconBadge(icon)
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (enabled) velvetColors.text else velvetColors.muted,
+            )
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
         }
         if (readout != null) ConsoleReadout(readout, Modifier.padding(start = 8.dp))
         if (onClick != null) {
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = velvetColors.muted,
             )
         }
     }
