@@ -129,11 +129,23 @@ object PlayerConnection {
     private val runwayBgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     private val runwayMainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val exoSyncSerializer = ExoSyncSerializer(runwayMainScope)
+    enum class AdvanceOutcome {
+        ADVANCED,
+        REPLAYED_CURRENT,
+        REFILL_STARTED,
+        NOTHING_TO_PLAY,
+    }
+
+    private var swipeOutcomeCallback: ((AdvanceOutcome) -> Unit)? = null
+
     private val nextTapCoalescer = NextTapCoalescer(
         scope = runwayMainScope,
         delayMs = RunwayPolicy.NEXT_COALESCE_WINDOW_MS,
     ) {
-        performNextAdvance()
+        val outcome = performNextAdvance()
+        val cb = swipeOutcomeCallback
+        swipeOutcomeCallback = null
+        cb?.invoke(outcome)
     }
     @Volatile
     private var restoringPlaybackState = false
@@ -1620,7 +1632,16 @@ object PlayerConnection {
         nextTapCoalescer.tap()
     }
 
-    private fun performNextAdvance() {
+    /**
+     * Swipe-initiated next-track advance that reports [AdvanceOutcome] back to the UI
+     * once the coalesced advance/refill decision completes.
+     */
+    fun nextFromSwipe(onOutcome: (AdvanceOutcome) -> Unit) {
+        swipeOutcomeCallback = onOutcome
+        next()
+    }
+
+    private fun performNextAdvance(): AdvanceOutcome {
         val activeP = controller ?: PlaybackService.player
         activeP?.let { reconcileFromPlayer(it, source = "before_next", force = true) }
         val outgoing = current ?: queueManager.current
@@ -1645,11 +1666,11 @@ object PlayerConnection {
                 syncQueueState()
                 syncToExoPlayer()
                 requestRunwayRefill(RunwayTrigger.MANUAL_NEXT)
-                return
+                return AdvanceOutcome.ADVANCED
             }
         }
 
-        val seed = outgoing ?: queueManager.history.lastOrNull() ?: return
+        val seed = outgoing ?: queueManager.history.lastOrNull() ?: return AdvanceOutcome.NOTHING_TO_PLAY
         val canAutoplay = VelvetApp.library.data.value.autoplay || isRadioActive
         if (canAutoplay) {
             if (!isAutoplayLoading) {
@@ -1663,10 +1684,12 @@ object PlayerConnection {
                 autoPlayNext = true,
                 force = true,
             )
+            return AdvanceOutcome.REFILL_STARTED
         } else {
             appContext?.let {
                 runCatching { Toast.makeText(it, "No next track in queue", Toast.LENGTH_SHORT).show() }
             }
+            return AdvanceOutcome.NOTHING_TO_PLAY
         }
     }
 
@@ -2131,7 +2154,20 @@ object PlayerConnection {
         }
     }
 
-    private fun runPreviousWithPlayer(p: androidx.media3.common.Player) {
+    /**
+     * Swipe-initiated previous-track action that reports [AdvanceOutcome] back to the UI
+     * so replaying the current track (>3s) snaps the card back cleanly instead of waiting.
+     */
+    fun previousFromSwipe(onOutcome: (AdvanceOutcome) -> Unit) {
+        val activeP = controller ?: PlaybackService.player
+        if (activeP != null) {
+            onOutcome(runPreviousWithPlayer(activeP))
+        } else {
+            withController { c -> onOutcome(runPreviousWithPlayer(c)) }
+        }
+    }
+
+    private fun runPreviousWithPlayer(p: androidx.media3.common.Player): AdvanceOutcome {
         reconcileFromPlayer(p, source = "before_previous", force = true)
         val pos = p.currentPosition.coerceAtLeast(0L)
         val dur = durationMs
@@ -2141,6 +2177,7 @@ object PlayerConnection {
                 VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
             }
             p.seekTo(0)
+            return AdvanceOutcome.REPLAYED_CURRENT
         } else {
             val prevSong = queueManager.previous(pos)
             if (prevSong != null) {
@@ -2155,6 +2192,7 @@ object PlayerConnection {
                 syncQueueState()
                 syncToExoPlayer()
                 requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
+                return AdvanceOutcome.ADVANCED
             } else {
                 outgoing?.let {
                     VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
@@ -2163,6 +2201,7 @@ object PlayerConnection {
                 pendingSeekTargetMs = 0L
                 pendingSeekUntilMs = monoNowMs() + 900L
                 p.seekTo(0)
+                return AdvanceOutcome.REPLAYED_CURRENT
             }
         }
     }

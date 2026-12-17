@@ -41,11 +41,12 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import com.velvet.app.diagnostics.DiagnosticsLogger
+import com.velvet.app.playback.SwipeSettleTracker
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlin.math.abs
@@ -340,21 +341,31 @@ fun MiniPlayer(
     }
     val miniScope = rememberCoroutineScope()
     val miniDragAnim = remember { Animatable(0f) }
-    var pendingMiniTargetId by remember { mutableStateOf<String?>(null) }
+    val miniSettleTracker = remember { SwipeSettleTracker() }
     var pendingMiniSettledSong by remember { mutableStateOf<Song?>(null) }
-    LaunchedEffect(song.id, pendingMiniTargetId) {
-        val targetId = pendingMiniTargetId ?: return@LaunchedEffect
-        if (song.id == targetId) {
-            miniDragAnim.snapTo(0f)
-            pendingMiniTargetId = null
-            pendingMiniSettledSong = null
-        } else {
-            delay(450L)
-            if (pendingMiniTargetId == targetId) {
+    var miniSettleEpoch by remember { mutableIntStateOf(0) }
+    LaunchedEffect(song.id) {
+        when (miniSettleTracker.onSongChanged(song.id, System.currentTimeMillis())) {
+            SwipeSettleTracker.Outcome.SETTLED -> {
+                DiagnosticsLogger.i("SWIPE", "mini settle=SETTLED songId=${song.id}")
                 miniDragAnim.snapTo(0f)
-                pendingMiniTargetId = null
                 pendingMiniSettledSong = null
             }
+            SwipeSettleTracker.Outcome.TIMED_OUT -> {
+                DiagnosticsLogger.w("SWIPE", "mini settle=TIMED_OUT songId=${song.id}")
+                miniDragAnim.snapTo(0f)
+                pendingMiniSettledSong = null
+            }
+            else -> Unit
+        }
+    }
+    LaunchedEffect(miniSettleEpoch) {
+        if (miniSettleEpoch == 0 || !miniSettleTracker.isPending) return@LaunchedEffect
+        delay(2_500L)
+        if (miniSettleTracker.onSongChanged(null, System.currentTimeMillis()) == SwipeSettleTracker.Outcome.TIMED_OUT) {
+            DiagnosticsLogger.w("SWIPE", "mini settle=TIMEOUT_ELAPSED songId=${song.id}")
+            miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
+            pendingMiniSettledSong = null
         }
     }
     var trackViewportWidthPx by remember { mutableFloatStateOf(0f) }
@@ -425,12 +436,12 @@ fun MiniPlayer(
                 onClick = onOpen,
             )
             .semantics { contentDescription = "Open now playing" }
-            .pointerInput(Unit) {
+            .pointerInput(song.id) {
                 val slop = viewConfiguration.touchSlop
                 val lockSlop = (slop * 0.65f).coerceAtLeast(8f)
                 val skipThreshold = (size.width * 0.24f).coerceIn(96f, 200f)
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPosition(down.uptimeMillis, down.position)
                     var totalDx = 0f
@@ -447,7 +458,7 @@ fun MiniPlayer(
                             if (mode != 0) change.consume()
                             break
                         }
-                        if (change.isConsumed && mode == 0) break
+                        if (change.isConsumed && mode != 0) break
 
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val delta = change.positionChange()
@@ -500,41 +511,53 @@ fun MiniPlayer(
                                 when {
                                     goNext -> {
                                         val target = latestNextSong
+                                        DiagnosticsLogger.i("SWIPE", "mini start mode=$mode dx=$dx target=${target?.id}")
                                         if (target != null) {
-                                            pendingMiniTargetId = target.id
+                                            miniSettleTracker.begin(target.id, System.currentTimeMillis())
                                             pendingMiniSettledSong = target
+                                            miniSettleEpoch++
                                             miniDragAnim.animateTo(
                                                 -slideSpan,
                                                 spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
                                             )
-                                            PlayerConnection.next()
-                                            if (PlayerConnection.current?.id == target.id) {
-                                                miniDragAnim.snapTo(0f)
-                                                pendingMiniTargetId = null
-                                                pendingMiniSettledSong = null
+                                            PlayerConnection.nextFromSwipe { outcome ->
+                                                DiagnosticsLogger.i("SWIPE", "mini next outcome=$outcome current=${PlayerConnection.current?.id}")
+                                                if (outcome != PlayerConnection.AdvanceOutcome.ADVANCED) {
+                                                    miniSettleTracker.cancel()
+                                                    pendingMiniSettledSong = null
+                                                    miniScope.launch { miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring) }
+                                                }
                                             }
                                         } else {
-                                            PlayerConnection.next()
+                                            PlayerConnection.nextFromSwipe { outcome ->
+                                                DiagnosticsLogger.i("SWIPE", "mini next(noTarget) outcome=$outcome current=${PlayerConnection.current?.id}")
+                                            }
                                             miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                         }
                                     }
                                     goPrev -> {
                                         val target = latestPrevSong
+                                        DiagnosticsLogger.i("SWIPE", "mini start mode=$mode dx=$dx target=${target?.id}")
                                         if (target != null) {
-                                            pendingMiniTargetId = target.id
+                                            miniSettleTracker.begin(target.id, System.currentTimeMillis())
                                             pendingMiniSettledSong = target
+                                            miniSettleEpoch++
                                             miniDragAnim.animateTo(
                                                 slideSpan,
                                                 spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
                                             )
-                                            PlayerConnection.previous()
-                                            if (PlayerConnection.current?.id == target.id) {
-                                                miniDragAnim.snapTo(0f)
-                                                pendingMiniTargetId = null
-                                                pendingMiniSettledSong = null
+                                            PlayerConnection.previousFromSwipe { outcome ->
+                                                DiagnosticsLogger.i("SWIPE", "mini prev outcome=$outcome current=${PlayerConnection.current?.id}")
+                                                if (outcome != PlayerConnection.AdvanceOutcome.ADVANCED) {
+                                                    miniSettleTracker.cancel()
+                                                    pendingMiniSettledSong = null
+                                                    miniScope.launch { miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring) }
+                                                }
                                             }
                                         } else {
-                                            PlayerConnection.previous()
+                                            PlayerConnection.previousFromSwipe { outcome ->
+                                                DiagnosticsLogger.i("SWIPE", "mini prev(noTarget) outcome=$outcome current=${PlayerConnection.current?.id}")
+                                            }
                                             miniDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                         }
                                     }
@@ -568,8 +591,8 @@ fun MiniPlayer(
                 val offset = miniDragAnim.value
                 val progress = (abs(offset) / span).coerceIn(0f, 1f)
 
-                val shownPrevSong = if (pendingMiniTargetId != null && offset > 1f) pendingMiniSettledSong ?: prevSong else prevSong
-                val shownNextSong = if (pendingMiniTargetId != null && offset < -1f) pendingMiniSettledSong ?: nextSong else nextSong
+                val shownPrevSong = if (miniSettleTracker.isPending && offset > 1f) pendingMiniSettledSong ?: prevSong else prevSong
+                val shownNextSong = if (miniSettleTracker.isPending && offset < -1f) pendingMiniSettledSong ?: nextSong else nextSong
 
                 if (offset > 1f && shownPrevSong != null) {
                     androidx.compose.runtime.key("mini_prev_${shownPrevSong.id}") {
@@ -870,6 +893,20 @@ fun NowPlayingScreen(
             val gap = if (maxHeight < 720.dp) 6.dp else 10.dp
             val bottomPadding = if (maxHeight < 720.dp) 14.dp else 22.dp
             var dragPullPx by remember { mutableFloatStateOf(0f) }
+            val nextSong = PlayerConnection.upcomingNextSong
+            val prevSong = PlayerConnection.previousTrackSong
+            val latestNextSong by rememberUpdatedState(nextSong)
+            val latestPrevSong by rememberUpdatedState(prevSong)
+            var swipeStatusMessage by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(song.id) {
+                swipeStatusMessage = null
+            }
+            LaunchedEffect(swipeStatusMessage) {
+                if (swipeStatusMessage != null) {
+                    delay(2_200L)
+                    swipeStatusMessage = null
+                }
+            }
             Column(
                 Modifier
                     .fillMaxSize()
@@ -897,6 +934,65 @@ fun NowPlayingScreen(
                             }
                         },
                     )
+                    .pointerInput(song.id) {
+                        val slop = viewConfiguration.touchSlop
+                        val threshold = (size.width * 0.20f).coerceAtLeast(110f)
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var locked = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) {
+                                    if (locked) change.consume()
+                                    break
+                                }
+                                if (change.isConsumed) break
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (!locked) {
+                                    val adx = abs(totalDx)
+                                    val ady = abs(totalDy)
+                                    if (ady >= slop && ady >= adx) break
+                                    if (adx >= slop && adx > ady * 1.25f) {
+                                        locked = true
+                                        change.consume()
+                                    }
+                                } else {
+                                    change.consume()
+                                }
+                            }
+                            if (!locked) return@awaitEachGesture
+                            val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
+                            val goNext = totalDx < -threshold || (totalDx < -40f && velX < -420f)
+                            val goPrev = totalDx > threshold || (totalDx > 40f && velX > 420f)
+                            when {
+                                goNext -> {
+                                    DiagnosticsLogger.i("SWIPE", "page start dir=next dx=$totalDx target=${latestNextSong?.id}")
+                                    PlayerConnection.nextFromSwipe { outcome ->
+                                        DiagnosticsLogger.i("SWIPE", "page next outcome=$outcome current=${PlayerConnection.current?.id}")
+                                        if (outcome == PlayerConnection.AdvanceOutcome.REFILL_STARTED) {
+                                            swipeStatusMessage = "Finding similar songs…"
+                                        }
+                                    }
+                                }
+                                goPrev -> {
+                                    DiagnosticsLogger.i("SWIPE", "page start dir=prev dx=$totalDx target=${latestPrevSong?.id}")
+                                    PlayerConnection.previousFromSwipe { outcome ->
+                                        DiagnosticsLogger.i("SWIPE", "page prev outcome=$outcome current=${PlayerConnection.current?.id}")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .systemBarsPadding()
                     .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1032,25 +1128,31 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(gap))
 
                 // Artwork with Connected Continuous Card Transition + zero-blink preloading
-                val nextSong = PlayerConnection.upcomingNextSong
-                val prevSong = PlayerConnection.previousTrackSong
-                val latestNextSong by rememberUpdatedState(nextSong)
-                val latestPrevSong by rememberUpdatedState(prevSong)
-                var pendingArtTargetId by remember { mutableStateOf<String?>(null) }
+                val artSettleTracker = remember { SwipeSettleTracker() }
                 var pendingArtSettledSong by remember { mutableStateOf<Song?>(null) }
-                LaunchedEffect(song.id, pendingArtTargetId) {
-                    val targetId = pendingArtTargetId ?: return@LaunchedEffect
-                    if (song.id == targetId) {
-                        artDragAnim.snapTo(0f)
-                        pendingArtTargetId = null
-                        pendingArtSettledSong = null
-                    } else {
-                        delay(450L)
-                        if (pendingArtTargetId == targetId) {
+                var artSettleEpoch by remember { mutableIntStateOf(0) }
+                LaunchedEffect(song.id) {
+                    when (artSettleTracker.onSongChanged(song.id, System.currentTimeMillis())) {
+                        SwipeSettleTracker.Outcome.SETTLED -> {
+                            DiagnosticsLogger.i("SWIPE", "art settle=SETTLED songId=${song.id}")
                             artDragAnim.snapTo(0f)
-                            pendingArtTargetId = null
                             pendingArtSettledSong = null
                         }
+                        SwipeSettleTracker.Outcome.TIMED_OUT -> {
+                            DiagnosticsLogger.w("SWIPE", "art settle=TIMED_OUT songId=${song.id}")
+                            artDragAnim.snapTo(0f)
+                            pendingArtSettledSong = null
+                        }
+                        else -> Unit
+                    }
+                }
+                LaunchedEffect(artSettleEpoch) {
+                    if (artSettleEpoch == 0 || !artSettleTracker.isPending) return@LaunchedEffect
+                    delay(2_500L)
+                    if (artSettleTracker.onSongChanged(null, System.currentTimeMillis()) == SwipeSettleTracker.Outcome.TIMED_OUT) {
+                        DiagnosticsLogger.w("SWIPE", "art settle=TIMEOUT_ELAPSED songId=${song.id}")
+                        artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
+                        pendingArtSettledSong = null
                     }
                 }
                 BoxWithConstraints(
@@ -1145,41 +1247,59 @@ fun NowPlayingScreen(
                                                 when {
                                                     goNext -> {
                                                         val target = latestNextSong
+                                                        DiagnosticsLogger.i("SWIPE", "art start mode=next dx=$dx target=${target?.id}")
                                                         if (target != null) {
-                                                            pendingArtTargetId = target.id
+                                                            artSettleTracker.begin(target.id, System.currentTimeMillis())
                                                             pendingArtSettledSong = target
+                                                            artSettleEpoch++
                                                             artDragAnim.animateTo(
                                                                 -stridePx,
                                                                 spring(stiffness = 420f, dampingRatio = 0.88f),
                                                             )
-                                                            PlayerConnection.next()
-                                                            if (PlayerConnection.current?.id == target.id) {
-                                                                artDragAnim.snapTo(0f)
-                                                                pendingArtTargetId = null
-                                                                pendingArtSettledSong = null
+                                                            PlayerConnection.nextFromSwipe { outcome ->
+                                                                DiagnosticsLogger.i("SWIPE", "art next outcome=$outcome current=${PlayerConnection.current?.id}")
+                                                                if (outcome != PlayerConnection.AdvanceOutcome.ADVANCED) {
+                                                                    artSettleTracker.cancel()
+                                                                    pendingArtSettledSong = null
+                                                                    if (outcome == PlayerConnection.AdvanceOutcome.REFILL_STARTED) {
+                                                                        swipeStatusMessage = "Finding similar songs…"
+                                                                    }
+                                                                    scope.launch { artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring) }
+                                                                }
                                                             }
                                                         } else {
-                                                            PlayerConnection.next()
+                                                            PlayerConnection.nextFromSwipe { outcome ->
+                                                                DiagnosticsLogger.i("SWIPE", "art next(noTarget) outcome=$outcome current=${PlayerConnection.current?.id}")
+                                                                if (outcome == PlayerConnection.AdvanceOutcome.REFILL_STARTED) {
+                                                                    swipeStatusMessage = "Finding similar songs…"
+                                                                }
+                                                            }
                                                             artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                                         }
                                                     }
                                                     goPrev -> {
                                                         val target = latestPrevSong
+                                                        DiagnosticsLogger.i("SWIPE", "art start mode=prev dx=$dx target=${target?.id}")
                                                         if (target != null) {
-                                                            pendingArtTargetId = target.id
+                                                            artSettleTracker.begin(target.id, System.currentTimeMillis())
                                                             pendingArtSettledSong = target
+                                                            artSettleEpoch++
                                                             artDragAnim.animateTo(
                                                                 stridePx,
                                                                 spring(stiffness = 420f, dampingRatio = 0.88f),
                                                             )
-                                                            PlayerConnection.previous()
-                                                            if (PlayerConnection.current?.id == target.id) {
-                                                                artDragAnim.snapTo(0f)
-                                                                pendingArtTargetId = null
-                                                                pendingArtSettledSong = null
+                                                            PlayerConnection.previousFromSwipe { outcome ->
+                                                                DiagnosticsLogger.i("SWIPE", "art prev outcome=$outcome current=${PlayerConnection.current?.id}")
+                                                                if (outcome != PlayerConnection.AdvanceOutcome.ADVANCED) {
+                                                                    artSettleTracker.cancel()
+                                                                    pendingArtSettledSong = null
+                                                                    scope.launch { artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring) }
+                                                                }
                                                             }
                                                         } else {
-                                                            PlayerConnection.previous()
+                                                            PlayerConnection.previousFromSwipe { outcome ->
+                                                                DiagnosticsLogger.i("SWIPE", "art prev(noTarget) outcome=$outcome current=${PlayerConnection.current?.id}")
+                                                            }
                                                             artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
                                                         }
                                                     }
@@ -1193,8 +1313,8 @@ fun NowPlayingScreen(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            val shownPrevSong = if (pendingArtTargetId != null && offset > 1f) pendingArtSettledSong ?: prevSong else prevSong
-                            val shownNextSong = if (pendingArtTargetId != null && offset < -1f) pendingArtSettledSong ?: nextSong else nextSong
+                            val shownPrevSong = if (artSettleTracker.isPending && offset > 1f) pendingArtSettledSong ?: prevSong else prevSong
+                            val shownNextSong = if (artSettleTracker.isPending && offset < -1f) pendingArtSettledSong ?: nextSong else nextSong
 
                             if (offset > 1f && shownPrevSong != null) {
                                 androidx.compose.runtime.key("np_prev_${shownPrevSong.id}") {
@@ -1371,6 +1491,29 @@ fun NowPlayingScreen(
                     onQueue = { showQueue = true },
                     onSleep = { showSleep = true },
                 )
+            }
+
+            AnimatedVisibility(
+                visible = swipeStatusMessage != null,
+                enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
+                exit = fadeOut(tween(180)) + slideOutVertically { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .systemBarsPadding()
+                    .padding(top = 54.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = velvetColors.raised.copy(alpha = 0.94f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+                ) {
+                    Text(
+                        text = swipeStatusMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = velvetColors.text,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                }
             }
 
             // Back closes the full-screen lyrics, submerging back into the top-right Lyrics button
