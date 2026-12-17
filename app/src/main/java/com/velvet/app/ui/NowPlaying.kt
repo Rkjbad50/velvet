@@ -1352,7 +1352,7 @@ fun NowPlayingScreen(
                     quality = quality,
                     hiRes = hiRes,
                     accent = accent,
-                    seekbarStyle = settings.seekbarStyle,
+                    seekbarStyle = "WIDE",
                 )
 
                 Spacer(Modifier.height(gap))

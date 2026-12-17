@@ -234,29 +234,15 @@ fun SettingsScreen(onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
+            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
             .verticalScroll(rememberScrollState()),
     ) {
         SettingsHeading("Settings", onBack)
 
-        // Modern Hero Overview Card with quick-glance Velvet status pills
-        SettingsHeroCard(
-            version = version,
-            accentName = data.accentColor,
-            isDarkTheme = data.isDarkTheme,
-            isHiRes = !data.dataSaver,
-            autoplay = data.autoplay,
-            downloadsCount = data.downloads.size,
-            downloadsMb = downloadsMb,
-            onToggleTheme = { library.setDarkTheme(!data.isDarkTheme) },
-            onToggleHiRes = { PlayerConnection.setHiRes(data.dataSaver) },
-            onToggleAutoplay = { library.setAutoplay(!data.autoplay) },
-            onOpenDownloads = { nav.open(Route.Downloads) },
-        )
-
         SettingsGroup("Appearance & Theme") {
             ToggleRow(
                 title = "Dark theme",
-                subtitle = if (data.isDarkTheme) "Icy obsidian frosted dark" else "Icy pearl frosted light",
+                subtitle = if (data.isDarkTheme) "Pitch black dark surface" else "Icy pearl frosted light",
                 checked = data.isDarkTheme,
                 icon = Icons.Default.Star,
                 onChange = library::setDarkTheme,
@@ -326,36 +312,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            SettingsDivider(inset = true)
-
-            // Seekbar Style inline quick pills + modal dialog
-            var seekbarDialogOpen by remember { mutableStateOf(false) }
-            val seekbarOptions = listOf(
-                Triple("MINIMAL", "Minimal", "Ultra-clean thin timeline bar"),
-                Triple("WIDE", "Wide", "Modern expressive pill seekbar"),
-                Triple("DOT_MATRIX", "DotMatrix", "Futuristic digital dot matrix timeline"),
-            )
-            val currentSeekbarLabel = seekbarOptions.find { it.first == data.seekbarStyle }?.second ?: "Minimal"
-
-            ActionRow(
-                title = "Seekbar style",
-                subtitle = "Now Playing timeline appearance",
-                readout = currentSeekbarLabel,
-                icon = Icons.Default.PlayArrow,
-            ) {
-                seekbarDialogOpen = true
-            }
-
-            if (seekbarDialogOpen) {
-                ThemedRadioSelectionDialog(
-                    title = "Seekbar style",
-                    subtitle = "Choose Now Playing progress bar style",
-                    options = seekbarOptions,
-                    selected = data.seekbarStyle,
-                    onSelect = { library.setSeekbarStyle(it) },
-                    onDismiss = { seekbarDialogOpen = false },
-                )
-            }
         }
 
         SettingsGroup("Playback & Audio") {
@@ -1039,136 +995,6 @@ private fun SettingsIconBadge(icon: ImageVector) {
 }
 
 @Composable
-private fun SettingsHeroCard(
-    version: String,
-    accentName: String,
-    isDarkTheme: Boolean,
-    isHiRes: Boolean,
-    autoplay: Boolean,
-    downloadsCount: Int,
-    downloadsMb: Long,
-    onToggleTheme: () -> Unit,
-    onToggleHiRes: () -> Unit,
-    onToggleAutoplay: () -> Unit,
-    onOpenDownloads: () -> Unit,
-) {
-    val heroShape = RoundedCornerShape(26.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .then(
-                if (isLiquidGlass) {
-                    Modifier.liquidGlassSurface(shape = heroShape, baseColor = velvetColors.raised)
-                } else {
-                    Modifier
-                        .clip(heroShape)
-                        .background(velvetColors.raised)
-                        .border(1.dp, velvetColors.glassBorder, heroShape)
-                },
-            ),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            velvetColors.accent.copy(alpha = 0.18f),
-                            Color.Transparent,
-                        ),
-                    ),
-                )
-                .padding(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "VELVET",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = velvetColors.text,
-                        )
-                        Text(
-                            "$version • Build ${BuildConfig.VERSION_CODE}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = velvetColors.muted,
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = velvetColors.surface.copy(alpha = 0.72f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onToggleTheme),
-                    ) {
-                        Text(
-                            text = "${if (isDarkTheme) "Dark" else "Light"} • ${accentName.replaceFirstChar { it.uppercase() }}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = velvetColors.accentText,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SettingsHeroChip(
-                        label = if (isHiRes) "Hi-Res Audio" else "Data Saver",
-                        active = isHiRes,
-                        onClick = onToggleHiRes,
-                    )
-                    SettingsHeroChip(
-                        label = if (autoplay) "Autoplay On" else "Autoplay Off",
-                        active = autoplay,
-                        onClick = onToggleAutoplay,
-                    )
-                    SettingsHeroChip(
-                        label = "$downloadsCount Offline • $downloadsMb MB",
-                        active = downloadsCount > 0,
-                        onClick = onOpenDownloads,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsHeroChip(
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (active) velvetColors.accent.copy(alpha = 0.18f) else velvetColors.surface.copy(alpha = 0.55f),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (active) velvetColors.accent.copy(alpha = 0.42f) else velvetColors.glassBorder,
-        ),
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (active) velvetColors.accentText else velvetColors.muted,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        )
-    }
-}
-
-@Composable
 private fun SettingsGroup(text: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Row(
@@ -1186,23 +1012,7 @@ private fun SettingsGroup(text: String, content: @Composable ColumnScope.() -> U
             )
             HorizontalDivider(Modifier.weight(1f), color = velvetColors.glassBorder.copy(alpha = 0.5f))
         }
-        val groupShape = RoundedCornerShape(24.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isLiquidGlass) {
-                        Modifier.liquidGlassSurface(shape = groupShape, baseColor = velvetColors.raised)
-                    } else {
-                        Modifier
-                            .clip(groupShape)
-                            .background(velvetColors.raised)
-                            .border(1.dp, velvetColors.glassBorder, groupShape)
-                    },
-                ),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), content = content)
-        }
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), content = content)
     }
 }
 
