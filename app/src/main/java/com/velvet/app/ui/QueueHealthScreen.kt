@@ -151,45 +151,6 @@ fun QueueHealthScreen(onBack: () -> Unit) {
 }
 
 @Composable
-internal fun DevQueueHealthEntryCard(onOpen: () -> Unit) {
-    val snapshot by QueueHealthMonitor.state.collectAsStateWithLifecycle()
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen),
-        color = velvetColors.surface,
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                text = "A0 • Queue Health (Runway Inspector)",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = velvetColors.accentText,
-            )
-            Spacer(Modifier.height(6.dp))
-            val readyPrefetch = snapshot.streamPrefetchEntries.count {
-                it.status == com.velvet.app.diagnostics.StreamPrefetchStatus.CACHED ||
-                    it.status == com.velvet.app.diagnostics.StreamPrefetchStatus.DOWNLOADED
-            }
-            Text(
-                text = "Ahead: ${snapshot.aheadCount} • ${snapshot.runwayState} • Prefetch: $readyPrefetch/${snapshot.streamPrefetchEntries.size} • Stalls R/S: ${snapshot.refillStallCount}/${snapshot.streamResolveStallCount}",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = velvetColors.text,
-            )
-            Text(
-                text = "Last: ${snapshot.lastRefillResult} — Tap to inspect & copy",
-                style = MaterialTheme.typography.bodySmall,
-                color = velvetColors.muted,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
 internal fun DevLastCrashCard() {
     val context = LocalContext.current
     val persistedCrash by CrashHandler.lastCrashText.collectAsStateWithLifecycle()

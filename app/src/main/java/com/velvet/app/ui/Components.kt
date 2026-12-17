@@ -1847,3 +1847,8 @@ fun ConfirmDialog(request: ConfirmRequest?, onDismiss: () -> Unit) {
         )
     }
 }
+
+/** Haptics must never crash playback or UI interactions, so the guard lives in one place. */
+fun androidx.compose.ui.hapticfeedback.HapticFeedback.tapFeedback() {
+    runCatching { performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+}

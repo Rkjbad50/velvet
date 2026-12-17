@@ -444,7 +444,7 @@ internal fun QueueSheet(
             updated.add(targetIdx, movedItem)
             if (dragIsUserQueue) previewUserQueue = updated else previewUpNext = updated
             dragCurrentIndex = targetIdx
-            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+            haptic.tapFeedback()
         }
     }
 
@@ -803,7 +803,7 @@ internal fun QueueSheet(
                                     if (PlayerConnection.isQueueLocked) {
                                         selectedQids = emptySet()
                                     }
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    haptic.tapFeedback()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1002,7 +1002,7 @@ internal fun QueueSheet(
                                                 val userQids = displayUserQueue.mapTo(HashSet()) { it.qid }
                                                 selectedQids = selectedQids - userQids
                                                 PlayerConnection.clearUserQueue()
-                                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                                haptic.tapFeedback()
                                             }
                                             .padding(horizontal = 12.dp, vertical = 5.dp),
                                         contentAlignment = Alignment.Center,
@@ -1037,7 +1037,7 @@ internal fun QueueSheet(
                             },
                             onToggleSelect = { qid ->
                                 selectedQids = if (qid in selectedQids) selectedQids - qid else selectedQids + qid
-                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                haptic.tapFeedback()
                             },
                             openMenu = openMenu,
                         )
@@ -1127,7 +1127,7 @@ internal fun QueueSheet(
                             },
                             onToggleSelect = { qid ->
                                 selectedQids = if (qid in selectedQids) selectedQids - qid else selectedQids + qid
-                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                haptic.tapFeedback()
                             },
                             openMenu = openMenu,
                         )
@@ -1233,12 +1233,12 @@ internal fun QueueSheet(
                     onAddSelectedToQueue = { upNextSelected ->
                         PlayerConnection.moveToUserQueue(upNextSelected)
                         selectedQids = emptySet()
-                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                        haptic.tapFeedback()
                     },
                     onRemoveSelected = {
                         PlayerConnection.removeItems(selectedQids)
                         selectedQids = emptySet()
-                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                        haptic.tapFeedback()
                     },
                 )
             }
@@ -1640,7 +1640,7 @@ private fun LazyItemScope.SpotifyQueueRow(
                             }
                             if (pastThreshold && !crossedThresholdHaptic) {
                                 crossedThresholdHaptic = true
-                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                haptic.tapFeedback()
                             } else if (!pastThreshold && abs(clamped) < dirThreshold * 0.85f) {
                                 crossedThresholdHaptic = false
                             }
@@ -1663,7 +1663,7 @@ private fun LazyItemScope.SpotifyQueueRow(
                             when (action) {
                                 QueueGesturePolicy.SwipeAction.MOVE_TO_TOP -> {
                                     if (!crossedThresholdHaptic) {
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        haptic.tapFeedback()
                                     }
                                     swipeAnim.animateTo(
                                         targetValue = 0f,
@@ -1673,7 +1673,7 @@ private fun LazyItemScope.SpotifyQueueRow(
                                 }
                                 QueueGesturePolicy.SwipeAction.REMOVE -> {
                                     if (!crossedThresholdHaptic) {
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        haptic.tapFeedback()
                                     }
                                     val exitX = -(if (widthNow > 0f) widthNow * 1.05f else 900f)
                                     swipeAnim.animateTo(
@@ -2170,7 +2170,7 @@ private fun SpotifyQueueBottomBar(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    haptic.tapFeedback()
                                     PlayerConnection.cycleShuffle(context)
                                 },
                             contentAlignment = Alignment.Center,
@@ -2212,7 +2212,7 @@ private fun SpotifyQueueBottomBar(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    haptic.tapFeedback()
                                     PlayerConnection.previous()
                                 },
                             contentAlignment = Alignment.Center,
@@ -2236,7 +2236,7 @@ private fun SpotifyQueueBottomBar(
                                     interactionSource = playPauseInteraction,
                                     indication = null,
                                 ) {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    haptic.tapFeedback()
                                     PlayerConnection.togglePlay()
                                 },
                             contentAlignment = Alignment.Center,
@@ -2277,7 +2277,7 @@ private fun SpotifyQueueBottomBar(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    haptic.tapFeedback()
                                     PlayerConnection.next()
                                 },
                             contentAlignment = Alignment.Center,
@@ -2296,7 +2296,7 @@ private fun SpotifyQueueBottomBar(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    haptic.tapFeedback()
                                     PlayerConnection.cycleRepeat()
                                 },
                             contentAlignment = Alignment.Center,

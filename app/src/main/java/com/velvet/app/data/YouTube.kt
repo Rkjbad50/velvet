@@ -417,8 +417,7 @@ object YouTube {
      * Live YouTube Music trending charts combining InnerTube (`FEmusic_charts` + `FEmusic_explore`)
      * with NewPipeExtractor's `trending_music` kiosk in parallel, filtered for pure studio audio.
      */
-    fun trendingMusic(preferredLanguages: List<String> = emptyList()): List<Song> = runBlocking {
-        coroutineScope {
+    suspend fun trendingMusic(preferredLanguages: List<String> = emptyList()): List<Song> = coroutineScope {
             val innertubeCharts = async(Dispatchers.IO) {
                 runCatching { YouTubeMusicInnertube.fetchTrendingCharts(preferredLanguages, limit = 30) }
                     .getOrDefault(emptyList())
@@ -435,7 +434,6 @@ object YouTube {
             (innertubeCharts.await() + newpipeKiosk.await())
                 .distinctBy { it.id }
                 .filter { it.isPureMusic() && it.isOriginalMusicAudio() }
-        }
     }
 
     // ---------------------------------------------------------------- helpers

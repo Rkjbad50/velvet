@@ -1,4 +1,4 @@
-package com.velvet.app.ui
+﻿package com.velvet.app.ui
 
 import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
@@ -1617,346 +1617,6 @@ private fun SyncedLyricsOverlay(
 }
 
 @Composable
-private fun AudioWaveformVisualizer(
-    isPlaying: Boolean,
-    accent: Color,
-    style: String = "FLUID_WAVE",
-    modifier: Modifier = Modifier,
-) {
-    // Continuous phase accumulator: holds exact phase on Pause and settles wave amplitude smoothly
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var beatCycle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, lifecycleOwner) {
-        if (!isPlaying) return@LaunchedEffect
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var lastNs = withFrameNanos { it }
-            while (isActive) {
-                val nowNs = withFrameNanos { it }
-                val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-                lastNs = nowNs
-                beatCycle = (beatCycle + dtSec * ((4f * Math.PI.toFloat()) / 2.4f)) % (4f * Math.PI.toFloat())
-            }
-        }
-    }
-    val waveActivity by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-        label = "waveformActivity",
-    )
-
-    // Toned down theme accent color for refined luminous acoustic aesthetic
-    val tonedAccent = remember(accent) { accent.copy(alpha = 0.85f) }
-    val isDark = velvetColors.surface.luminance() < 0.5f
-    val coreCenterColor = if (isDark) Color.White.copy(alpha = 0.95f) else velvetColors.text.copy(alpha = 0.85f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(38.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        // Soft warm luminous ambient glow behind center waves
-        Box(
-            modifier = Modifier
-                .width(240.dp)
-                .height(38.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.30f),
-                            accent.copy(alpha = 0.06f),
-                            Color.Transparent,
-                        ),
-                        radius = 280f,
-                    ),
-                ),
-        )
-
-        Canvas(modifier = Modifier.fillMaxWidth().height(38.dp)) {
-            val width = size.width
-            val height = size.height
-            val midY = height / 2f
-
-            val beatBounce = 0.35f +
-                (0.25f + 0.40f * kotlin.math.abs(kotlin.math.sin(beatCycle.toDouble())).toFloat()) * waveActivity
-
-            when (style) {
-                "BEAT_BARS" -> {
-                    // Modern Studio Symmetrical Equalizer Spectrum Bars (PowerAmp aesthetic)
-                    val barCount = 38
-                    val spacing = 3.dp.toPx()
-                    val totalSpacing = (barCount - 1) * spacing
-                    val barWidth = ((width * 0.88f - totalSpacing) / barCount).coerceIn(2.5f, 6f)
-                    val startX = (width - (barCount * barWidth + totalSpacing)) / 2f
-
-                    val bounce = beatBounce
-
-                    for (i in 0 until barCount) {
-                        val bx = startX + i * (barWidth + spacing)
-                        val u = (((bx + barWidth / 2f) - width / 2f) / (width / 2f)).coerceIn(-1f, 1f)
-                        val envelope = (kotlin.math.exp(-2.6 * u * u) * (1.0 - 0.7 * u * u)).toFloat().coerceAtLeast(0.08f)
-
-                        val freqPhase1 = beatCycle * 1.6 + i * 0.42
-                        val freqPhase2 = beatCycle * 0.85 + i * 0.28
-                        val rawFreq = (kotlin.math.sin(freqPhase1) * 0.55 + kotlin.math.cos(freqPhase2) * 0.45).toFloat()
-                        val activity = 0.15f + (0.10f + 0.75f * ((rawFreq + 1f) / 2f)).coerceIn(0.15f, 1f) * (0.35f + 0.65f * waveActivity)
-
-                        val barHeight = ((height * 0.78f) * envelope * bounce * activity).coerceIn(4f, height * 0.90f)
-                        val top = midY - barHeight / 2f
-
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    tonedAccent,
-                                    tonedAccent.copy(alpha = 0.55f),
-                                    tonedAccent,
-                                ),
-                                startY = top,
-                                endY = top + barHeight,
-                            ),
-                            topLeft = Offset(bx, top),
-                            size = Size(barWidth, barHeight),
-                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-                        )
-                    }
-                }
-
-                "NEON_RIPPLE" -> {
-                    // Concentric Expanding Radial Acoustic Ripples & Pulsing Sound Particle Sparks
-                    val centerX = width / 2f
-                    val centerY = midY
-                    val bounce = beatBounce
-
-                    // 5 Concentric expanding elliptical sonic ripples radiating outward from center
-                    val ringCount = 5
-                    for (r in 0 until ringCount) {
-                        val activeRingProgress = ((beatCycle / (4 * Math.PI.toFloat()) * 2f + r * (1f / ringCount)) % 1f)
-                        val restRingProgress = (r + 1f) / (ringCount + 1f)
-                        val ringProgress = restRingProgress + (activeRingProgress - restRingProgress) * waveActivity
-                        val ringW = (width * 0.42f) * ringProgress
-                        val ringH = (height * 0.40f) * ringProgress * bounce
-                        val ringAlpha = ((1f - ringProgress) * 0.85f * bounce).coerceIn(0.02f, 0.90f)
-                        val strokeW = (2.4f * (1f - ringProgress * 0.5f)).dp.toPx()
-
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    tonedAccent.copy(alpha = ringAlpha * 0.15f),
-                                    tonedAccent.copy(alpha = ringAlpha),
-                                    tonedAccent.copy(alpha = 0f),
-                                ),
-                                center = Offset(centerX, centerY),
-                                radius = (ringW + 8.dp.toPx()).coerceAtLeast(10f),
-                            ),
-                            topLeft = Offset(centerX - ringW, centerY - ringH),
-                            size = Size(ringW * 2f, ringH * 2f),
-                            style = Stroke(width = strokeW),
-                        )
-                    }
-
-                    // Radiating audio acoustic nodes along bilateral horizontal sonic rays
-                    val particleCount = 14
-                    for (p in 0 until particleCount) {
-                        val side = if (p % 2 == 0) 1f else -1f
-                        val pIdx = p / 2
-                        val pNorm = (pIdx + 1f) / (particleCount / 2f + 1f)
-                        val px = centerX + side * (width * 0.44f * pNorm)
-                        val particlePulse = 0.40f +
-                            (0.05f + 0.55f * kotlin.math.abs(kotlin.math.sin(beatCycle * 1.5 + pIdx * 0.7)).toFloat()) * waveActivity
-                        val pEnv = (1f - pNorm * 0.7f) * bounce
-                        val pAlpha = (pEnv * particlePulse).coerceIn(0.05f, 0.95f)
-                        val py = centerY + (kotlin.math.sin(beatCycle + pIdx).toFloat() * 2.5.dp.toPx() * bounce * waveActivity)
-
-                        drawCircle(
-                            color = tonedAccent.copy(alpha = pAlpha),
-                            radius = (1.5.dp.toPx() + 1.2.dp.toPx() * particlePulse),
-                            center = Offset(px, py),
-                        )
-                    }
-
-                    // Radiant central sonic core emitter
-                    val corePulse = 0.60f +
-                        (0.15f + 0.25f * kotlin.math.abs(kotlin.math.sin(beatCycle * 2.0)).toFloat()) * waveActivity
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                coreCenterColor,
-                                tonedAccent,
-                                tonedAccent.copy(alpha = 0.25f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(centerX, centerY),
-                            radius = 12.dp.toPx() * corePulse,
-                        ),
-                        radius = 8.dp.toPx() * corePulse,
-                        center = Offset(centerX, centerY),
-                    )
-                }
-
-                "MINIMAL_CREST" -> {
-                    // Sleek Precision Acoustic Needle / Crest Profile
-                    val crestPath = Path()
-                    val bounce = beatBounce
-                    val maxAmp = (height * 0.44f) * bounce
-                    val stepPx = 2.5f
-                    val count = (width / stepPx).toInt() + 1
-
-                    crestPath.moveTo(0f, midY)
-                    for (i in 0..count) {
-                        val x = (i * stepPx).coerceAtMost(width)
-                        val u = ((x - width / 2f) / (width / 2f)).coerceIn(-1f, 1f)
-                        val envelope = (kotlin.math.exp(-4.2 * u * u) * (1.0 - u * u)).toFloat().coerceAtLeast(0f)
-                        val phase = (4.0 * Math.PI * (x / width) - beatCycle * 1.5).toDouble()
-                        val wave = (kotlin.math.sin(phase) * 0.85 + kotlin.math.cos(phase * 2.1) * 0.15).toFloat()
-                        val y = midY - maxAmp * envelope * wave
-                        crestPath.lineTo(x, y)
-                    }
-
-                    // Tapered razor-sharp acoustic line
-                    drawPath(
-                        path = crestPath,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                tonedAccent.copy(alpha = 0.20f),
-                                tonedAccent,
-                                tonedAccent.copy(alpha = 0.20f),
-                                Color.Transparent,
-                            ),
-                        ),
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-
-                    // Luminous center pulse point
-                    val centerPulse = 0.60f +
-                        (0.10f + 0.30f * kotlin.math.abs(kotlin.math.sin(beatCycle * 1.5)).toFloat()) * waveActivity
-                    drawCircle(
-                        color = tonedAccent.copy(alpha = 0.95f),
-                        radius = (3.2.dp.toPx()) * centerPulse,
-                        center = Offset(width / 2f, midY),
-                    )
-                    drawCircle(
-                        color = tonedAccent.copy(alpha = 0.25f),
-                        radius = (8.dp.toPx()) * centerPulse,
-                        center = Offset(width / 2f, midY),
-                    )
-                }
-
-                else -> {
-                    // "FLUID_WAVE" (Default Silky Traveling Harmonic Wave)
-                    val primaryFillPath = Path()
-                    val primaryStrokePath = Path()
-                    val secondaryFillPath = Path()
-                    val secondaryStrokePath = Path()
-
-                    val stepPx = 4f
-                    val count = (width / stepPx).toInt() + 1
-
-                    val bounce = 0.35f +
-                        (0.20f + 0.45f * kotlin.math.abs(kotlin.math.sin(beatCycle.toDouble())).toFloat()) * waveActivity
-                    val maxAmp = (height * 0.42f) * bounce
-
-                    primaryFillPath.moveTo(0f, midY)
-                    secondaryFillPath.moveTo(0f, midY)
-
-                    for (i in 0..count) {
-                        val x = (i * stepPx).coerceAtMost(width)
-                        val u = ((x - width / 2f) / (width / 2f)).coerceIn(-1f, 1f)
-                        val envelope = (kotlin.math.exp(-3.2 * u * u) * (1.0 - u * u)).toFloat().coerceAtLeast(0f)
-
-                        val phase1 = (3.5 * Math.PI * (x / width) - beatCycle * 1.2).toDouble()
-                        val phase2 = (5.2 * Math.PI * (x / width) + beatCycle * 0.9 + 1.2).toDouble()
-                        val phase3 = (2.4 * Math.PI * (x / width) - beatCycle * 0.6 + 2.4).toDouble()
-
-                        val wave1 = (kotlin.math.sin(phase1) * 0.72 + kotlin.math.cos(phase2) * 0.28).toFloat()
-                        val y1 = midY - maxAmp * envelope * wave1
-
-                        val wave2 = (kotlin.math.sin(phase2) * 0.60 - kotlin.math.cos(phase3) * 0.40).toFloat()
-                        val y2 = midY + (maxAmp * 0.75f) * envelope * wave2
-
-                        if (i == 0) {
-                            primaryStrokePath.moveTo(x, y1)
-                            secondaryStrokePath.moveTo(x, y2)
-                        } else {
-                            primaryStrokePath.lineTo(x, y1)
-                            secondaryStrokePath.lineTo(x, y2)
-                        }
-                        primaryFillPath.lineTo(x, y1)
-                        secondaryFillPath.lineTo(x, y2)
-                    }
-
-                    primaryFillPath.lineTo(width, midY)
-                    primaryFillPath.close()
-
-                    secondaryFillPath.lineTo(width, midY)
-                    secondaryFillPath.close()
-
-                    drawPath(
-                        path = primaryFillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(tonedAccent.copy(alpha = 0.22f), tonedAccent.copy(alpha = 0.02f)),
-                            startY = 0f,
-                            endY = midY,
-                        ),
-                    )
-                    drawPath(
-                        path = secondaryFillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(tonedAccent.copy(alpha = 0.02f), tonedAccent.copy(alpha = 0.16f)),
-                            startY = midY,
-                            endY = height,
-                        ),
-                    )
-
-                    drawPath(
-                        path = secondaryStrokePath,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                tonedAccent.copy(alpha = 0.05f),
-                                tonedAccent.copy(alpha = 0.60f),
-                                tonedAccent.copy(alpha = 0.05f),
-                            ),
-                        ),
-                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                    drawPath(
-                        path = primaryStrokePath,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                tonedAccent.copy(alpha = 0.10f),
-                                tonedAccent,
-                                tonedAccent.copy(alpha = 0.10f),
-                            ),
-                        ),
-                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-
-                    val filamentStep = 14.dp.toPx()
-                    val filamentCount = (width / filamentStep).toInt()
-                    for (j in 1 until filamentCount) {
-                        val fx = j * filamentStep
-                        val fu = ((fx - width / 2f) / (width / 2f)).coerceIn(-1f, 1f)
-                        val fenvelope = (kotlin.math.exp(-3.2 * fu * fu) * (1.0 - fu * fu)).toFloat().coerceAtLeast(0f)
-                        val fphase1 = (3.5 * Math.PI * (fx / width) - beatCycle * 1.2).toDouble()
-                        val fwave1 = (kotlin.math.sin(fphase1) * 0.72).toFloat()
-                        val fy1 = midY - maxAmp * fenvelope * fwave1
-
-                        if (fenvelope > 0.05f) {
-                            val dotAlpha = (fenvelope * 0.85f).coerceIn(0f, 1f)
-                            drawCircle(
-                                color = tonedAccent.copy(alpha = dotAlpha),
-                                radius = 1.6.dp.toPx(),
-                                center = Offset(fx, fy1),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ModernControlDock(accent: Color) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -1988,7 +1648,7 @@ private fun ModernControlDock(accent: Color) {
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     PlayerConnection.cycleShuffle(context)
                 },
@@ -2049,7 +1709,7 @@ private fun ModernControlDock(accent: Color) {
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     PlayerConnection.previous()
                 },
@@ -2149,7 +1809,7 @@ private fun ModernControlDock(accent: Color) {
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     PlayerConnection.next()
                 },
@@ -2184,7 +1844,7 @@ private fun ModernControlDock(accent: Color) {
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     PlayerConnection.cycleRepeat()
                 },
@@ -2267,7 +1927,7 @@ private fun PlayerBottomCards(
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     onUltraToggle()
                 }
@@ -2311,7 +1971,7 @@ private fun PlayerBottomCards(
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     onQueue()
                 }
@@ -2364,7 +2024,7 @@ private fun PlayerBottomCards(
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     onSleep()
                 }
@@ -2416,7 +2076,7 @@ private fun DockButton(icon: ImageVector, label: String, iconSize: Int = 24, tin
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.tapFeedback()
                     onClick()
                 },
             ),

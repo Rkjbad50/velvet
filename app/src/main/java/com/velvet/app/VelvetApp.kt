@@ -308,7 +308,11 @@ class VelvetApp : Application(), ImageLoaderFactory {
                 maxRequests = 64
                 maxRequestsPerHost = 12
             })
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
         library = Library(filesDir)
         // Interface/display metadata follows the device system locale. Music listening languages

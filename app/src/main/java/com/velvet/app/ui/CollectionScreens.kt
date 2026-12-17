@@ -1259,7 +1259,7 @@ fun ChooseCoverPickerSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(trackThumbs) { thumbUrl ->
+                        items(trackThumbs, key = { it }) { thumbUrl ->
                             val isSelected = selectedMode == CoverMode.TRACK_ART && selectedRef == thumbUrl
                             Box(
                                 modifier = Modifier
@@ -1300,7 +1300,7 @@ fun ChooseCoverPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(PlaylistCoverPresets.presets) { preset ->
+                    items(PlaylistCoverPresets.presets, key = { it.id }) { preset ->
                         val isSelected = selectedMode == CoverMode.PRESET && selectedRef == preset.id.toString()
                         Column(
                             modifier = Modifier
