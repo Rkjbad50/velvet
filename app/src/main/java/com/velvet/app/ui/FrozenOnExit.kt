@@ -39,9 +39,12 @@ fun FrozenOnExit(
         modifier = modifier.drawWithContent {
             if (isFrozen) {
                 drawLayer(layer)
-            } else {
+            } else if (frozen) {
+                // Record offscreen snapshot only once when route starts exiting, never on interactive frames
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)
+            } else {
+                drawContent()
             }
         },
     ) {

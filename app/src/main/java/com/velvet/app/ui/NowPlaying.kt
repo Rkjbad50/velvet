@@ -29,6 +29,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -812,74 +813,50 @@ fun NowPlayingScreen(
             val isDark = velvetColors.surface.luminance() < 0.5f
             val artColor = rememberArtColor(song.thumb, fallback = accent)
             val isPlaying = PlayerConnection.isPlaying
-            val lifecycleOwner = LocalLifecycleOwner.current
-
-            // 1. Continuous monotonic breathing bloom evaluated strictly inside drawBehind
-            // (zero per-frame recompositions or gradient Brush allocations across the tree).
-            var breathPhase by remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(isPlaying, lifecycleOwner) {
-                if (!isPlaying) return@LaunchedEffect
-                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    var lastNs = withFrameNanos { it }
-                    while (isActive) {
-                        val nowNs = withFrameNanos { it }
-                        val dtSec = ((nowNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-                        lastNs = nowNs
-                        breathPhase = (breathPhase + dtSec * ((2f * Math.PI.toFloat()) / 5.2f)) % (2f * Math.PI.toFloat())
-                    }
-                }
-            }
-            val breathActiveState = animateFloatAsState(
-                targetValue = if (isPlaying) 1f else 0f,
-                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-                label = "artBreathActive",
-            )
-
-            // Dynamic cover art accent gradient + radial ambient bloom drawn cleanly on GPU DrawScope
+            // Cached ambient cover art gradient + radial bloom (zero per-frame Brush or List allocations)
             Box(
                 Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        val pulse = 1f + 0.18f * breathActiveState.value *
-                            kotlin.math.sin(breathPhase.toDouble()).toFloat()
-                        val breathAlpha = (if (isDark) 0.36f else 0.20f) * pulse
+                    .drawWithCache {
+                        val baseAlpha = if (isDark) 0.36f else 0.20f
                         val verticalColors = if (isDark) {
                             listOf(
-                                artColor.copy(alpha = (breathAlpha * 1.15f).coerceIn(0.12f, 0.55f)),
-                                artColor.copy(alpha = (breathAlpha * 0.65f).coerceIn(0.06f, 0.35f)),
-                                artColor.copy(alpha = (breathAlpha * 0.25f).coerceIn(0.02f, 0.15f)),
+                                artColor.copy(alpha = (baseAlpha * 1.15f).coerceIn(0.12f, 0.55f)),
+                                artColor.copy(alpha = (baseAlpha * 0.65f).coerceIn(0.06f, 0.35f)),
+                                artColor.copy(alpha = (baseAlpha * 0.25f).coerceIn(0.02f, 0.15f)),
                                 Color.Transparent,
                                 Color.Transparent,
                             )
                         } else {
                             listOf(
-                                artColor.copy(alpha = (breathAlpha * 0.85f).coerceIn(0.06f, 0.26f)),
-                                artColor.copy(alpha = (breathAlpha * 0.40f).coerceIn(0.03f, 0.14f)),
+                                artColor.copy(alpha = (baseAlpha * 0.85f).coerceIn(0.06f, 0.26f)),
+                                artColor.copy(alpha = (baseAlpha * 0.40f).coerceIn(0.03f, 0.14f)),
                                 Color.Transparent,
                                 Color.Transparent,
                             )
                         }
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = verticalColors,
-                                startY = 0f,
-                                endY = 1600f,
-                            ),
+                        val verticalBrush = Brush.verticalGradient(
+                            colors = verticalColors,
+                            startY = 0f,
+                            endY = 1600f,
                         )
                         val bloomHeight = minOf(size.height, 480.dp.toPx())
-                        val bloomRadius = (700f * pulse).coerceAtLeast(1f)
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    artColor.copy(alpha = (breathAlpha * 0.90f).coerceIn(0.08f, 0.45f)),
-                                    artColor.copy(alpha = (breathAlpha * 0.35f).coerceIn(0.03f, 0.20f)),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(size.width * 0.5f, bloomHeight * 0.5f),
-                                radius = bloomRadius,
+                        val radialBrush = Brush.radialGradient(
+                            colors = listOf(
+                                artColor.copy(alpha = (baseAlpha * 0.90f).coerceIn(0.08f, 0.45f)),
+                                artColor.copy(alpha = (baseAlpha * 0.35f).coerceIn(0.03f, 0.20f)),
+                                Color.Transparent,
                             ),
-                            size = Size(size.width, bloomHeight),
+                            center = Offset(size.width * 0.5f, bloomHeight * 0.5f),
+                            radius = 700f,
                         )
+                        onDrawBehind {
+                            drawRect(brush = verticalBrush)
+                            drawRect(
+                                brush = radialBrush,
+                                size = Size(size.width, bloomHeight),
+                            )
+                        }
                     },
             )
 

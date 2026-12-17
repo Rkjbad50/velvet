@@ -147,6 +147,11 @@ class RunwayController(
         }
     }
 
+    fun stopPeriodicTick() {
+        periodicJob?.cancel()
+        periodicJob = null
+    }
+
     /**
      * Main-thread O(1) lookup of already-prepared verified candidates for [seedId].
      * Never performs identity parsing or full library scans on callers' thread.

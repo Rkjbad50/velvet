@@ -319,12 +319,13 @@ object CoverArtResolver {
                     working[i] = updated
                     browseChanged = true
                     if (updated.thumb != song.thumb && !updated.thumb.isNullOrBlank()) {
-                        CoverArtCache.put(updated.id, updated.thumb, updated.hasSquareArtwork)
+                        CoverArtCache.put(updated.id, updated.thumb, updated.hasSquareArtwork, persist = false)
                         upgraded += updated
                     }
                 }
             }
             if (browseChanged) {
+                if (upgraded.isNotEmpty()) CoverArtCache.flush()
                 onSongsUpdated(working.toList())
                 upgraded.forEach { onTrackResolved(it) }
             }

@@ -42,13 +42,24 @@ object AudioFx {
     const val PRESET_ULTRA = "ULT Bass"
     val presets = listOf("Flat", "Bass boost", "Vocal", "Treble", "Rock", "Pop", "Acoustic")
 
+    private var attachedSessionId: Int = 0
+
     @Synchronized
     fun attach(sessionId: Int, initialSettings: EqSettings = current) {
-        release()
+        releaseEffectsOnly()
+        attachedSessionId = sessionId
         current = initialSettings
         if (sessionId <= 0) return
-        // creating an effect and asking what it supports can both throw on some phones;
-        // request priority 1 (falling back to 0) so external session listeners don't steal control
+        // Only attach Android AudioEffects when EQ or ULT Bass is actually enabled so
+        // normal playback keeps hardware deep-buffer / audio offload active (zero Camera/OS jitter).
+        if (initialSettings.enabled || initialSettings.ultra) {
+            instantiateEffectsLocked(sessionId)
+            apply(current)
+        }
+    }
+
+    private fun instantiateEffectsLocked(sessionId: Int) {
+        if (sessionId <= 0) return
         eq = runCatching { Equalizer(1, sessionId) }.getOrElse {
             runCatching { Equalizer(0, sessionId) }.getOrNull()
         }
@@ -60,7 +71,15 @@ object AudioFx {
         }
         loudness = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         _bands.value = eq?.let(::extractBandInfo)
-        apply(current)
+    }
+
+    private fun releaseEffectsOnly() {
+        listOfNotNull(eq, bass, virtualizer, loudness).forEach { runCatching { it.release() } }
+        eq = null
+        bass = null
+        virtualizer = null
+        loudness = null
+        _bands.value = null
     }
 
     private fun extractBandInfo(e: Equalizer): BandInfo? =
@@ -79,12 +98,8 @@ object AudioFx {
 
     @Synchronized
     fun release() {
-        listOfNotNull(eq, bass, virtualizer, loudness).forEach { runCatching { it.release() } }
-        eq = null
-        bass = null
-        virtualizer = null
-        loudness = null
-        _bands.value = null
+        attachedSessionId = 0
+        releaseEffectsOnly()
     }
 
     /**
@@ -115,6 +130,15 @@ object AudioFx {
     @Synchronized
     fun apply(settings: EqSettings) {
         current = settings
+        val wantsEffects = settings.enabled || settings.ultra
+        if (!wantsEffects) {
+            // Release native AudioEffects when disabled so Android AudioFlinger stays on deep-buffer / offload
+            releaseEffectsOnly()
+            return
+        }
+        if (eq == null && attachedSessionId > 0) {
+            instantiateEffectsLocked(attachedSessionId)
+        }
         val info = _bands.value ?: eq?.let(::extractBandInfo)?.also { _bands.value = it }
         val profile = resolveTargetProfile(settings, info)
         val enableBass = profile.active && profile.bassStrength > 0

@@ -327,8 +327,9 @@ fun WavySeekBar(
     )
     val lifecycleOwner = LocalLifecycleOwner.current
     var phase by remember(songId) { mutableFloatStateOf(0f) }
-    LaunchedEffect(songId, isPlaying, lifecycleOwner) {
-        if (!isPlaying) return@LaunchedEffect
+    val needsWaveAnimation = isPlaying && !style.equals("WIDE", ignoreCase = true)
+    LaunchedEffect(songId, needsWaveAnimation, lifecycleOwner) {
+        if (!needsWaveAnimation) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var lastNs = withFrameNanos { it }
             while (isActive) {

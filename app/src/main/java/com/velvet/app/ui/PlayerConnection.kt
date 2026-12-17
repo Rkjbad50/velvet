@@ -541,6 +541,7 @@ object PlayerConnection {
         reconnectJob?.cancel()
         reconnectJob = null
         nextTapCoalescer.cancel()
+        VelvetApp.runwayControllerOrNull()?.stopPeriodicTick()
         checkpointScheduler.flushNow()
         checkpointScheduler.stop()
         VelvetApp.saveCoPlayGraphOrNull()

@@ -113,6 +113,10 @@ object CoverArtCache {
         return count
     }
 
+    fun flush() {
+        synchronized(lock) { saveToDiskLocked() }
+    }
+
     fun snapshot(): Map<String, CoverArtCacheEntry> = synchronized(lock) { LinkedHashMap(map) }
 
     fun size(): Int = synchronized(lock) { map.size }

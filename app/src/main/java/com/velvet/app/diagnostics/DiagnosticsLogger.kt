@@ -22,9 +22,19 @@ object DiagnosticsLogger {
     const val MAX_FILE_BYTES = 256 * 1024L
 
     private val lock = Any()
+    private val diskLock = Any()
     private val ringBuffer = ArrayDeque<LogEntry>(MAX_CAPACITY)
     private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
     val entries: StateFlow<List<LogEntry>> = _entries.asStateFlow()
+
+    private val cookieColonRegex = Regex("""(?i)(cookie\s*[:=]\s*)([^\r\n;,]+)""")
+    private val setCookieRegex = Regex("""(?i)\b(set-cookie\s*[:=]\s*)([^\r\n]+)""")
+    private val cookieKeyRegex = Regex("""(?i)\b(SAPISID|SSID|HSID|SID|APISID)=([^;\s&]+)""")
+    private val bearerRegex = Regex("""(?i)(authorization\s*[:=]\s*Bearer\s+)[^\r\n;,]+""")
+    private val tokenParamRegex = Regex("""(?i)\b(access_token|refresh_token|id_token|auth_token|api_key)=([^\s&]+)""")
+    private val urlRegex = Regex("""https?://[^\s"'<>\)]+""")
+    private val videoIdQueryRegex = Regex("""[?&](?:v|docid|id)=([a-zA-Z0-9_-]{11})""")
+    private val videoIdPathRegex = Regex("""/([a-zA-Z0-9_-]{11})(?:/|\?|$)""")
 
     private var logDir: File? = null
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -34,11 +44,25 @@ object DiagnosticsLogger {
 
     fun attachLogDirectory(dir: File) {
         synchronized(lock) {
+            logDir = dir
+        }
+        writerExecutor.execute {
             runCatching {
-                if (!dir.exists()) dir.mkdirs()
-                logDir = dir
-                if (ringBuffer.isEmpty()) {
-                    loadTailFromDiskLocked(dir)
+                val loaded = synchronized(diskLock) {
+                    if (!dir.exists()) dir.mkdirs()
+                    readTailFromDiskLocked(dir)
+                }
+                if (loaded.isNotEmpty()) {
+                    val snapshot = synchronized(lock) {
+                        if (ringBuffer.isEmpty()) {
+                            loaded.forEach { entry ->
+                                if (ringBuffer.size >= MAX_CAPACITY) ringBuffer.removeFirst()
+                                ringBuffer.addLast(entry)
+                            }
+                        }
+                        ringBuffer.toList()
+                    }
+                    _entries.value = snapshot
                 }
             }
         }
@@ -71,15 +95,8 @@ object DiagnosticsLogger {
         }
         _entries.value = entriesSnapshot
         if (activeLogDir != null) {
-            val onMainThread = runCatching { android.os.Looper.getMainLooper()?.isCurrentThread == true }.getOrDefault(false)
-            if (onMainThread) {
-                writerExecutor.execute {
-                    synchronized(lock) {
-                        appendEntryToDiskLocked(entry)
-                    }
-                }
-            } else {
-                synchronized(lock) {
+            writerExecutor.execute {
+                synchronized(diskLock) {
                     appendEntryToDiskLocked(entry)
                 }
             }
@@ -152,7 +169,7 @@ object DiagnosticsLogger {
         }
     }
 
-    private fun loadTailFromDiskLocked(dir: File) {
+    private fun readTailFromDiskLocked(dir: File): List<LogEntry> {
         val currentFile = File(dir, "diagnostics.log")
         val backupFile = File(dir, "diagnostics.log.1")
         val lines = buildList {
@@ -163,6 +180,7 @@ object DiagnosticsLogger {
                 runCatching { addAll(currentFile.readLines().takeLast(MAX_CAPACITY)) }
             }
         }.takeLast(MAX_CAPACITY)
+        val out = ArrayList<LogEntry>(lines.size)
         for (line in lines) {
             val parts = line.split(" | ", limit = 3)
             if (parts.size == 3) {
@@ -173,13 +191,10 @@ object DiagnosticsLogger {
                 val rest = parts[2]
                 val tag = rest.substringAfter("[", "Persisted").substringBefore("]", "Persisted")
                 val msg = rest.substringAfter("] ", rest)
-                if (ringBuffer.size >= MAX_CAPACITY) ringBuffer.removeFirst()
-                ringBuffer.addLast(LogEntry(timestamp = ts, level = level, tag = tag, message = msg))
+                out.add(LogEntry(timestamp = ts, level = level, tag = tag, message = msg))
             }
         }
-        if (ringBuffer.isNotEmpty()) {
-            _entries.value = ringBuffer.toList()
-        }
+        return out
     }
 
     /**
@@ -192,26 +207,26 @@ object DiagnosticsLogger {
         var text = input
 
         // 1. Redact cookies
-        text = text.replace(Regex("""(?i)(cookie\s*[:=]\s*)([^\r\n;,]+)""")) {
+        text = text.replace(cookieColonRegex) {
             "${it.groupValues[1]}[REDACTED_COOKIE]"
         }
-        text = text.replace(Regex("""(?i)\b(set-cookie\s*[:=]\s*)([^\r\n]+)""")) {
+        text = text.replace(setCookieRegex) {
             "${it.groupValues[1]}[REDACTED_COOKIE]"
         }
-        text = text.replace(Regex("""(?i)\b(SAPISID|SSID|HSID|SID|APISID)=([^;\s&]+)""")) {
+        text = text.replace(cookieKeyRegex) {
             "${it.groupValues[1]}=[REDACTED_COOKIE]"
         }
 
         // 2. Redact accounts, bearer tokens, passwords
-        text = text.replace(Regex("""(?i)(authorization\s*[:=]\s*Bearer\s+)[^\r\n;,]+""")) {
+        text = text.replace(bearerRegex) {
             "${it.groupValues[1]}[REDACTED_AUTH]"
         }
-        text = text.replace(Regex("""(?i)\b(access_token|refresh_token|id_token|auth_token|api_key)=([^\s&]+)""")) {
+        text = text.replace(tokenParamRegex) {
             "${it.groupValues[1]}=[REDACTED_AUTH]"
         }
 
         // 3. Redact signed URLs (googlevideo, or URLs with signature / expire) to host + videoId only
-        text = text.replace(Regex("""https?://[^\s"'<>\)]+""")) { matchResult ->
+        text = text.replace(urlRegex) { matchResult ->
             redactUrl(matchResult.value)
         }
 
@@ -228,8 +243,8 @@ object DiagnosticsLogger {
             urlString.contains("sig=")
 
         if (isSigned) {
-            val videoId = Regex("""[?&](?:v|docid|id)=([a-zA-Z0-9_-]{11})""").find(urlString)?.groupValues?.get(1)
-                ?: Regex("""/([a-zA-Z0-9_-]{11})(?:/|\?|$)""").find(urlString)?.groupValues?.get(1)
+            val videoId = videoIdQueryRegex.find(urlString)?.groupValues?.get(1)
+                ?: videoIdPathRegex.find(urlString)?.groupValues?.get(1)
             val path = uri.path?.take(15) ?: ""
             return if (videoId != null) {
                 "https://$host$path... [videoId=$videoId]"
