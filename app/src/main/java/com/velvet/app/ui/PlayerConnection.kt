@@ -1991,8 +1991,15 @@ object PlayerConnection {
             queueManager.upNext.forEach { add(it.song.id) }
             queueManager.userQueue.forEach { add(it.song.id) }
         }
-        val filtered = filterGeneratedCandidates(candidateSongs, targetSeed).filter {
-            it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it)
+        val isDirectOrder = decision is RefillDecision.AppendSongs && decision.isDirectProviderOrder
+        val filtered = if (isDirectOrder) {
+            candidateSongs.filter {
+                it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it)
+            }
+        } else {
+            filterGeneratedCandidates(candidateSongs, targetSeed).filter {
+                it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it)
+            }
         }
         var committedAppendedCount = 0
         if (filtered.isNotEmpty()) {

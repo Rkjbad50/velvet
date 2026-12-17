@@ -926,6 +926,7 @@ object YouTubeMusicInnertube {
         artists = parseArtistsSearchJson(root, relaxed = true),
         collections = parseSearchCollectionsJson(root),
         continuationToken = extractSearchContinuationToken(root),
+        preserveProviderOrder = true,
     )
 
     /**

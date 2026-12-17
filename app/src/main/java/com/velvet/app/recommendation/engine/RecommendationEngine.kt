@@ -194,7 +194,10 @@ class DefaultRecommendationEngine(
             } else {
                 emptyMap()
             }
-            if (effectiveScene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN || graphNeighbours.isNotEmpty()) {
+            if ((effectiveScene != com.velvet.app.recommendation.ranking.Scene.UNKNOWN &&
+                    effectiveScene != com.velvet.app.recommendation.ranking.Scene.BOLLYWOOD_PLAYBACK) ||
+                graphNeighbours.isNotEmpty()
+            ) {
                 // Boost matching scene + observed CoPlayGraph neighbours without forcing same-artist dominance,
                 // so SequenceOptimizer can still vary artists across the queue.
                 val scored = rankedRaw.map { item ->

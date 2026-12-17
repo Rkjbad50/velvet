@@ -124,6 +124,7 @@ class RunwayController(
     private val bgDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(2),
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val directYtmRadioProvider: (suspend (Song) -> List<Song>)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + bgDispatcher)
     private val preparedSeedCache = ConcurrentHashMap<String, List<Song>>()
@@ -182,6 +183,7 @@ class RunwayController(
         artistLanguageMap: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile> =
             com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.snapshot(),
     ) {
+        if (directYtmRadioProvider != null) return
         scope.launch {
             libraryIndex.updateIncremental(libraryDataProvider())
             val exclIds = excludedIdsProvider()
@@ -244,6 +246,57 @@ class RunwayController(
 
         val job = scope.launch {
             val t0 = clock()
+            if (!snap.isArtistRadioActive && directYtmRadioProvider != null) {
+                val anchor = (if (seedId != null) {
+                    (listOfNotNull(snap.currentSong) + snap.upcomingSongs + snap.userQueueSongs + snap.historySongs)
+                        .firstOrNull { it.id == seedId }
+                } else null) ?: snap.currentSong ?: snap.historySongs.lastOrNull()
+                if (anchor != null) {
+                    val excludedIds = buildSet {
+                        add(anchor.id)
+                        snap.currentSong?.id?.let(::add)
+                        snap.upcomingSongs.forEach { add(it.id) }
+                        snap.userQueueSongs.forEach { add(it.id) }
+                        snap.historySongs.forEach { add(it.id) }
+                    }
+                    val rawYtm = runCatching { directYtmRadioProvider.invoke(anchor) }.getOrDefault(emptyList())
+                    val directSongs = rawYtm
+                        .filter { it.id !in excludedIds && !dismissedFilter(it) }
+                        .distinctBy { it.id }
+                        .take(RunwayPolicy.MAX_BATCH)
+                    if (directSongs.isNotEmpty()) {
+                        val elapsed = (clock() - t0).coerceAtLeast(0L)
+                        recordLatency(elapsed)
+                        preparedSeedCache[anchor.id] = directSongs
+                        val directReqId = java.util.UUID.randomUUID().toString()
+                        val directResult = com.velvet.app.recommendation.model.RecommendationResult(
+                            requestId = directReqId,
+                            mode = com.velvet.app.recommendation.model.RecommendationMode.AUTOPLAY_REFILL,
+                            candidates = emptyList(),
+                            modelVersion = "direct_ytm_radio",
+                            generatedAtMillis = clock(),
+                            sourceHealth = emptyMap(),
+                            diagnosticsId = directReqId,
+                        )
+                        val directDecision = RefillDecision.AppendSongs(
+                            requestId = directReqId,
+                            mode = com.velvet.app.recommendation.model.RecommendationMode.AUTOPLAY_REFILL,
+                            songs = directSongs,
+                            result = directResult,
+                            replaceUpcomingIfEmptyAndPlayNext = autoPlayNext,
+                            isDirectProviderOrder = true,
+                        )
+                        DiagnosticsLogger.i(
+                            "Runway",
+                            "DirectYtmRadio anchor='${anchor.title}' returned=${directSongs.size} in ${elapsed}ms",
+                        )
+                        withContext(mainDispatcher) {
+                            onDecision(directDecision)
+                        }
+                        return@launch
+                    }
+                }
+            }
             if (force || anchorOrModeChanged || trigger == RunwayTrigger.MANUAL_RETRY) {
                 coordinator.resetForNewSeed(
                     seedId = targetAnchorId,

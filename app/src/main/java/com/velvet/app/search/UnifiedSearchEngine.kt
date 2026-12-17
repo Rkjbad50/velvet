@@ -191,6 +191,7 @@ class UnifiedSearchEngine(
         val topEntity: SearchEntity?,
         /** Provider position per entity key, captured before anything is re-sorted. */
         val providerOrder: Map<String, Int> = emptyMap(),
+        val preserveProviderOrder: Boolean = false,
     )
 
     private fun safeMapSongs(songs: List<Song>, query: String, source: SearchSource): List<SearchEntity> =
@@ -252,41 +253,61 @@ class UnifiedSearchEngine(
             query,
             artistEntities + collectionEntities + songEntities,
         )
-        val topEntity = when (intent) {
-            SearchIntent.ARTIST ->
-                SearchIndex.rank(artistEntities, query, tasteContext = tasteContext).firstOrNull()
-            SearchIntent.ALBUM ->
-                SearchIndex.rank(collectionEntities, query, tasteContext = tasteContext).firstOrNull()
-            else -> {
-                val rankedSongPool = SearchIndex.rank(
-                    songEntities,
-                    query,
-                    tasteContext = tasteContext,
-                    providerOrder = providerOrder,
-                )
-                val firstSong = rankedSongPool.firstOrNull()
-                if (firstSong != null && firstSong.tier == SourceTrustTier.OFFICIAL) {
-                    firstSong
-                } else {
-                    val byKey = rankedSongPool.associateBy { it.key }
-                    val topCandidates = rankedSongPool.mapIndexedNotNull { idx, entity ->
-                        val s = entity.song ?: return@mapIndexedNotNull null
-                        val profile = com.velvet.app.playback.SongIdentity.extractTrackProfile(s)
-                        val isOrig = profile.variantType == com.velvet.app.playback.SongIdentity.TrackVariantType.STUDIO &&
-                            s.isOriginalMusicAudio()
-                        TopCandidate(
-                            id = entity.key,
-                            title = s.title,
-                            isOriginalAudio = isOrig,
-                            isOfficial = entity.tier == SourceTrustTier.OFFICIAL,
-                            viewCount = s.viewCount,
-                            providerRank = providerOrder[entity.key] ?: (idx + 1),
-                        )
+        val hasYtmResults = ytm.preserveProviderOrder && (
+            songEntities.any { it.source == SearchSource.YOUTUBE_MUSIC } ||
+                artistEntities.any { it.source == SearchSource.YOUTUBE_MUSIC } ||
+                collectionEntities.any { it.source == SearchSource.YOUTUBE_MUSIC }
+            )
+        val topEntity = if (hasYtmResults) {
+            when (intent) {
+                SearchIntent.ARTIST ->
+                    artistEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+                        ?: songEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+                SearchIntent.ALBUM ->
+                    collectionEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+                        ?: songEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+                else ->
+                    songEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+                        ?: artistEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+                        ?: collectionEntities.firstOrNull { it.source == SearchSource.YOUTUBE_MUSIC }
+            }
+        } else {
+            when (intent) {
+                SearchIntent.ARTIST ->
+                    SearchIndex.rank(artistEntities, query, tasteContext = tasteContext).firstOrNull()
+                SearchIntent.ALBUM ->
+                    SearchIndex.rank(collectionEntities, query, tasteContext = tasteContext).firstOrNull()
+                else -> {
+                    val rankedSongPool = SearchIndex.rank(
+                        songEntities,
+                        query,
+                        tasteContext = tasteContext,
+                        providerOrder = providerOrder,
+                    )
+                    val firstSong = rankedSongPool.firstOrNull()
+                    if (firstSong != null && firstSong.tier == SourceTrustTier.OFFICIAL) {
+                        firstSong
+                    } else {
+                        val byKey = rankedSongPool.associateBy { it.key }
+                        val topCandidates = rankedSongPool.mapIndexedNotNull { idx, entity ->
+                            val s = entity.song ?: return@mapIndexedNotNull null
+                            val profile = com.velvet.app.playback.SongIdentity.extractTrackProfile(s)
+                            val isOrig = profile.variantType == com.velvet.app.playback.SongIdentity.TrackVariantType.STUDIO &&
+                                s.isOriginalMusicAudio()
+                            TopCandidate(
+                                id = entity.key,
+                                title = s.title,
+                                isOriginalAudio = isOrig,
+                                isOfficial = entity.tier == SourceTrustTier.OFFICIAL,
+                                viewCount = s.viewCount,
+                                providerRank = providerOrder[entity.key] ?: (idx + 1),
+                            )
+                        }
+                        val promoted = if (topCandidates.any { it.isOriginalAudio }) {
+                            TopResultPolicy.choose(query, topCandidates)?.let { byKey[it.id] }
+                        } else null
+                        promoted ?: firstSong
                     }
-                    val promoted = if (topCandidates.any { it.isOriginalAudio }) {
-                        TopResultPolicy.choose(query, topCandidates)?.let { byKey[it.id] }
-                    } else null
-                    promoted ?: firstSong
                 }
             }
         } ?: SearchIndex.rank(
@@ -295,7 +316,7 @@ class UnifiedSearchEngine(
             tasteContext = tasteContext,
         ).firstOrNull()
 
-        return StageOneBundle(songEntities, artistEntities, collectionEntities, topEntity, providerOrder)
+        return StageOneBundle(songEntities, artistEntities, collectionEntities, topEntity, providerOrder, ytm.preserveProviderOrder)
     }
 
     private fun buildResponse(
@@ -335,12 +356,27 @@ class UnifiedSearchEngine(
             )
         }
 
-        val rankedSongs = SearchIndex.rank(
-            stage1.songEntities,
-            query,
-            tasteContext = tasteContext,
-            providerOrder = stage1.providerOrder,
-        )
+        val ytmSongsInOrder = if (stage1.preserveProviderOrder) {
+            stage1.songEntities.filter { it.source == SearchSource.YOUTUBE_MUSIC }
+        } else {
+            emptyList()
+        }
+        val rankedSongs = if (ytmSongsInOrder.isNotEmpty()) {
+            val ytFallbackSongs = SearchIndex.rank(
+                stage1.songEntities.filter { it.source != SearchSource.YOUTUBE_MUSIC },
+                query,
+                tasteContext = tasteContext,
+                providerOrder = stage1.providerOrder,
+            )
+            ytmSongsInOrder + ytFallbackSongs
+        } else {
+            SearchIndex.rank(
+                stage1.songEntities,
+                query,
+                tasteContext = tasteContext,
+                providerOrder = stage1.providerOrder,
+            )
+        }
         val rankedRelated = if (relatedEntities.isEmpty()) {
             emptyList()
         } else {
@@ -357,7 +393,9 @@ class UnifiedSearchEngine(
 
         // Tier A rows stay in the primary sections. Tier 2 rows are still fully discoverable,
         // but they are grouped under "More from YouTube" and pruned of podcasts/non-music & off-topic rows.
-        val officialSongs = rankedSongs.filter { it.tier == SourceTrustTier.OFFICIAL }
+        val officialSongs = rankedSongs.filter {
+            it.tier == SourceTrustTier.OFFICIAL || (stage1.preserveProviderOrder && it.source == SearchSource.YOUTUBE_MUSIC)
+        }
         val officialRelated = rankedRelated.filter { it.tier == SourceTrustTier.OFFICIAL }
         val aboveKeys = buildSet {
             topEntity?.let { add(it.key) }

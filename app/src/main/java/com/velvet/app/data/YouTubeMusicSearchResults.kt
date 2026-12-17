@@ -15,4 +15,5 @@ data class YtmSearchBundle(
     val artists: List<ArtistRef> = emptyList(),
     val collections: List<YtmCollection> = emptyList(),
     val continuationToken: String? = null,
+    val preserveProviderOrder: Boolean = false,
 )

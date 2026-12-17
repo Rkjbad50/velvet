@@ -283,6 +283,15 @@ class VelvetApp : Application(), ImageLoaderFactory {
             coordinator = autoplayRefillCoordinator,
             libraryIndex = libraryIndex,
             featureRepository = trackFeatureRepository,
+            directYtmRadioProvider = { seed ->
+                StreamResolver.relatedWithContinuation(
+                    videoId = seed.id,
+                    seedHint = seed,
+                    loadNextPage = true,
+                    minRawCandidates = 25,
+                    maxContinuationPages = 2,
+                )
+            },
         )
     }
 

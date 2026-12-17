@@ -78,6 +78,7 @@ sealed class RefillDecision {
         val songs: List<Song>,
         val result: RecommendationResult,
         val replaceUpcomingIfEmptyAndPlayNext: Boolean,
+        val isDirectProviderOrder: Boolean = false,
     ) : RefillDecision()
     data class SafeEmpty(
         val requestId: String,
