@@ -234,23 +234,21 @@ fun SettingsScreen(onBack: () -> Unit) {
             else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / (1024 * 1024)
         }
     }
-    var showAppLangDialog by remember { mutableStateOf(false) }
-    var showPrivacyDialog by remember { mutableStateOf(false) }
-    var showLicencesDialog by remember { mutableStateOf(false) }
     val version = remember {
         val raw = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.4"
         if (raw.startsWith("v")) raw else "v$raw"
     }
+    val scrollState = rememberScrollState()
 
     Column(
         Modifier
             .fillMaxSize()
             .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
     ) {
         SettingsHeading("Settings", onBack)
 
-        SettingsGroup("Appearance & Theme") {
+        SettingsGroup("Appearance & Theme", showTopDivider = false) {
             ToggleRow(
                 title = "Dark theme",
                 subtitle = if (data.isDarkTheme) "Pitch black surface" else "Icy pearl frosted light",
@@ -307,30 +305,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
-
-            val appLocaleName = remember {
-                java.util.Locale.getDefault().displayLanguage.replaceFirstChar { it.uppercase() }.ifBlank { "System" }
-            }
-            ActionRow(
-                title = "App language",
-                subtitle = "Interface language",
-                readout = appLocaleName,
-                icon = Icons.Default.Info,
-            ) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val intent = Intent(android.provider.Settings.ACTION_APP_LOCALE_SETTINGS).apply {
-                        this.data = Uri.fromParts("package", context.packageName, null)
-                    }
-                    runCatching { context.startActivity(intent) }.onFailure { showAppLangDialog = true }
-                } else {
-                    showAppLangDialog = true
-                }
-            }
         }
 
         SettingsGroup("Playback & Audio") {
-            // Multiple choice music listening languages
-            var languagesDialogOpen by remember { mutableStateOf(false) }
             val currentLangs = data.musicLanguages.ifEmpty { listOf("Hindi", "English") }
             val langsSummary = currentLangs.joinToString(", ")
 
@@ -340,21 +317,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 readout = "${currentLangs.size} active",
                 icon = AppIcons.QueueMusic,
             ) {
-                languagesDialogOpen = true
+                nav.open(Route.ListeningLanguages)
             }
 
-            if (languagesDialogOpen) {
-                MusicLanguagesDialog(
-                    selected = currentLangs,
-                    onDismiss = { languagesDialogOpen = false },
-                    onSave = { updated ->
-                        library.setMusicLanguages(updated)
-                        languagesDialogOpen = false
-                    }
-                )
-            }
-
-            var countryDialogOpen by remember { mutableStateOf(false) }
             val currentCountry = ChartCountries.normalize(
                 data.country,
                 fallback = ChartCountries.defaultDeviceCountry(),
@@ -365,18 +330,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 readout = currentCountry,
                 icon = Icons.Default.Star,
             ) {
-                countryDialogOpen = true
-            }
-
-            if (countryDialogOpen) {
-                ThemedRadioSelectionDialog(
-                    title = "Chart region",
-                    subtitle = "Choose the country for Trending now",
-                    options = ChartCountries.OPTIONS.map { (code, name) -> Triple(code, name, null as String?) },
-                    selected = currentCountry,
-                    onSelect = { library.setCountry(it) },
-                    onDismiss = { countryDialogOpen = false },
-                )
+                nav.open(Route.ChartRegion)
             }
 
             ToggleRow(
@@ -499,11 +453,6 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         SettingsGroup("Privacy & Data") {
             ActionRow(
-                title = "What leaves your device",
-                subtitle = "YouTube streams and optional LRCLIB lyrics",
-                icon = Icons.Default.Info,
-            ) { showPrivacyDialog = true }
-            ActionRow(
                 title = "Reset recommendations",
                 subtitle = "Clear learned taste and session state",
                 icon = Icons.Default.Refresh,
@@ -518,7 +467,26 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
         }
 
-        SettingsGroup("About") {
+        SettingsGroup(
+            text = "About",
+            onHeaderClick = {
+                when (val event = tapCounter.onVersionTapped(System.currentTimeMillis(), data.developerOptionsUnlocked)) {
+                    is VersionTapEvent.Silent -> {}
+                    is VersionTapEvent.StepsRemaining -> {
+                        val steps = event.steps
+                        showToast("You are now $steps step${if (steps > 1) "s" else ""} away from developer options", Toast.LENGTH_SHORT)
+                    }
+                    is VersionTapEvent.Unlocked -> {
+                        library.setDeveloperOptions(true)
+                        showToast("Developer options unlocked! 🚀", Toast.LENGTH_LONG)
+                        nav.open(Route.Developer)
+                    }
+                    is VersionTapEvent.AlreadyEnabled -> {
+                        showToast("Developer options are already enabled", Toast.LENGTH_SHORT)
+                    }
+                }
+            },
+        ) {
             val triggerManualUpdateCheck: () -> Unit = {
                 if (!checkingVersion) {
                     checkingVersion = true
@@ -606,30 +574,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            ActionRow(
-                title = "Version",
-                subtitle = "Velvet for Android · Build ${BuildConfig.VERSION_CODE}",
-                readout = version,
-                icon = Icons.Default.Info,
-                showChevron = false,
-            ) {
-                when (val event = tapCounter.onVersionTapped(System.currentTimeMillis(), data.developerOptionsUnlocked)) {
-                    is VersionTapEvent.Silent -> {}
-                    is VersionTapEvent.StepsRemaining -> {
-                        val steps = event.steps
-                        showToast("You are now $steps step${if (steps > 1) "s" else ""} away from developer options", Toast.LENGTH_SHORT)
-                    }
-                    is VersionTapEvent.Unlocked -> {
-                        library.setDeveloperOptions(true)
-                        showToast("Developer options unlocked! 🚀", Toast.LENGTH_LONG)
-                        nav.open(Route.Developer)
-                    }
-                    is VersionTapEvent.AlreadyEnabled -> {
-                        showToast("Developer options are already enabled", Toast.LENGTH_SHORT)
-                    }
-                }
-            }
-
             if (data.developerOptionsUnlocked) {
                 ActionRow(
                     title = "Developer options",
@@ -648,75 +592,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             ) {
                 openReleases(context, releasesUrl)
             }
-            ActionRow(
-                title = "Open-source licences",
-                subtitle = "GPL-3 and bundled dependencies",
-                icon = Icons.Default.Info,
-            ) {
-                showLicencesDialog = true
-            }
         }
 
         Spacer(Modifier.height(24.dp))
-    }
-
-    if (showAppLangDialog) {
-        VelvetAlertDialog(
-            onDismissRequest = { showAppLangDialog = false },
-            title = { Text("App language", style = MaterialTheme.typography.titleLarge, color = velvetColors.text, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "VELVET's interface follows your Android system language. Use \"Listening languages\" under Playback & Audio to pick the languages for recommendations and charts.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = velvetColors.muted,
-                )
-            },
-            confirmButton = { dialog ->
-                TextButton(onClick = { dialog.dismissThen { showAppLangDialog = false } }) {
-                    Text("OK", color = velvetColors.accentText)
-                }
-            },
-        )
-    }
-
-    if (showPrivacyDialog) {
-        VelvetAlertDialog(
-            onDismissRequest = { showPrivacyDialog = false },
-            title = { Text("What leaves your device", style = MaterialTheme.typography.titleLarge, color = velvetColors.text, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "• Search queries, playback streams, and radio seeds are fetched directly from YouTube / YouTube Music.\n" +
-                        "• When \"Look up lyrics\" is on, the song title and artist are sent to lrclib.net.\n" +
-                        "• Your listening history, taste profile, playlists, and backups stay locally on your device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = velvetColors.muted,
-                )
-            },
-            confirmButton = { dialog ->
-                TextButton(onClick = { dialog.dismissThen { showPrivacyDialog = false } }) {
-                    Text("Got it", color = velvetColors.accentText)
-                }
-            },
-        )
-    }
-
-    if (showLicencesDialog) {
-        VelvetAlertDialog(
-            onDismissRequest = { showLicencesDialog = false },
-            title = { Text("Open-source licences", style = MaterialTheme.typography.titleLarge, color = velvetColors.text, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "VELVET uses open-source libraries including Jetpack Compose, AndroidX Media3 (ExoPlayer), NewPipeExtractor (GPL-3.0), Coil, OkHttp, and kotlinx.serialization.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = velvetColors.muted,
-                )
-            },
-            confirmButton = { dialog ->
-                TextButton(onClick = { dialog.dismissThen { showLicencesDialog = false } }) {
-                    Text("Close", color = velvetColors.accentText)
-                }
-            },
-        )
     }
 
     if (showUpdateDialog && updateDialogInfo != null) {
@@ -955,29 +833,44 @@ private fun SettingsIconBadge(icon: ImageVector) {
  * Dividers are omitted intentionally so the card boundary and row spacing separate items cleanly.
  */
 @Composable
-private fun SettingsGroup(text: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+private fun SettingsGroup(
+    text: String,
+    showTopDivider: Boolean = true,
+    onHeaderClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        if (showTopDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                thickness = 0.5.dp,
+                color = velvetColors.rule,
+            )
+        }
         Text(
             text.uppercase(),
             style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.1.sp),
             color = velvetColors.accentText,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onHeaderClick != null) {
+                        Modifier.clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = onHeaderClick,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 22.dp, vertical = 10.dp),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (isLiquidGlass) {
-                        Modifier.liquidGlassSurface(shape = SettingsGroupShape, baseColor = velvetColors.raised)
-                    } else {
-                        Modifier
-                            .clip(SettingsGroupShape)
-                            .background(velvetColors.raised)
-                            .border(1.dp, velvetColors.glassBorder.copy(alpha = 0.45f), SettingsGroupShape)
-                    },
-                )
-                .padding(vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
             content = content,
         )
     }
@@ -993,10 +886,10 @@ private fun VelvetSwitch(
         accent = velvetColors.accent,
         onAccent = velvetColors.onAccent,
         surface = velvetColors.surface,
-        lightUncheckedTrack = MaterialTheme.colorScheme.surfaceVariant,
-        lightUncheckedBorder = MaterialTheme.colorScheme.outline,
+        lightUncheckedTrack = Color(0xFFE1E5EE),
+        lightUncheckedBorder = Color(0xFF8A93A4),
         lightUncheckedThumb = Color.White,
-        lightUncheckedDot = MaterialTheme.colorScheme.onSurfaceVariant,
+        lightUncheckedDot = Color(0xFF4A5364),
     )
     Switch(
         checked = checked,
@@ -1179,182 +1072,139 @@ private fun ActionRow(
 }
 
 @Composable
-private fun MusicLanguagesDialog(
-    selected: List<String>,
-    onDismiss: () -> Unit,
-    onSave: (List<String>) -> Unit,
-) {
+fun ListeningLanguagesScreen(onBack: () -> Unit) {
+    val library = VelvetApp.library
+    val data by library.data.collectAsStateWithLifecycle()
     val allLanguages = remember { com.velvet.app.data.LanguageLocaleConfig.allLanguages.map { it.id } }
-    val chosen = remember { mutableStateListOf<String>().apply { addAll(selected) } }
+    val selected = data.musicLanguages.ifEmpty { listOf("Hindi", "English") }
 
-    VelvetAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Listening languages", style = MaterialTheme.typography.titleLarge, color = velvetColors.text, fontWeight = FontWeight.Bold)
-        },
-        text = { _ ->
-            Column(Modifier.fillMaxWidth()) {
-                Text(
-                    "Choose one or more languages for your personalized 'More for you' recommendations:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = velvetColors.muted,
-                    modifier = Modifier.padding(bottom = 10.dp),
+    val toggleLanguage: (String) -> Unit = { lang ->
+        val updated = if (lang in selected) {
+            if (selected.size > 1) selected - lang else selected
+        } else {
+            selected + lang
+        }
+        library.setMusicLanguages(updated)
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 28.dp),
+    ) {
+        SettingsHeading("Listening languages", onBack)
+        Text(
+            "Choose one or more languages for your personalized recommendations, autoplay, and home charts.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = velvetColors.muted,
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        allLanguages.forEachIndexed { index, lang ->
+            val isChecked = lang in selected
+            if (index > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    thickness = 0.5.dp,
+                    color = velvetColors.rule,
                 )
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    allLanguages.forEach { lang ->
-                        val isChecked = lang in chosen
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    if (isChecked) {
-                                        if (chosen.size > 1) chosen.remove(lang)
-                                    } else {
-                                        chosen.add(lang)
-                                    }
-                                }
-                                .padding(vertical = 4.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                lang,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isChecked) velvetColors.accentText else velvetColors.text,
-                                fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                            Checkbox(
-                                checked = isChecked,
-                                onCheckedChange = { check ->
-                                    if (check) chosen.add(lang) else if (chosen.size > 1) chosen.remove(lang)
-                                },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = velvetColors.accent,
-                                    checkmarkColor = velvetColors.onAccent,
-                                    uncheckedColor = velvetColors.muted,
-                                ),
-                            )
-                        }
-                    }
-                }
             }
-        },
-        confirmButton = { dialog ->
-            TextButton(onClick = { dialog.dismissThen { onSave(chosen.toList()) } }) {
-                Text("Save", color = velvetColors.accentText, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { toggleLanguage(lang) }
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    lang,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (isChecked) velvetColors.accentText else velvetColors.text,
+                    fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                Checkbox(
+                    checked = isChecked,
+                    onCheckedChange = { toggleLanguage(lang) },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = velvetColors.accent,
+                        checkmarkColor = velvetColors.onAccent,
+                        uncheckedColor = velvetColors.muted,
+                    ),
+                )
             }
-        },
-        dismissButton = { dialog ->
-            TextButton(onClick = { dialog.dismissThen(onDismiss) }) {
-                Text("Cancel", color = velvetColors.muted)
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
-private fun <T> ThemedRadioSelectionDialog(
-    title: String,
-    subtitle: String? = null,
-    options: List<Triple<T, String, String?>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    VelvetAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = velvetColors.text,
-                    fontWeight = FontWeight.Bold,
+fun ChartRegionScreen(onBack: () -> Unit) {
+    val library = VelvetApp.library
+    val data by library.data.collectAsStateWithLifecycle()
+    val currentCountry = ChartCountries.normalize(
+        data.country,
+        fallback = ChartCountries.defaultDeviceCountry(),
+    )
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 28.dp),
+    ) {
+        SettingsHeading("Chart region", onBack)
+        Text(
+            "Choose the country for the Home \"Trending now\" chart.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = velvetColors.muted,
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        ChartCountries.OPTIONS.forEachIndexed { index, (code, name) ->
+            val isSelected = code == currentCountry
+            if (index > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    thickness = 0.5.dp,
+                    color = velvetColors.rule,
                 )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isSelected) velvetColors.accent.copy(alpha = 0.08f) else Color.Transparent)
+                    .clickable { library.setCountry(code) }
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = name,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (isSelected) velvetColors.accentText else velvetColors.text,
+                    )
+                    Text(
+                        text = code,
+                        style = MaterialTheme.typography.labelSmall,
                         color = velvetColors.muted,
                     )
                 }
+                RadioButton(
+                    selected = isSelected,
+                    onClick = { library.setCountry(code) },
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = velvetColors.accent,
+                        unselectedColor = velvetColors.muted,
+                    ),
+                )
             }
-        },
-        text = { dialog ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                options.forEach { (value, label, desc) ->
-                    val isSelected = (value == selected)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) velvetColors.accent.copy(alpha = 0.12f) else velvetColors.surface)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) velvetColors.accent.copy(alpha = 0.6f) else velvetColors.rule,
-                                shape = RoundedCornerShape(14.dp),
-                            )
-                            .clickable {
-                                dialog.dismissThen {
-                                    onSelect(value)
-                                    onDismiss()
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                ),
-                                color = if (isSelected) velvetColors.accentText else velvetColors.text,
-                            )
-                            if (!desc.isNullOrBlank()) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = desc,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) velvetColors.accentText.copy(alpha = 0.85f) else velvetColors.muted,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = {
-                                dialog.dismissThen {
-                                    onSelect(value)
-                                    onDismiss()
-                                }
-                            },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = velvetColors.accent,
-                                unselectedColor = velvetColors.muted,
-                            ),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = { dialog ->
-            TextButton(onClick = { dialog.dismissThen(onDismiss) }) {
-                Text("Close", color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
-            }
-        },
-    )
+        }
+    }
 }
 

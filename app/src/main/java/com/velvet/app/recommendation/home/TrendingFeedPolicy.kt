@@ -61,6 +61,57 @@ object TrendingFeedPolicy {
         }.distinct().take(3)
     }
 
+    /**
+     * Filters out tracks written in foreign scripts (Hangul/Korean, Kana/Japanese, CJK/Chinese,
+     * Cyrillic, Arabic, Thai) unless that language is explicitly selected in [preferredLanguageIds].
+     */
+    fun filterAllowedLanguages(
+        songs: List<Song>,
+        preferredLanguageIds: Set<String>,
+    ): List<Song> {
+        if (preferredLanguageIds.isEmpty()) return songs
+        val normalized = preferredLanguageIds.mapTo(mutableSetOf()) { it.trim().lowercase() }
+        return songs.filter { isAllowedForPreferredLanguages(it, normalized) }
+    }
+
+    fun isAllowedForPreferredLanguages(
+        song: Song,
+        normalizedPreferredLanguageIds: Set<String>,
+    ): Boolean {
+        if (normalizedPreferredLanguageIds.isEmpty()) return true
+        val text = "${song.title} ${song.artist}"
+        for (ch in text) {
+            val code = ch.code
+            val isHangul = code in 0xAC00..0xD7AF || code in 0x1100..0x11FF || code in 0x3130..0x318F
+            if (isHangul && "ko" !in normalizedPreferredLanguageIds) return false
+
+            val isKana = code in 0x3040..0x30FF
+            if (isKana && "ja" !in normalizedPreferredLanguageIds) return false
+
+            val isCjk = code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF
+            if (isCjk && "zh" !in normalizedPreferredLanguageIds && "ja" !in normalizedPreferredLanguageIds) return false
+
+            val isCyrillic = code in 0x0400..0x04FF
+            if (isCyrillic &&
+                "ru" !in normalizedPreferredLanguageIds &&
+                "uk" !in normalizedPreferredLanguageIds &&
+                "bg" !in normalizedPreferredLanguageIds &&
+                "sr" !in normalizedPreferredLanguageIds
+            ) return false
+
+            val isArabic = code in 0x0600..0x06FF
+            if (isArabic &&
+                "ar" !in normalizedPreferredLanguageIds &&
+                "fa" !in normalizedPreferredLanguageIds &&
+                "ur" !in normalizedPreferredLanguageIds
+            ) return false
+
+            val isThai = code in 0x0E00..0x0E7F
+            if (isThai && "th" !in normalizedPreferredLanguageIds) return false
+        }
+        return true
+    }
+
     private fun <T> rotate(items: List<T>, seed: Long): List<T> {
         if (items.size <= 1) return items
         val offset = Math.floorMod(seed, items.size.toLong()).toInt()

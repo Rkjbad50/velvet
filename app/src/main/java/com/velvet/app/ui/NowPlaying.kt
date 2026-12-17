@@ -927,65 +927,6 @@ fun NowPlayingScreen(
                             }
                         },
                     )
-                    .pointerInput(song.id) {
-                        val slop = viewConfiguration.touchSlop
-                        val threshold = (size.width * 0.20f).coerceAtLeast(110f)
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val velocityTracker = VelocityTracker()
-                            velocityTracker.addPosition(down.uptimeMillis, down.position)
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var locked = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
-                                if (!change.pressed) {
-                                    if (locked) change.consume()
-                                    break
-                                }
-                                if (change.isConsumed) break
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                val delta = change.positionChange()
-                                totalDx += delta.x
-                                totalDy += delta.y
-                                if (!locked) {
-                                    val adx = abs(totalDx)
-                                    val ady = abs(totalDy)
-                                    if (ady >= slop && ady >= adx) break
-                                    if (adx >= slop && adx > ady * 1.25f) {
-                                        locked = true
-                                        change.consume()
-                                    }
-                                } else {
-                                    change.consume()
-                                }
-                            }
-                            if (!locked) return@awaitEachGesture
-                            val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
-                            val goNext = totalDx < -threshold || (totalDx < -40f && velX < -420f)
-                            val goPrev = totalDx > threshold || (totalDx > 40f && velX > 420f)
-                            when {
-                                goNext -> {
-                                    DiagnosticsLogger.i("SWIPE", "page start dir=next dx=$totalDx target=${latestNextSong?.id}")
-                                    PlayerConnection.nextFromSwipe { outcome ->
-                                        DiagnosticsLogger.i("SWIPE", "page next outcome=$outcome current=${PlayerConnection.current?.id}")
-                                        if (outcome == PlayerConnection.AdvanceOutcome.REFILL_STARTED) {
-                                            swipeStatusMessage = "Finding similar songs…"
-                                        }
-                                    }
-                                }
-                                goPrev -> {
-                                    DiagnosticsLogger.i("SWIPE", "page start dir=prev dx=$totalDx target=${latestPrevSong?.id}")
-                                    PlayerConnection.previousFromSwipe { outcome ->
-                                        DiagnosticsLogger.i("SWIPE", "page prev outcome=$outcome current=${PlayerConnection.current?.id}")
-                                    }
-                                }
-                            }
-                        }
-                    }
                     .systemBarsPadding()
                     .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1893,26 +1834,26 @@ private fun PlayerBottomCards(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Card 1: ULT Bass (Tactile spring bounce)
+        // Button 1: ULT Bass (sleek icon-only tonal pill)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .scale(ultraScale)
-                .height(64.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .height(50.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .then(
                     if (ultra) {
                         Modifier
-                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = if (isDark) 0.22f else 0.14f), accent.copy(alpha = if (isDark) 0.08f else 0.04f))))
-                            .border(1.5.dp, accent, RoundedCornerShape(16.dp))
+                            .background(accent.copy(alpha = if (isDark) 0.20f else 0.14f))
+                            .border(1.5.dp, accent, RoundedCornerShape(18.dp))
                     } else {
                         Modifier
-                            .background(velvetColors.surface)
-                            .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(16.dp))
+                            .background(velvetColors.raised)
+                            .border(1.dp, velvetColors.rule, RoundedCornerShape(18.dp))
                     }
                 )
                 .clickable(
@@ -1923,42 +1864,27 @@ private fun PlayerBottomCards(
                         haptic.tapFeedback()
                     } catch (_: Exception) {}
                     onUltraToggle()
-                }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    AppIcons.VolumeUp,
-                    contentDescription = "ULT Bass",
-                    tint = if (ultra) accent else velvetColors.muted,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "ULT Bass",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                    ),
-                    color = if (ultra) (if (isDark) Color.White else accent) else velvetColors.muted,
-                )
-            }
+            Icon(
+                AppIcons.UltBass,
+                contentDescription = "ULT Bass",
+                tint = if (ultra) accent else velvetColors.text.copy(alpha = 0.78f),
+                modifier = Modifier.size(24.dp),
+            )
         }
 
-        // Card 2: Queue (Tactile spring bounce)
+        // Button 2: Queue (sleek icon-only tonal pill)
         Box(
             modifier = Modifier
                 .weight(1f)
-                .captureOriginOnPress(cornerRadiusDp = 16f)
+                .captureOriginOnPress(cornerRadiusDp = 18f)
                 .scale(queueScale)
-                .height(64.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(velvetColors.surface)
-                .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(16.dp))
+                .height(50.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(velvetColors.raised)
+                .border(1.dp, velvetColors.rule, RoundedCornerShape(18.dp))
                 .clickable(
                     interactionSource = queueInteraction,
                     indication = null,
@@ -1967,49 +1893,34 @@ private fun PlayerBottomCards(
                         haptic.tapFeedback()
                     } catch (_: Exception) {}
                     onQueue()
-                }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    AppIcons.QueueMusic,
-                    contentDescription = "Queue",
-                    tint = velvetColors.text,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Queue",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                    ),
-                    color = velvetColors.text,
-                )
-            }
+            Icon(
+                AppIcons.QueueMusic,
+                contentDescription = "Queue",
+                tint = velvetColors.text.copy(alpha = 0.78f),
+                modifier = Modifier.size(24.dp),
+            )
         }
 
-        // Card 3: Sleep Timer (Tactile spring bounce)
+        // Button 3: Sleep Timer (sleek icon-only tonal pill)
         Box(
             modifier = Modifier
                 .weight(1f)
-                .captureOriginOnPress(cornerRadiusDp = 16f)
+                .captureOriginOnPress(cornerRadiusDp = 18f)
                 .scale(sleepScale)
-                .height(64.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .height(50.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .then(
                     if (sleepActive) {
                         Modifier
-                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = if (isDark) 0.22f else 0.14f), accent.copy(alpha = if (isDark) 0.08f else 0.04f))))
-                            .border(1.5.dp, accent, RoundedCornerShape(16.dp))
+                            .background(accent.copy(alpha = if (isDark) 0.20f else 0.14f))
+                            .border(1.5.dp, accent, RoundedCornerShape(18.dp))
                     } else {
                         Modifier
-                            .background(velvetColors.surface)
-                            .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(16.dp))
+                            .background(velvetColors.raised)
+                            .border(1.dp, velvetColors.rule, RoundedCornerShape(18.dp))
                     }
                 )
                 .clickable(
@@ -2020,32 +1931,15 @@ private fun PlayerBottomCards(
                         haptic.tapFeedback()
                     } catch (_: Exception) {}
                     onSleep()
-                }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    AppIcons.Timer,
-                    contentDescription = "Sleep Timer",
-                    tint = if (sleepActive) accent else velvetColors.muted,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (sleepActive) sleepLabel(sleep) else "Sleep Timer",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                    ),
-                    color = if (sleepActive) (if (isDark) Color.White else velvetColors.text) else velvetColors.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Icon(
+                AppIcons.Timer,
+                contentDescription = if (sleepActive) "Sleep Timer (${sleepLabel(sleep)})" else "Sleep Timer",
+                tint = if (sleepActive) accent else velvetColors.text.copy(alpha = 0.78f),
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

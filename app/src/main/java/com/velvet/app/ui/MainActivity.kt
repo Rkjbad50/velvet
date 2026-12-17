@@ -25,6 +25,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -608,6 +609,8 @@ private fun RouteOverlayHost(
             )
         }
 
+        val saveableStateHolder = rememberSaveableStateHolder()
+
         displayed.forEachIndexed { index, item ->
             key(item.entry.uid) {
                 val coveredByAbove by remember(item.entry.uid, index, displayed.size) {
@@ -634,8 +637,10 @@ private fun RouteOverlayHost(
                         .focusProperties { canFocus = entryInteractive }
                         .graphicsLayer { alpha = if (coveredByAbove) 0f else 1f },
                 ) {
-                    FrozenOnExit(frozen = item.isExiting) {
-                        RenderDetailRoute(item.entry.route, nav)
+                    saveableStateHolder.SaveableStateProvider(key = item.entry.uid) {
+                        FrozenOnExit(frozen = item.isExiting) {
+                            RenderDetailRoute(item.entry.route, nav)
+                        }
                     }
                 }
             }
@@ -651,6 +656,8 @@ private fun RenderDetailRoute(route: Route, nav: Navigator) {
         Route.History -> HistoryScreen(onBack = nav::back)
         Route.Downloads -> DownloadsScreen(onBack = nav::back)
         Route.Settings -> SettingsScreen(onBack = nav::back)
+        Route.ListeningLanguages -> ListeningLanguagesScreen(onBack = nav::back)
+        Route.ChartRegion -> ChartRegionScreen(onBack = nav::back)
         Route.Equalizer -> EqualizerScreen(onBack = nav::back)
         Route.Import -> ImportScreen(onBack = nav::back)
         Route.Developer -> DeveloperScreen(onBack = nav::back)

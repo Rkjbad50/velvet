@@ -1108,11 +1108,13 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 1. Trending now (regional YouTube Music chart)
+        // 1. Trending now (regional YouTube Music chart, filtered against unselected foreign scripts)
         item(key = "home-trending-now") {
             RegionTrendingRail(
                 state = regionTrending,
                 country = chartCountry,
+                preferredLanguageIds = languages.mapTo(mutableSetOf()) { it.trim().lowercase() },
+                fallbackTrending = trending,
                 homeVisitRequestId = homeVisitRequestId,
                 onRetry = { vm.loadChart(chartCountry) },
             )
@@ -1874,6 +1876,8 @@ private val RegionTrendingRowHeight = 196.dp
 private fun RegionTrendingRail(
     state: ChartResult,
     country: String,
+    preferredLanguageIds: Set<String>,
+    fallbackTrending: List<Song>,
     homeVisitRequestId: String,
     onRetry: () -> Unit,
 ) {
@@ -1925,7 +1929,21 @@ private fun RegionTrendingRail(
         }
 
         is ChartResult.Ready -> {
-            val songs = remember(state.tracks) { state.tracks.map { it.asSong() } }
+            val songs = remember(state.tracks, preferredLanguageIds, fallbackTrending) {
+                val regional = TrendingFeedPolicy.filterAllowedLanguages(
+                    songs = state.tracks.map { it.asSong() },
+                    preferredLanguageIds = preferredLanguageIds,
+                )
+                if (regional.size >= 6 || fallbackTrending.isEmpty()) {
+                    regional
+                } else {
+                    val extra = TrendingFeedPolicy.filterAllowedLanguages(
+                        songs = fallbackTrending,
+                        preferredLanguageIds = preferredLanguageIds,
+                    )
+                    (regional + extra).distinctBy { it.id }
+                }
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

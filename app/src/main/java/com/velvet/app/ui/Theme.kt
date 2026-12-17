@@ -431,6 +431,12 @@ object AppIcons {
     val DragHandle = icon("M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z")
     val Search = icon("M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z")
     val GridView = icon("M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z")
+    // Custom ULT Bass emblem: central subwoofer cone flanked by deep bass resonance waves
+    val UltBass = icon(
+        "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 7.2a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4z" +
+            "M4.93 5.76A9.96 9.96 0 0 0 2 12c0 2.43.87 4.65 2.31 6.38l1.45-1.38A7.96 7.96 0 0 1 4 12c0-1.88.65-3.61 1.74-4.97l-.81-1.27z" +
+            "m14.14 0l-.81 1.27A7.96 7.96 0 0 1 20 12c0 1.88-.65 3.61-1.76 5l1.45 1.38A9.96 9.96 0 0 0 22 12c0-2.43-.87-4.65-2.93-6.24z",
+    )
 
     private fun icon(path: String): ImageVector =
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

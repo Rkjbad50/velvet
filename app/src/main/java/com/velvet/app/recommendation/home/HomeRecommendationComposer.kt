@@ -204,8 +204,11 @@ class HomeRecommendationComposer(
         tasteProfile: UserTasteSnapshot? = null,
         limit: Int = 20,
     ): List<Song> {
-        val strict = filterStrictOriginalAudio(rawTrending)
-            .filterNot { tasteProfile?.isExplicitlyDisliked(it) == true }
+        val strict = TrendingFeedPolicy.filterAllowedLanguages(
+            songs = filterStrictOriginalAudio(rawTrending)
+                .filterNot { tasteProfile?.isExplicitlyDisliked(it) == true },
+            preferredLanguageIds = preferredLanguageIds,
+        )
         if (strict.isEmpty()) return emptyList()
 
         val normPreferredArtists = buildSet {

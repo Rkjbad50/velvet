@@ -1958,7 +1958,7 @@ private fun FloatingDraggedQueueRow(
     val popScale = remember { Animatable(1.0f) }
     LaunchedEffect(isActivelyDragging) {
         popScale.animateTo(
-            targetValue = if (isActivelyDragging) 1.032f else 1.0f,
+            targetValue = if (isActivelyDragging) 1.012f else 1.0f,
             animationSpec = VelvetMotion.Springs.Interactive,
         )
     }
@@ -1970,18 +1970,18 @@ private fun FloatingDraggedQueueRow(
             .zIndex(100f)
             .graphicsLayer {
                 translationY = offsetYProvider()
-                val s = popScale.value
-                scaleX = s
-                scaleY = s
+                // Keep horizontal scale at 1f so dragged row edges never overshoot screen bounds
+                scaleX = 1f
+                scaleY = popScale.value
                 shadowElevation = with(density) { (if (isActivelyDragging) 6.dp else 2.dp).toPx() }
                 this.shape = shape
-                clip = false
+                clip = true
             },
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 10.dp),
             shape = shape,
             color = velvetColors.raised,
             border = BorderStroke(
