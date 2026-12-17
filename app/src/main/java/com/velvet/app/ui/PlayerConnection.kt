@@ -283,7 +283,6 @@ object PlayerConnection {
                     VelvetApp.library.setPersistedShuffleMode("STANDARD")
                     syncQueueState()
                     syncToExoPlayer()
-                    showFirstTimeShuffleToast(ShuffleMode.STANDARD, context = null)
                 } else {
                     // Running playlist already has shuffle on: reshuffle without repeating intrusive toasts
                     val activeMode = queueManager.shuffleMode
@@ -509,28 +508,6 @@ object PlayerConnection {
         "STANDARD" -> ShuffleMode.STANDARD
         "SMART" -> ShuffleMode.SMART
         else -> ShuffleMode.OFF
-    }
-
-    private fun showFirstTimeShuffleToast(mode: ShuffleMode, context: Context?) {
-        val ctx = context ?: appContext ?: return
-        val libData = VelvetApp.library.data.value
-        when (mode) {
-            ShuffleMode.STANDARD -> {
-                if (!libData.shuffleToastShownOnce) {
-                    VelvetApp.library.markShuffleToastShown()
-                    runCatching { Toast.makeText(ctx, "Shuffle is on", Toast.LENGTH_SHORT).show() }
-                }
-            }
-            ShuffleMode.SMART -> {
-                if (!libData.smartShuffleToastShownOnce) {
-                    VelvetApp.library.markSmartShuffleToastShown()
-                    runCatching {
-                        Toast.makeText(ctx, "Smart Shuffle is on ✨ (Mixing in fresh matching songs)", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            ShuffleMode.OFF -> Unit
-        }
     }
 
     // ── Connection plumbing ──────────────────────────────────────────────────
@@ -1227,7 +1204,6 @@ object PlayerConnection {
             requestRunwayRefill(RunwayTrigger.QUEUE_MUTATION, seedId = activeSong.id)
         }
 
-        showFirstTimeShuffleToast(newMode, context)
         if (newMode == ShuffleMode.SMART) {
             loadSmartShuffleRecommendations()
         }

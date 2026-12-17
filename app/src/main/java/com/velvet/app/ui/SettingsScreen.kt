@@ -257,53 +257,46 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onChange = library::setDarkTheme,
             )
 
-            // Accent Color Chooser (Horizontal scrollable with all 10 color swatches + active name badge)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            // Accent Color row: displays only the currently selected color swatch and opens the Color Wheel page
+            val activeAccent = VelvetAccents.colorFor(data.accentColor, data.isDarkTheme)
+            val isDark = velvetColors.surface.luminance() < 0.5f
+            val swatchBorder = if (isDark) Color.White.copy(alpha = 0.7f) else velvetColors.text.copy(alpha = 0.35f)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { nav.open(Route.AccentColor) }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(velvetColors.accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Accent colour", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Buttons, highlights and glow",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = velvetColors.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    SettingsReadout(data.accentColor.uppercase())
+                    Icon(AppIcons.Palette, null, tint = velvetColors.accentText, modifier = Modifier.size(18.dp))
                 }
-                Spacer(Modifier.size(12.dp))
-                val isDark = velvetColors.surface.luminance() < 0.5f
-                val selectionRingColor = if (isDark) Color.White else velvetColors.text
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VelvetAccents.available.forEach { (name, color) ->
-                        val isSelected = data.accentColor.equals(name, ignoreCase = true)
-                        val checkTint = if (color.luminance() > 0.55f) VelvetInk else Color.White
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .clickable { library.setAccentColor(name) }
-                                .then(
-                                    if (isSelected) Modifier.border(2.5.dp, selectionRingColor, CircleShape) else Modifier,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isSelected) {
-                                Icon(Icons.Default.Check, null, tint = checkTint, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
+                Spacer(Modifier.size(14.dp))
+                Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("Accent colour", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Buttons, highlights and glow",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = velvetColors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(activeAccent)
+                        .border(1.5.dp, swatchBorder, CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                SettingsChevron()
             }
         }
 

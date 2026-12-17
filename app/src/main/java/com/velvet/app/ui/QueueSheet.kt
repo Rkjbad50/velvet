@@ -297,6 +297,7 @@ internal fun QueueSheet(
     var dragCurrWindowY by remember { mutableFloatStateOf(0f) }
     var dragStartRowTopViewportY by remember { mutableFloatStateOf(0f) }
     var dropSettlingQid by remember { mutableStateOf<String?>(null) }
+    var dropSettleStartTopY by remember { mutableFloatStateOf(0f) }
     val dropSettlingAnim = remember { Animatable(0f) }
     var dropSettlingJob by remember { mutableStateOf<Job?>(null) }
 
@@ -450,7 +451,10 @@ internal fun QueueSheet(
 
     val finishDrag: () -> Unit = {
         val activeQid = draggingQid
-        val residualOffsetY = if (activeQid != null) computeDraggedOffsetY(activeQid) else 0f
+        val rowH = getMeasuredRowHeightPx()
+        val maxTop = (listViewportHeightPx - rowH * 0.85f).coerceAtLeast(0f)
+        val releaseTopY = (dragStartRowTopViewportY + (dragCurrWindowY - dragStartWindowY))
+            .coerceIn(-rowH * 0.15f, maxTop)
         val targetIndex = dragCurrentIndex
         val startVersion = dragStartVersion
         resetDragState()
@@ -463,19 +467,18 @@ internal fun QueueSheet(
                 targetIndex = targetIndex,
             )
         ) {
+            dropSettleStartTopY = releaseTopY
             PlayerConnection.reorder(activeQid, targetIndex)
-            if (abs(residualOffsetY) > 0.5f) {
-                dropSettlingJob?.cancel()
-                dropSettlingQid = activeQid
-                dropSettlingJob = coroutineScope.launch {
-                    dropSettlingAnim.snapTo(residualOffsetY)
-                    dropSettlingAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 920f),
-                    )
-                    if (dropSettlingQid == activeQid) dropSettlingQid = null
-                    dropSettlingJob = null
-                }
+            dropSettlingJob?.cancel()
+            dropSettlingQid = activeQid
+            dropSettlingJob = coroutineScope.launch {
+                dropSettlingAnim.snapTo(1f)
+                dropSettlingAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 460f),
+                )
+                if (dropSettlingQid == activeQid) dropSettlingQid = null
+                dropSettlingJob = null
             }
         } else {
             previewUserQueue = queueState.userQueue
@@ -1215,9 +1218,8 @@ internal fun QueueSheet(
                                 } else {
                                     val laidOut = listState.layoutInfo.visibleItemsInfo
                                         .firstOrNull { it.key == floatingItem.qid }
-                                    val slotTop = laidOut?.offset?.toFloat()
-                                        ?: (dragStartRowTopViewportY + (dragCurrWindowY - dragStartWindowY))
-                                    slotTop + dropSettlingAnim.value
+                                    val targetTop = laidOut?.offset?.toFloat() ?: dropSettleStartTopY
+                                    targetTop + (dropSettleStartTopY - targetTop) * dropSettlingAnim.value
                                 }
                             },
                         )
@@ -1294,7 +1296,13 @@ private fun LazyListScope.spotifyQueueSectionItems(
                     PlayerConnection.jumpToQid(item.qid)
                 }
             },
-            onMoveToTop = { PlayerConnection.moveToTop(item.qid) },
+            onMoveToTop = {
+                if (isUserQueueSection) {
+                    PlayerConnection.moveToTop(item.qid)
+                } else {
+                    PlayerConnection.moveToUserQueue(listOf(item.qid))
+                }
+            },
             onRemove = { PlayerConnection.removeItem(item.qid) },
             onMoveUp = { PlayerConnection.reorder(item.qid, index - 1) },
             onMoveDown = { PlayerConnection.reorder(item.qid, index + 1) },
@@ -1730,7 +1738,7 @@ private fun LazyItemScope.SpotifyQueueRow(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Play next",
+                        text = if (inUserQueue) "Play next" else "Add to queue",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = addOnColor,
                     )
@@ -1790,7 +1798,7 @@ private fun LazyItemScope.SpotifyQueueRow(
                     }
                     customActions = buildList {
                         if (!isQueueLocked) {
-                            add(CustomAccessibilityAction("Play next") { onMoveToTop(); true })
+                            add(CustomAccessibilityAction(if (inUserQueue) "Play next" else "Add to queue") { onMoveToTop(); true })
                             add(CustomAccessibilityAction("Remove from queue") { onRemove(); true })
                         }
                         if (canMoveUp && isDragEnabled) {
@@ -1959,7 +1967,7 @@ private fun FloatingDraggedQueueRow(
     LaunchedEffect(isActivelyDragging) {
         popScale.animateTo(
             targetValue = if (isActivelyDragging) 1.012f else 1.0f,
-            animationSpec = VelvetMotion.Springs.Interactive,
+            animationSpec = spring(dampingRatio = 1f, stiffness = 460f),
         )
     }
 

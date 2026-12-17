@@ -70,17 +70,30 @@ object VelvetAccents {
     val Indigo = Color(0xFF6366F1)
     val Crimson = Color(0xFFFF1744)
 
-    fun colorFor(name: String, dark: Boolean): Color = when (name.uppercase()) {
-        "EMERALD" -> if (dark) Color(0xFF34D399) else Color(0xFF059669)
-        "CYAN" -> if (dark) Color(0xFF22D3EE) else Color(0xFF0891B2)
-        "ROSE" -> if (dark) Color(0xFFFB7185) else Color(0xFFE11D48)
-        "AMBER" -> if (dark) Color(0xFFFBBF24) else Color(0xFFB45309)
-        "BLUE" -> if (dark) Color(0xFF60A5FA) else Color(0xFF2563EB)
-        "SUNSET" -> if (dark) Color(0xFFFF8A50) else Color(0xFFE65100)
-        "LIME" -> if (dark) Color(0xFFA3E635) else Color(0xFF65A30D)
-        "INDIGO" -> if (dark) Color(0xFF818CF8) else Color(0xFF4F46E5)
-        "CRIMSON" -> if (dark) Color(0xFFFF5252) else Color(0xFFDC2626)
-        else -> if (dark) Color(0xFFC084FC) else Color(0xFF9333EA) // VELVET Signature Purple
+    fun colorFor(name: String, dark: Boolean): Color {
+        if (name.startsWith("#")) {
+            val parsed = runCatching { Color(android.graphics.Color.parseColor(name)) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return when (name.uppercase()) {
+            "EMERALD" -> if (dark) Color(0xFF34D399) else Color(0xFF059669)
+            "CYAN" -> if (dark) Color(0xFF22D3EE) else Color(0xFF0891B2)
+            "ROSE" -> if (dark) Color(0xFFFB7185) else Color(0xFFE11D48)
+            "AMBER" -> if (dark) Color(0xFFFBBF24) else Color(0xFFB45309)
+            "BLUE" -> if (dark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+            "SUNSET" -> if (dark) Color(0xFFFF8A50) else Color(0xFFE65100)
+            "LIME" -> if (dark) Color(0xFFA3E635) else Color(0xFF65A30D)
+            "INDIGO" -> if (dark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+            "CRIMSON" -> if (dark) Color(0xFFFF5252) else Color(0xFFDC2626)
+            else -> if (dark) Color(0xFFC084FC) else Color(0xFF9333EA) // VELVET Signature Purple
+        }
+    }
+
+    fun toHex(color: Color): String {
+        val r = (color.red * 255f).toInt().coerceIn(0, 255)
+        val g = (color.green * 255f).toInt().coerceIn(0, 255)
+        val b = (color.blue * 255f).toInt().coerceIn(0, 255)
+        return String.format("#%02X%02X%02X", r, g, b)
     }
 
     val available = listOf(
@@ -431,11 +444,12 @@ object AppIcons {
     val DragHandle = icon("M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z")
     val Search = icon("M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z")
     val GridView = icon("M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z")
-    // Custom ULT Bass emblem: central subwoofer cone flanked by deep bass resonance waves
+    // Flaticon-style bass subwoofer speaker icon (cabinet + tweeter + woofer cone)
     val UltBass = icon(
-        "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 7.2a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4z" +
-            "M4.93 5.76A9.96 9.96 0 0 0 2 12c0 2.43.87 4.65 2.31 6.38l1.45-1.38A7.96 7.96 0 0 1 4 12c0-1.88.65-3.61 1.74-4.97l-.81-1.27z" +
-            "m14.14 0l-.81 1.27A7.96 7.96 0 0 1 20 12c0 1.88-.65 3.61-1.76 5l1.45 1.38A9.96 9.96 0 0 0 22 12c0-2.43-.87-4.65-2.93-6.24z",
+        "M7.5 2h9A2.5 2.5 0 0 1 19 4.5v15a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 19.5v-15A2.5 2.5 0 0 1 7.5 2zm0 2a.5.5 0 0 0-.5.5v15a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5v-15a.5.5 0 0 0-.5-.5h-9z" +
+            "M12 5.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" +
+            "M12 10.3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm0 1.6a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2z" +
+            "M12 13.3a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z",
     )
 
     private fun icon(path: String): ImageVector =

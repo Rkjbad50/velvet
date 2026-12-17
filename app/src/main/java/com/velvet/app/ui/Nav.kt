@@ -19,6 +19,7 @@ sealed interface Route {
     @Serializable data object History : Route
     @Serializable data object Downloads : Route
     @Serializable data object Settings : Route
+    @Serializable data object AccentColor : Route
     @Serializable data object ListeningLanguages : Route
     @Serializable data object ChartRegion : Route
     @Serializable data object Equalizer : Route

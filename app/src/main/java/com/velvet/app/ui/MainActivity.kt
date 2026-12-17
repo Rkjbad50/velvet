@@ -656,6 +656,7 @@ private fun RenderDetailRoute(route: Route, nav: Navigator) {
         Route.History -> HistoryScreen(onBack = nav::back)
         Route.Downloads -> DownloadsScreen(onBack = nav::back)
         Route.Settings -> SettingsScreen(onBack = nav::back)
+        Route.AccentColor -> AccentColorScreen(onBack = nav::back)
         Route.ListeningLanguages -> ListeningLanguagesScreen(onBack = nav::back)
         Route.ChartRegion -> ChartRegionScreen(onBack = nav::back)
         Route.Equalizer -> EqualizerScreen(onBack = nav::back)

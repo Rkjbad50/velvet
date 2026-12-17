@@ -1118,61 +1118,65 @@ fun NowPlayingScreen(
                         val absProgress = (abs(offset) / stridePx).coerceIn(0f, 1f)
 
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(artworkSize) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        val velocityTracker = VelocityTracker()
-                                        velocityTracker.addPosition(down.uptimeMillis, down.position)
-                                        var totalDx = 0f
-                                        var totalDy = 0f
-                                        var dragDx = 0f
-                                        var dragging = false
-                                        val slop = viewConfiguration.touchSlop
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(artworkSize)
+                                    .pointerInput(artworkSize) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val velocityTracker = VelocityTracker()
+                                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+                                            var totalDx = 0f
+                                            var totalDy = 0f
+                                            var dragDx = 0f
+                                            var dragging = false
+                                            val slop = viewConfiguration.touchSlop
 
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                                ?: event.changes.firstOrNull()
-                                                ?: break
-                                            if (!change.pressed) {
-                                                if (dragging) change.consume()
-                                                break
-                                            }
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            val delta = change.positionChange()
-                                            totalDx += delta.x
-                                            totalDy += delta.y
-                                            if (!dragging) {
-                                                if (abs(totalDx) >= slop * 0.65f && abs(totalDx) > abs(totalDy) * 1.1f) {
-                                                    dragging = true
-                                                    dragDx = totalDx
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                    ?: event.changes.firstOrNull()
+                                                    ?: break
+                                                if (!change.pressed) {
+                                                    if (dragging) change.consume()
+                                                    break
+                                                }
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                val delta = change.positionChange()
+                                                totalDx += delta.x
+                                                totalDy += delta.y
+                                                if (!dragging) {
+                                                    if (abs(totalDx) >= slop * 1.15f && abs(totalDx) > abs(totalDy) * 1.35f) {
+                                                        dragging = true
+                                                        dragDx = totalDx
+                                                        change.consume()
+                                                        val displayDx = when {
+                                                            dragDx < 0f && latestNextSong == null -> (dragDx * 0.4f).coerceIn(-stridePx * 0.45f, 0f)
+                                                            dragDx > 0f && latestPrevSong == null -> (dragDx * 0.4f).coerceIn(0f, stridePx * 0.45f)
+                                                            else -> dragDx.coerceIn(-stridePx, stridePx)
+                                                        }
+                                                        scope.launch { artDragAnim.snapTo(displayDx) }
+                                                    } else if (abs(totalDy) >= slop) {
+                                                        break
+                                                    }
+                                                } else {
                                                     change.consume()
+                                                    dragDx += delta.x
                                                     val displayDx = when {
                                                         dragDx < 0f && latestNextSong == null -> (dragDx * 0.4f).coerceIn(-stridePx * 0.45f, 0f)
                                                         dragDx > 0f && latestPrevSong == null -> (dragDx * 0.4f).coerceIn(0f, stridePx * 0.45f)
                                                         else -> dragDx.coerceIn(-stridePx, stridePx)
                                                     }
-                                                    scope.launch { artDragAnim.snapTo(displayDx) }
-                                                } else if (abs(totalDy) >= slop) {
-                                                    break
-                                                }
-                                            } else {
-                                                change.consume()
-                                                dragDx += delta.x
-                                                val displayDx = when {
-                                                    dragDx < 0f && latestNextSong == null -> (dragDx * 0.4f).coerceIn(-stridePx * 0.45f, 0f)
-                                                    dragDx > 0f && latestPrevSong == null -> (dragDx * 0.4f).coerceIn(0f, stridePx * 0.45f)
-                                                    else -> dragDx.coerceIn(-stridePx, stridePx)
-                                                }
-                                                scope.launch {
-                                                    artDragAnim.snapTo(displayDx)
+                                                    scope.launch {
+                                                        artDragAnim.snapTo(displayDx)
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        if (dragging) {
+                                            if (dragging) {
                                             val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
                                             val dx = dragDx
                                             val goNext = dx < -thresholdPx || (dx < -40f && velX < -380f)
@@ -1333,6 +1337,7 @@ fun NowPlayingScreen(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
