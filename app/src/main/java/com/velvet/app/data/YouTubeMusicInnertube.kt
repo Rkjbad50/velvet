@@ -319,31 +319,60 @@ object YouTubeMusicInnertube {
 
     /**
      * Clones YouTube Music's own Up-Next Song Radio ("RDAMVM<videoId>") directly as-is,
-     * paging up to 2 continuation pages so autoplay queue never stalls on regional/indie tracks.
+     * paging up to 2 continuation pages. For YouTube video variants where RDAMVM returns < 10
+     * songs, resolves the canonical YTM track via YTM search (using [seedTitle]/[seedArtist])
+     * and clones its YTM radio so the queue never stalls at 0 or 2–4 tracks.
      */
-    fun fetchDirectAutoplayClone(videoId: String, minCount: Int = 20): List<Song> {
+    @JvmOverloads
+    fun fetchDirectAutoplayClone(
+        videoId: String,
+        minCount: Int = 20,
+        seedTitle: String? = null,
+        seedArtist: String? = null,
+    ): List<Song> {
         if (!isValidVideoId(videoId)) return emptyList()
-        val first = fetchNextRadioPage(videoId, relaxed = true)
-        val collected = ArrayList<Song>(first.songs.size + 24)
+        val collected = ArrayList<Song>(28)
         val seenIds = HashSet<String>()
         seenIds.add(videoId)
-        for (s in first.songs) {
-            if (seenIds.add(s.id)) collected.add(s)
+
+        fun collectFromSeed(targetId: String) {
+            val first = fetchNextRadioPage(targetId, relaxed = true)
+            for (s in first.songs) {
+                if (seenIds.add(s.id)) collected.add(s)
+            }
+            var token = first.continuationToken
+            var pages = 0
+            while (collected.size < minCount && !token.isNullOrBlank() && pages < 2) {
+                val next = fetchNextRadioPage(targetId, continuationToken = token, relaxed = true)
+                var added = 0
+                for (s in next.songs) {
+                    if (seenIds.add(s.id)) {
+                        collected.add(s)
+                        added++
+                    }
+                }
+                if (added == 0) break
+                token = next.continuationToken
+                pages++
+            }
         }
-        var token = first.continuationToken
-        var pages = 0
-        while (collected.size < minCount && !token.isNullOrBlank() && pages < 2) {
-            val next = fetchNextRadioPage(videoId, continuationToken = token, relaxed = true)
-            var added = 0
-            for (s in next.songs) {
-                if (seenIds.add(s.id)) {
-                    collected.add(s)
-                    added++
+
+        collectFromSeed(videoId)
+
+        // Video-variant fallback: find the matching YouTube Music track and clone its YTM Radio
+        if (collected.size < 10 && !seedTitle.isNullOrBlank()) {
+            val query = buildString {
+                append(seedTitle.trim())
+                if (!seedArtist.isNullOrBlank()) {
+                    append(' ')
+                    append(seedArtist.trim())
                 }
             }
-            if (added == 0) break
-            token = next.continuationToken
-            pages++
+            val ytmMatches = runCatching { searchSongs(query, limit = 3) }.getOrDefault(emptyList())
+            val altSeed = ytmMatches.firstOrNull { it.id != videoId && isValidVideoId(it.id) }
+            if (altSeed != null) {
+                collectFromSeed(altSeed.id)
+            }
         }
         return collected
     }

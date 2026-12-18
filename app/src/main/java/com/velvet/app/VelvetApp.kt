@@ -287,17 +287,20 @@ class VelvetApp : Application(), ImageLoaderFactory {
                 val directClone = com.velvet.app.data.YouTubeMusicInnertube.fetchDirectAutoplayClone(
                     videoId = seed.id,
                     minCount = 22,
+                    seedTitle = seed.title,
+                    seedArtist = seed.artist,
                 )
-                if (directClone.isNotEmpty()) {
+                if (directClone.size >= 10) {
                     directClone
                 } else {
-                    StreamResolver.relatedWithContinuation(
+                    val related = StreamResolver.relatedWithContinuation(
                         videoId = seed.id,
                         seedHint = seed,
                         loadNextPage = true,
                         minRawCandidates = 20,
                         maxContinuationPages = 1,
                     )
+                    (directClone + related).distinctBy { it.id }
                 }
             },
         )

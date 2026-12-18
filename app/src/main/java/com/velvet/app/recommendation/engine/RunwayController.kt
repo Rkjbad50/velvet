@@ -292,15 +292,19 @@ class RunwayController(
                         .filter { it.id !in excludedIds && !dismissedFilter(it) }
                         .distinctBy { it.id }
                         .take(RunwayPolicy.MAX_BATCH)
-                    if (directSongs.isEmpty()) {
-                        val secondaryAnchor = snap.upcomingSongs.lastOrNull { it.id != anchor.id }
+                    if (directSongs.size < 8) {
+                        val chainSeed = directSongs.lastOrNull()
+                            ?: snap.upcomingSongs.lastOrNull { it.id != anchor.id }
                             ?: snap.historySongs.lastOrNull { it.id != anchor.id }
-                        if (secondaryAnchor != null) {
-                            val rawSecondary = runCatching { directYtmRadioProvider.invoke(secondaryAnchor) }.getOrDefault(emptyList())
-                            directSongs = rawSecondary
+                        if (chainSeed != null) {
+                            val rawChained = runCatching { directYtmRadioProvider.invoke(chainSeed) }.getOrDefault(emptyList())
+                            val combined = (directSongs + rawChained)
                                 .filter { it.id !in excludedIds && !dismissedFilter(it) }
                                 .distinctBy { it.id }
                                 .take(RunwayPolicy.MAX_BATCH)
+                            if (combined.size > directSongs.size) {
+                                directSongs = combined
+                            }
                         }
                     }
                     if (directSongs.isNotEmpty()) {
