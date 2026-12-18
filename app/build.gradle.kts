@@ -95,11 +95,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (hasLocalKeystoreConfig || keystorePath != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Never fall back to debug signing on release builds (Play Protect flags debug-signed release APKs).
+            val releaseKeystoreReady = hasLocalKeystoreConfig || keystorePath != null
+            signingConfig = if (releaseKeystoreReady) signingConfigs.getByName("release") else null
         }
     }
 
@@ -178,4 +176,34 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+}
+
+/**
+ * Refuse to build a release APK/bundle without a real release keystore so Play Protect never
+ * receives a debug-signed release build silently.
+ */
+val releaseKeystoreReadyForTasks = run {
+    val localKeystore = rootProject.file("keystore/velvet.jks")
+    val props = rootProject.file("keystore.properties")
+    val envPath = System.getenv("VELVET_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::file)
+    val hasLocal = localKeystore.exists() &&
+        (props.exists() || System.getenv("VELVET_KEYSTORE_PASSWORD") != null)
+    val hasEnv = envPath?.exists() == true && System.getenv("VELVET_KEYSTORE_PASSWORD") != null
+    hasLocal || hasEnv
+}
+
+gradle.taskGraph.whenReady {
+    val wantsReleaseArtifact = allTasks.any { task ->
+        (task.name == "assembleRelease" || task.name == "bundleRelease") && task.project == project
+    }
+    if (wantsReleaseArtifact && !releaseKeystoreReadyForTasks) {
+        throw GradleException(
+            """
+            Release keystore missing — refusing to build a release APK.
+            Needed: keystore/velvet.jks and keystore.properties (storePassword, keyAlias, keyPassword)
+            or env VELVET_KEYSTORE / VELVET_KEYSTORE_PASSWORD / VELVET_KEY_ALIAS / VELVET_KEY_PASSWORD.
+            Signing a release with the debug key makes Play Protect block the APK.
+            """.trimIndent(),
+        )
+    }
 }
