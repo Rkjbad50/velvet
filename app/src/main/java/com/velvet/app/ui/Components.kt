@@ -1442,9 +1442,7 @@ object VelvetPopupMotion {
     val MenuShape = VelvetMotion.Shape.Menu
     val enterSpring = VelvetMotion.Springs.PopupEnter
     val exitSpring = VelvetMotion.Springs.PopupExit
-    val exitTween = VelvetMotion.fastTween<Float>(durationMillis = VelvetMotion.Duration.Fast)
     val sliderSpring = VelvetMotion.Springs.Interactive
-    val reboundSpring = OriginTransformCalculator.queueReboundSpring
 }
 
 class VelvetDialogScope internal constructor(

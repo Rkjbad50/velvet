@@ -760,27 +760,12 @@ private fun PersistentRootTabs(
 
 @Composable
 private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
-    val liquid = isLiquidGlass
-    if (!liquid) {
-        HorizontalDivider(color = velvetColors.rule)
-    }
-    val barModifier = if (liquid) {
-        Modifier
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-            .fillMaxWidth()
-            .liquidGlassSurface(
-                shape = RoundedCornerShape(28.dp),
-                baseColor = velvetColors.raised,
-            )
-            .selectableGroup()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .background(velvetColors.background)
-            .selectableGroup()
-            .padding(horizontal = 16.dp, vertical = 5.dp)
-    }
+    HorizontalDivider(color = velvetColors.rule)
+    val barModifier = Modifier
+        .fillMaxWidth()
+        .background(velvetColors.background)
+        .selectableGroup()
+        .padding(horizontal = 16.dp, vertical = 5.dp)
     Row(
         barModifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -789,12 +774,7 @@ private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
         tabs.forEachIndexed { i, tab ->
             val active = i == selected
             val background by animateColorAsState(
-                when {
-                    liquid && active -> velvetColors.accent.copy(alpha = 0.22f)
-                    liquid -> Color.Transparent
-                    active -> velvetColors.surface
-                    else -> velvetColors.background
-                },
+                if (active) velvetColors.surface else velvetColors.background,
                 VelvetMotion.fastTween(),
                 label = "tabBackground",
             )
@@ -803,7 +783,7 @@ private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
                 VelvetMotion.fastTween(),
                 label = "tabContent",
             )
-            val tabShape = if (liquid) RoundedCornerShape(22.dp) else RoundedCornerShape(12.dp)
+            val tabShape = RoundedCornerShape(12.dp)
             Column(
                 Modifier
                     .weight(1f)

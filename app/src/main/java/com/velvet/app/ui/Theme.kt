@@ -40,7 +40,6 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal val VelvetInk = Color(0xFF101010)
-internal val VelvetLightText = Color(0xFFFFFFFF)
 internal val VelvetAmber = Color(0xFFF59E0B)
 
 /** WCAG contrast ratio between two colors. */
@@ -72,8 +71,12 @@ object VelvetAccents {
 
     fun colorFor(name: String, dark: Boolean): Color {
         if (name.startsWith("#")) {
-            val parsed = runCatching { Color(android.graphics.Color.parseColor(name)) }.getOrNull()
-            if (parsed != null) return parsed
+            val adaptedArgb = AccentMath.adaptAccentArgb(
+                rawHex = name,
+                dark = dark,
+                surfaceArgb = if (dark) AccentMath.DARK_SURFACE_ARGB else AccentMath.LIGHT_SURFACE_ARGB,
+            )
+            return Color(adaptedArgb)
         }
         return when (name.uppercase()) {
             "EMERALD" -> if (dark) Color(0xFF34D399) else Color(0xFF059669)
@@ -207,25 +210,9 @@ internal fun createM3ExpressiveLightColors(accent: Color) = VelvetColors(
 )
 
 private val LocalVelvetColors = staticCompositionLocalOf { createM3ExpressiveDarkColors(VelvetAccents.Purple) }
-private val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
 
 internal val velvetColors: VelvetColors
     @Composable get() = LocalVelvetColors.current
-
-internal val isLiquidGlass: Boolean
-    @Composable get() = LocalLiquidGlassEnabled.current
-
-/**
- * Clean Material 3 Expressive tonal surface (replaces legacy glass sheen/rim).
- */
-@Composable
-internal fun Modifier.liquidGlassSurface(
-    shape: Shape,
-    baseColor: Color = velvetColors.surface,
-    @Suppress("UNUSED_PARAMETER") sheenAlpha: Float? = null,
-): Modifier = this
-    .clip(shape)
-    .background(baseColor)
 
 /** Material 3 Expressive tonal card surface helper. */
 @Composable
@@ -356,7 +343,6 @@ fun VelvetTheme(content: @Composable () -> Unit) {
 
     CompositionLocalProvider(
         LocalVelvetColors provides colors,
-        LocalLiquidGlassEnabled provides false,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -376,11 +362,6 @@ object AppIcons {
         "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 " +
             "17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z",
     )
-    val SmartShuffle = icon(
-        "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 " +
-            "17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z " +
-            "M18 1.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z",
-    )
     val Sparkles = icon("M12 3l1.5 3.5L17 8l-3.5 1.5L12 13l-1.5-3.5L7 8l3.5-1.5zM19 14l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z")
     val Repeat = icon("M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z")
     val RepeatOne = icon(
@@ -399,11 +380,6 @@ object AppIcons {
     val PlaylistAdd = icon("M14 10H2v2h12v-2zm0-4H2v2h12V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2 16h8v-2H2v2z")
     val MusicNote = icon(
         "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z",
-    )
-
-    val VolumeUp = icon(
-        "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 " +
-            "3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z",
     )
     val Download = icon("M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
     val DownloadDone = icon("M5 18h14v2H5v-2zm4.6-2.7L5 10.7l2-1.9 2.6 2.6L17 4l2 2-9.4 9.3z")

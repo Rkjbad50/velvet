@@ -632,7 +632,16 @@ class PlaybackService : MediaSessionService() {
         private const val HISTORY_KEPT = 50
         private const val MAX_FAILURES_IN_A_ROW = 3
         private const val CACHE_KEY_VERSION = "v2"
-        private const val CACHE_BYTES = 512L * 1024 * 1024
+        private const val MIN_CACHE_BYTES = 256L * 1024 * 1024 // 256 MB floor
+        private const val MAX_CACHE_BYTES = 4L * 1024 * 1024 * 1024 // Up to 4 GB song cache
+
+        private fun resolveCacheMaxBytes(cacheDir: File): Long {
+            val available = runCatching {
+                android.os.StatFs(cacheDir.absolutePath).availableBytes
+            }.getOrDefault(MAX_CACHE_BYTES)
+            // Dynamically use up to 25% of free storage, capped at 4 GB with a 256 MB floor
+            return (available / 4L).coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
+        }
 
         /** The live player, for the sleep timer and equalizer. Null when the service isn't running. */
         var player: ExoPlayer? = null
@@ -653,11 +662,15 @@ class PlaybackService : MediaSessionService() {
 
         // SimpleCache allows one instance per folder per process, and the service can be recreated
         @Synchronized
-        internal fun cache(context: Context): SimpleCache = sharedCache ?: SimpleCache(
-            File(context.cacheDir, "media2"),
-            LeastRecentlyUsedCacheEvictor(CACHE_BYTES),
-            StandaloneDatabaseProvider(context),
-        ).also { sharedCache = it }
+        internal fun cache(context: Context): SimpleCache {
+            sharedCache?.let { return it }
+            val dir = File(context.cacheDir, "media2").apply { if (!exists()) mkdirs() }
+            return SimpleCache(
+                dir,
+                LeastRecentlyUsedCacheEvictor(resolveCacheMaxBytes(dir)),
+                StandaloneDatabaseProvider(context),
+            ).also { sharedCache = it }
+        }
 
         fun cacheBytes(): Long = sharedCache?.cacheSpace ?: 0L
 

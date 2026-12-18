@@ -79,9 +79,8 @@ object YouTubeMusicInnertube {
         glOverride: String? = null,
         hlOverride: String? = null,
     ): JsonObject {
-        val locale = Locale.getDefault()
-        val hl = hlOverride?.takeIf { it.isNotBlank() } ?: locale.language.ifBlank { "en" }
-        val gl = glOverride?.takeIf { it.isNotBlank() } ?: locale.country.ifBlank { "US" }
+        val hl = hlOverride?.takeIf { it.isNotBlank() } ?: AppDisplayLocale.hl()
+        val gl = glOverride?.takeIf { it.isNotBlank() } ?: AppDisplayLocale.gl()
         return JsonObject().apply {
             put(
                 "client",
@@ -102,20 +101,9 @@ object YouTubeMusicInnertube {
         }
     }
 
-    internal fun countryForLanguages(languages: List<String>): String {
-        val norm = languages.map { it.trim().lowercase(Locale.ROOT) }
-        val indianLangs = setOf(
-            "hindi", "punjabi", "bhojpuri", "haryanvi", "bengali", "bangla",
-            "tamil", "telugu", "malayalam", "marathi", "gujarati", "kannada", "sanskrit", "urdu",
-        )
-        if (norm.any { it in indianLangs }) return "IN"
-        return Locale.getDefault().country.ifBlank { "US" }
-    }
-
     private fun androidVrContext(): JsonObject {
-        val locale = Locale.getDefault()
-        val hl = locale.language.ifBlank { "en" }
-        val gl = locale.country.ifBlank { "US" }
+        val hl = AppDisplayLocale.hl()
+        val gl = AppDisplayLocale.gl()
         return JsonObject().apply {
             put(
                 "client",
