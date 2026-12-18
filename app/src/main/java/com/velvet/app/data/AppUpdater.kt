@@ -361,88 +361,25 @@ object AppUpdater {
     }
 
     /**
-     * Launches the Android system package installer for [apkFile].
-     * Guides the user to "Install unknown apps" if permission is not granted on Android 8+.
+     * Opens the official GitHub releases page in the user's browser instead of requesting
+     * REQUEST_INSTALL_PACKAGES / PackageInstaller (which triggers Google Play Protect warnings
+     * on sideloaded builds).
      */
     fun installApk(context: Context, apkFile: File, targetVersionCode: Int? = null): UpdateInstallResult {
         if (!apkFile.exists()) {
             return UpdateInstallResult.Failure("Update package file not found.")
         }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (!context.packageManager.canRequestPackageInstalls()) {
-                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                context.startActivity(intent)
-                return UpdateInstallResult.PermissionRequired
-            }
+        val releasesUrl = com.velvet.app.BuildConfig.RELEASES_URL.ifBlank {
+            "https://github.com/Rkjbad50/velvet/releases/latest"
         }
-
-        val targetCode = targetVersionCode ?: getApkVersionCode(context, apkFile) ?: (getCurrentVersionCode(context) + 1)
-        pendingInstallVersionCode = targetCode
-        lastInstallStatus = null
-
         return try {
-            installViaPackageInstaller(context, apkFile)
-        } catch (e: Exception) {
-            DiagnosticsLogger.w("PackageInstaller", "PackageInstaller session failed (${e.message}); falling back to ACTION_VIEW")
-            installViaIntent(context, apkFile)
-        }
-    }
-
-    private fun installViaPackageInstaller(context: Context, apkFile: File): UpdateInstallResult {
-        val packageInstaller = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(context.packageName)
-        params.setSize(apkFile.length())
-
-        val sessionId = packageInstaller.createSession(params)
-        val session = packageInstaller.openSession(sessionId)
-        session.use { activeSession ->
-            activeSession.openWrite("velvet_update", 0L, apkFile.length()).use { output ->
-                apkFile.inputStream().use { input ->
-                    input.copyTo(output)
-                }
-                activeSession.fsync(output)
-            }
-
-            val receiverIntent = Intent(context, InstallStatusReceiver::class.java).apply {
-                action = ACTION_INSTALL_STATUS
-            }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                sessionId,
-                receiverIntent,
-                flags,
-            )
-
-            activeSession.commit(pendingIntent.intentSender)
-        }
-        return UpdateInstallResult.PromptLaunched
-    }
-
-    private fun installViaIntent(context: Context, apkFile: File): UpdateInstallResult {
-        return try {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releasesUrl)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)
             UpdateInstallResult.PromptLaunched
         } catch (e: Exception) {
-            UpdateInstallResult.Failure("Failed to launch package installer: ${e.message}")
+            UpdateInstallResult.Failure("Failed to open releases page: ${e.message}")
         }
     }
 }
