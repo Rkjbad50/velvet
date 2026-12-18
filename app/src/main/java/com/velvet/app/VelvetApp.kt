@@ -284,13 +284,21 @@ class VelvetApp : Application(), ImageLoaderFactory {
             libraryIndex = libraryIndex,
             featureRepository = trackFeatureRepository,
             directYtmRadioProvider = { seed ->
-                StreamResolver.relatedWithContinuation(
+                val directClone = com.velvet.app.data.YouTubeMusicInnertube.fetchDirectAutoplayClone(
                     videoId = seed.id,
-                    seedHint = seed,
-                    loadNextPage = true,
-                    minRawCandidates = 25,
-                    maxContinuationPages = 2,
+                    minCount = 22,
                 )
+                if (directClone.isNotEmpty()) {
+                    directClone
+                } else {
+                    StreamResolver.relatedWithContinuation(
+                        videoId = seed.id,
+                        seedHint = seed,
+                        loadNextPage = true,
+                        minRawCandidates = 20,
+                        maxContinuationPages = 1,
+                    )
+                }
             },
         )
     }

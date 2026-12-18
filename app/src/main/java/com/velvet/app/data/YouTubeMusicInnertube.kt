@@ -330,6 +330,37 @@ object YouTubeMusicInnertube {
         fetchNextRadioPage(videoId, relaxed = true).songs.distinctBy { it.id }.take(limit)
 
     /**
+     * Clones YouTube Music's own Up-Next Song Radio ("RDAMVM<videoId>") directly as-is,
+     * paging up to 2 continuation pages so autoplay queue never stalls on regional/indie tracks.
+     */
+    fun fetchDirectAutoplayClone(videoId: String, minCount: Int = 20): List<Song> {
+        if (!isValidVideoId(videoId)) return emptyList()
+        val first = fetchNextRadioPage(videoId, relaxed = true)
+        val collected = ArrayList<Song>(first.songs.size + 24)
+        val seenIds = HashSet<String>()
+        seenIds.add(videoId)
+        for (s in first.songs) {
+            if (seenIds.add(s.id)) collected.add(s)
+        }
+        var token = first.continuationToken
+        var pages = 0
+        while (collected.size < minCount && !token.isNullOrBlank() && pages < 2) {
+            val next = fetchNextRadioPage(videoId, continuationToken = token, relaxed = true)
+            var added = 0
+            for (s in next.songs) {
+                if (seenIds.add(s.id)) {
+                    collected.add(s)
+                    added++
+                }
+            }
+            if (added == 0) break
+            token = next.continuationToken
+            pages++
+        }
+        return collected
+    }
+
+    /**
      * Fetches "Similar artists" channel IDs (`UC...`) from the track's Related browse tab (R6).
      * Adapted from ViMusic's `RelatedPage` (GPL-3).
      */

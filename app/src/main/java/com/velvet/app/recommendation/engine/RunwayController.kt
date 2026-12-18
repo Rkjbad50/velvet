@@ -288,10 +288,21 @@ class RunwayController(
                     if (latestSnap.queueVersion != snap.queueVersion && !force) {
                         return@launch
                     }
-                    val directSongs = rawYtm
+                    var directSongs = rawYtm
                         .filter { it.id !in excludedIds && !dismissedFilter(it) }
                         .distinctBy { it.id }
                         .take(RunwayPolicy.MAX_BATCH)
+                    if (directSongs.isEmpty()) {
+                        val secondaryAnchor = snap.upcomingSongs.lastOrNull { it.id != anchor.id }
+                            ?: snap.historySongs.lastOrNull { it.id != anchor.id }
+                        if (secondaryAnchor != null) {
+                            val rawSecondary = runCatching { directYtmRadioProvider.invoke(secondaryAnchor) }.getOrDefault(emptyList())
+                            directSongs = rawSecondary
+                                .filter { it.id !in excludedIds && !dismissedFilter(it) }
+                                .distinctBy { it.id }
+                                .take(RunwayPolicy.MAX_BATCH)
+                        }
+                    }
                     if (directSongs.isNotEmpty()) {
                         val elapsed = (clock() - t0).coerceAtLeast(0L)
                         recordLatency(elapsed)

@@ -350,18 +350,24 @@ object PlayerConnection {
             pendingSeekUntilMs = 0L
             durationMs = (current?.durationSec?.times(1000L)?.coerceAtLeast(0L) ?: 0L)
         }
-        val langIds = runCatching {
-            mapLanguagesToIso(VelvetApp.library.data.value.musicLanguages)
-        }.getOrDefault(emptySet())
-        val featRepo = runCatching { VelvetApp.trackFeatureRepository }.getOrNull()
-        com.velvet.app.diagnostics.QueueHealthMonitor.recordQueueState(
-            aheadCount = queueManager.upNext.size,
-            userQueueCount = queueManager.userQueue.size,
-            anchor = current,
-            requestedLanguages = langIds,
-            featureRepository = featRepo,
-            isPlaying = isPlaying,
-        )
+        val anchorSong = current
+        val aheadCount = queueManager.upNext.size
+        val userQueueCount = queueManager.userQueue.size
+        val playingNow = isPlaying
+        runwayBgScope.launch {
+            val langIds = runCatching {
+                mapLanguagesToIso(VelvetApp.library.data.value.musicLanguages)
+            }.getOrDefault(emptySet())
+            val featRepo = runCatching { VelvetApp.trackFeatureRepository }.getOrNull()
+            com.velvet.app.diagnostics.QueueHealthMonitor.recordQueueState(
+                aheadCount = aheadCount,
+                userQueueCount = userQueueCount,
+                anchor = anchorSong,
+                requestedLanguages = langIds,
+                featureRepository = featRepo,
+                isPlaying = playingNow,
+            )
+        }
         // PlaybackService.onTimelineChanged owns StreamResolver.prefetchUpcoming in production;
         // only prefetch here when running headless unit tests without a service/context.
         if (appContext == null && StreamResolver.resolveProviderForTest != null) {

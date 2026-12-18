@@ -4,6 +4,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 @Serializable
 data class CoverArtCacheEntry(
@@ -27,11 +30,16 @@ object CoverArtCache {
     const val MAX_ENTRIES = 1_000
     const val MAX_FILE_BYTES = 512L * 1024L
     private const val CACHE_FILENAME = "cover_art_cache.json"
+    private const val SAVE_DEBOUNCE_MS = 10_000L
 
     private val lock = Any()
     private val json = Json { ignoreUnknownKeys = true }
     private val map = LinkedHashMap<String, CoverArtCacheEntry>(128, 0.75f, true)
     private var cacheFile: File? = null
+    private val writeScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "velvet-cover-cache").apply { isDaemon = true }
+    }
+    private var pendingSaveFuture: ScheduledFuture<*>? = null
 
     fun attachDirectory(dir: File) {
         synchronized(lock) {
@@ -94,9 +102,24 @@ object CoverArtCache {
             )
             trimToBoundsLocked()
             changed = true
-            if (persist) saveToDiskLocked()
+            if (persist) scheduleDebouncedSaveLocked()
         }
         return changed
+    }
+
+    private fun scheduleDebouncedSaveLocked() {
+        if (cacheFile == null) return
+        if (pendingSaveFuture?.isDone == false) return
+        pendingSaveFuture = writeScheduler.schedule(
+            {
+                synchronized(lock) {
+                    pendingSaveFuture = null
+                    saveToDiskLocked()
+                }
+            },
+            SAVE_DEBOUNCE_MS,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
     fun putBatch(entries: List<Pair<String, String>>, nowMs: Long = System.currentTimeMillis()): Int {
@@ -114,7 +137,11 @@ object CoverArtCache {
     }
 
     fun flush() {
-        synchronized(lock) { saveToDiskLocked() }
+        synchronized(lock) {
+            pendingSaveFuture?.cancel(false)
+            pendingSaveFuture = null
+            saveToDiskLocked()
+        }
     }
 
     fun snapshot(): Map<String, CoverArtCacheEntry> = synchronized(lock) { LinkedHashMap(map) }

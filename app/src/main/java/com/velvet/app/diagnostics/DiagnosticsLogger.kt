@@ -10,7 +10,10 @@ import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Thread-safe 500-line in-memory ring buffer logger with rolling persistent log file support.
@@ -53,7 +56,9 @@ object DiagnosticsLogger {
     @Volatile
     private var lastFlowEmitMs: Long = 0L
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-    private val writerExecutor = Executors.newSingleThreadExecutor { runnable ->
+    private val pendingDiskEntries = ConcurrentLinkedQueue<LogEntry>()
+    private val diskFlushScheduled = AtomicBoolean(false)
+    private val writerExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "velvet-diag-writer").apply { isDaemon = true }
     }
 
@@ -128,10 +133,18 @@ object DiagnosticsLogger {
             _entries.value = entriesSnapshot
         }
         if (activeLogDir != null) {
-            writerExecutor.execute {
-                synchronized(diskLock) {
-                    appendEntryToDiskLocked(entry)
-                }
+            pendingDiskEntries.add(entry)
+            if (diskFlushScheduled.compareAndSet(false, true)) {
+                writerExecutor.schedule(
+                    {
+                        diskFlushScheduled.set(false)
+                        synchronized(diskLock) {
+                            flushPendingDiskLocked()
+                        }
+                    },
+                    1_000L,
+                    TimeUnit.MILLISECONDS,
+                )
             }
         }
 
@@ -184,8 +197,17 @@ object DiagnosticsLogger {
         return "$formattedTime | ${entry.level.name} | [${entry.tag}] ${entry.message.replace('\n', ' ')}"
     }
 
-    private fun appendEntryToDiskLocked(entry: LogEntry) {
-        val dir = logDir ?: return
+    private fun flushPendingDiskLocked() {
+        val dir = logDir ?: run {
+            pendingDiskEntries.clear()
+            return
+        }
+        val batch = ArrayList<LogEntry>()
+        while (true) {
+            val next = pendingDiskEntries.poll() ?: break
+            batch.add(next)
+        }
+        if (batch.isEmpty()) return
         runCatching {
             if (!dir.exists()) dir.mkdirs()
             val currentFile = File(dir, "diagnostics.log")
@@ -194,9 +216,12 @@ object DiagnosticsLogger {
                 if (backup.exists()) backup.delete()
                 currentFile.renameTo(backup)
             }
-            val line = formatEntry(entry) + "\n"
+            val sb = StringBuilder(batch.size * 96)
+            for (entry in batch) {
+                sb.append(formatEntry(entry)).append('\n')
+            }
             FileOutputStream(currentFile, true).use { fos ->
-                fos.write(line.toByteArray(Charsets.UTF_8))
+                fos.write(sb.toString().toByteArray(Charsets.UTF_8))
                 fos.flush()
             }
         }
