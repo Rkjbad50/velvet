@@ -23,6 +23,7 @@ import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.IOException
 import java.util.Collections
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -62,10 +63,11 @@ object StreamResolver {
     // keyed by "<id>|hi" or "<id>|lo": each quality has its own entry, so a slow lookup started
     // before a quality switch can only ever publish into its own slot
     private val cache = BoundedCache<String, Resolved>(300)
-    // Fixed striped monitors so a lock object can never be evicted by LRU while another thread holds it.
-    private val stripedLocks = Array(64) { Any() }
-    private fun lockFor(key: String): Any = stripedLocks[(key.hashCode() and 0x7FFFFFFF) % stripedLocks.size]
-    private val relatedFallbackExecutor = Executors.newCachedThreadPool { r ->
+    // Single-flight maps: identical keys share one in-flight request; distinct keys never block each other.
+    private val inFlightResolves = ConcurrentHashMap<String, CompletableFuture<Resolved>>()
+    private val inFlightRelated = ConcurrentHashMap<String, CompletableFuture<List<Song>>>()
+    // Bounded: prevents thread explosion during related-fetch bursts.
+    private val relatedFallbackExecutor = Executors.newFixedThreadPool(3) { r ->
         Thread(r, "velvet-stream-rel").apply { isDaemon = true }
     }
     private val relatedCache = BoundedCache<String, List<Song>>(100)
@@ -299,62 +301,83 @@ object StreamResolver {
         val k = key(videoId, saver)
         val startTime = System.currentTimeMillis()
         var clientName = "Unknown"
-        try {
-            synchronized(lockFor(k)) {
-                peek(videoId, saver)?.let { cachedAfterLock ->
-                    if (!isPrefetch) {
-                        val waitedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
-                        QueueHealthMonitor.recordStreamResolve(
-                            videoId = videoId,
-                            cacheHit = true,
-                            durationMs = waitedMs,
-                            succeeded = true,
-                            stallThresholdMs = stallThreshold,
-                        )
-                    }
-                    return cachedAfterLock
-                }
-                val testProvider = resolveProviderForTest
-                var fullError: Throwable? = null
-                val resolved = if (testProvider != null) {
-                    clientName = "TestResolver"
-                    testProvider(videoId)
-                } else {
-                    val isFastAllowed = fastPathAllowed(videoId)
-                    (if (isFastAllowed) {
-                        clientName = "VisionOS (Fast)"
-                        fetchFastOrNull(videoId, saver)
-                    } else null) ?: run {
-                        clientName = "NewPipeExtractor (Full)"
-                        runCatching { fetchFull(videoId, saver) }
-                            .onFailure { fullError = it }
-                            .getOrNull()
-                    } ?: run {
-                        clientName = "InnerTube (AndroidVR Fallback)"
-                        runCatching { fetchInnertubeFallback(videoId, saver) }.getOrElse { innerErr ->
-                            // Preserve NewPipe's specific ExtractionException / bot-check diagnosis when both paths fail.
-                            val primaryError = fullError
-                            if (primaryError != null) throw primaryError else throw innerErr
-                        }
-                    }
-                }
-                cache[k] = resolved
-                val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
-                LastErrorTracker.lastResolvedVideoId = videoId
-                LastErrorTracker.lastResolvedClient = clientName
-                LastErrorTracker.lastResolveDurationMs = duration
+        val mine = CompletableFuture<Resolved>()
+        val existing = inFlightResolves.putIfAbsent(k, mine)
+        if (existing != null) {
+            return try {
+                val shared = existing.get()
                 if (!isPrefetch) {
+                    val waitedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
                     QueueHealthMonitor.recordStreamResolve(
                         videoId = videoId,
-                        cacheHit = false,
-                        durationMs = duration,
+                        cacheHit = true,
+                        durationMs = waitedMs,
                         succeeded = true,
                         stallThresholdMs = stallThreshold,
                     )
                 }
-                return resolved
+                shared
+            } catch (ex: ExecutionException) {
+                throw (ex.cause ?: ex)
             }
+        }
+        try {
+            peek(videoId, saver)?.let { cachedHit ->
+                mine.complete(cachedHit)
+                if (!isPrefetch) {
+                    val waitedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
+                    QueueHealthMonitor.recordStreamResolve(
+                        videoId = videoId,
+                        cacheHit = true,
+                        durationMs = waitedMs,
+                        succeeded = true,
+                        stallThresholdMs = stallThreshold,
+                    )
+                }
+                return cachedHit
+            }
+            val testProvider = resolveProviderForTest
+            var fullError: Throwable? = null
+            val resolved = if (testProvider != null) {
+                clientName = "TestResolver"
+                testProvider(videoId)
+            } else {
+                val isFastAllowed = fastPathAllowed(videoId)
+                (if (isFastAllowed) {
+                    clientName = "VisionOS (Fast)"
+                    fetchFastOrNull(videoId, saver)
+                } else null) ?: run {
+                    clientName = "NewPipeExtractor (Full)"
+                    runCatching { fetchFull(videoId, saver) }
+                        .onFailure { fullError = it }
+                        .getOrNull()
+                } ?: run {
+                    clientName = "InnerTube (AndroidVR Fallback)"
+                    runCatching { fetchInnertubeFallback(videoId, saver) }.getOrElse { innerErr ->
+                        // Preserve NewPipe's specific ExtractionException / bot-check diagnosis when both paths fail.
+                        val primaryError = fullError
+                        if (primaryError != null) throw primaryError else throw innerErr
+                    }
+                }
+            }
+            cache[k] = resolved
+            val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
+            LastErrorTracker.lastResolvedVideoId = videoId
+            LastErrorTracker.lastResolvedClient = clientName
+            LastErrorTracker.lastResolveDurationMs = duration
+            if (!isPrefetch) {
+                QueueHealthMonitor.recordStreamResolve(
+                    videoId = videoId,
+                    cacheHit = false,
+                    durationMs = duration,
+                    succeeded = true,
+                    stallThresholdMs = stallThreshold,
+                )
+            }
+            mine.complete(resolved)
+            return resolved
         } catch (e: Exception) {
+            mine.completeExceptionally(e)
             val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
             if (!isPrefetch) {
                 QueueHealthMonitor.recordStreamResolve(
@@ -373,6 +396,8 @@ object StreamResolver {
                 resolveDurationMs = duration
             )
             throw e
+        } finally {
+            inFlightResolves.remove(k, mine)
         }
     }
 
@@ -415,7 +440,13 @@ object StreamResolver {
         if (!loadNextPage) {
             relatedCache[videoId]?.let { return it }
         }
-        synchronized(lockFor("rel|$videoId")) {
+        val relKey = "$videoId|$loadNextPage"
+        val mine = CompletableFuture<List<Song>>()
+        val existingFuture = inFlightRelated.putIfAbsent(relKey, mine)
+        if (existingFuture != null) {
+            return runCatching { existingFuture.get() }.getOrDefault(relatedCache[videoId].orEmpty())
+        }
+        try {
             fun isDistinctFromSeed(seed: Song?, cand: Song): Boolean {
                 if (cand.id == videoId) return false
                 if (seed == null) return true
@@ -437,9 +468,11 @@ object StreamResolver {
                         val merged = (fresh + existing).distinctBy { it.id }.take(240)
                         relatedCache[videoId] = merged
                         com.velvet.app.recommendation.candidates.InstantTrackCatalog.seed(fresh)
+                        mine.complete(merged)
                         return merged
                     }
                 }
+                mine.complete(existing)
                 return existing
             }
 
@@ -476,6 +509,7 @@ object StreamResolver {
             if (innertubeVerified >= 6) {
                 relatedCache[videoId] = innertubeRelated
                 com.velvet.app.recommendation.candidates.InstantTrackCatalog.seed(innertubeRelated)
+                mine.complete(innertubeRelated)
                 return innertubeRelated
             }
 
@@ -518,7 +552,13 @@ object StreamResolver {
                 relatedCache[videoId] = finalRelated
                 com.velvet.app.recommendation.candidates.InstantTrackCatalog.seed(finalRelated)
             }
+            mine.complete(finalRelated)
             return finalRelated
+        } catch (t: Throwable) {
+            mine.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightRelated.remove(relKey, mine)
         }
     }
 

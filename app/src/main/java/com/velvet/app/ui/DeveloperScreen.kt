@@ -56,7 +56,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velvet.app.BuildConfig
 import com.velvet.app.diagnostics.CheckResult
+import com.velvet.app.VelvetApp
 import com.velvet.app.diagnostics.DiagnosticRunner
+import androidx.compose.material3.Switch
 import com.velvet.app.diagnostics.DiagnosticsLogger
 import com.velvet.app.diagnostics.DiagnosticsVerdict
 import com.velvet.app.diagnostics.LastErrorInfo
@@ -184,7 +186,34 @@ fun DeveloperScreen(onBack: () -> Unit) {
 
         Spacer(Modifier.height(16.dp))
 
+        val libraryData by VelvetApp.library.data.collectAsStateWithLifecycle()
+
         DevSectionCard(title = "Playback Diagnostics") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Verbose logging",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = velvetColors.text,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Include PERF-DEBUG, swipe, and prefetch INFO logs",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = velvetColors.muted,
+                    )
+                }
+                Switch(
+                    checked = libraryData.verboseLogging,
+                    onCheckedChange = { VelvetApp.library.setVerboseLogging(it) },
+                )
+            }
             Button(
                 onClick = {
                     scope.launch { DiagnosticRunner.runDiagnostics(context) }

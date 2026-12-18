@@ -112,6 +112,7 @@ fun Song.toMediaItem(
     radio: Boolean = false,
     playlistStart: PlaylistStart? = null,
     fallbackAlbumArt: String? = null,
+    includeArtwork: Boolean = true,
 ): MediaItem {
     val existing = knownSongs[id]
     val resolvedThumb = resolveMediaItemArtworkUrl(
@@ -129,7 +130,7 @@ fun Song.toMediaItem(
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(resolvedThumb?.let(Uri::parse))
+                .setArtworkUri(if (includeArtwork) resolvedThumb?.let(Uri::parse) else null)
                 .setExtras(
                     Bundle().apply {
                         putLong(EXTRA_DURATION, durationSec)

@@ -302,11 +302,12 @@ class VelvetApp : Application(), ImageLoaderFactory {
         com.velvet.app.diagnostics.DiagnosticsLogger.attachLogDirectory(java.io.File(filesDir, "diagnostics"))
         com.velvet.app.diagnostics.CrashHandler.install(java.io.File(filesDir, "crash"))
         com.velvet.app.playback.CoverArtCache.attachDirectory(filesDir)
+        com.velvet.app.playback.PlaybackService.warmUpCacheAsync(this)
 
         http = OkHttpClient.Builder()
             .dispatcher(okhttp3.Dispatcher().apply {
-                maxRequests = 64
-                maxRequestsPerHost = 12
+                maxRequests = 16
+                maxRequestsPerHost = 6
             })
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -418,7 +419,7 @@ class VelvetApp : Application(), ImageLoaderFactory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
             runCatching {
                 coil.Coil.imageLoader(this).memoryCache?.clear()
             }

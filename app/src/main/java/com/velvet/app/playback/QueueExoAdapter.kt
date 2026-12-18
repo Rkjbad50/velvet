@@ -23,7 +23,8 @@ object QueueExoAdapter {
         val curIdx = player.currentMediaItemIndex
         if (curIdx < 0 || curIdx >= player.mediaItemCount) return
         val byId = upcomingSongs.associateBy { it.id }
-        for (idx in (curIdx + 1) until player.mediaItemCount) {
+        val maxIdx = minOf(player.mediaItemCount, curIdx + 1 + ARTWORK_AHEAD)
+        for (idx in (curIdx + 1) until maxIdx) {
             val existing = player.getMediaItemAt(idx)
             val updated = byId[existing.mediaId] ?: continue
             val resolvedThumb = CoverArtResolver.resolveTrackArtworkUrl(
@@ -35,7 +36,7 @@ object QueueExoAdapter {
             if (resolvedThumb != null && resolvedThumb != currentUri) {
                 player.replaceMediaItem(
                     idx,
-                    updated.toMediaItem(fallbackAlbumArt = fallbackAlbumArt),
+                    updated.toMediaItem(fallbackAlbumArt = fallbackAlbumArt, includeArtwork = true),
                 )
             }
         }
@@ -71,6 +72,7 @@ object QueueExoAdapter {
                     radio = isRadio && i == 0,
                     playlistStart = if (i == 0) playlistStart else null,
                     fallbackAlbumArt = fallbackAlbumArt,
+                    includeArtwork = i <= ARTWORK_AHEAD,
                 )
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
@@ -90,6 +92,7 @@ object QueueExoAdapter {
                     radio = isRadio && i == 0,
                     playlistStart = if (i == 0) playlistStart else null,
                     fallbackAlbumArt = fallbackAlbumArt,
+                    includeArtwork = i <= ARTWORK_AHEAD,
                 )
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
@@ -109,14 +112,23 @@ object QueueExoAdapter {
 
         val targetUpcomingIds = targetUpcoming.map { it.song.id }
 
-        // Minimal diff: only touch future items if order or tracks changed
+        // Delta diff: only remove/add after the common prefix instead of wiping all upcoming items
         if (existingUpcomingIds != targetUpcomingIds) {
             val after = (curIdx + 1).coerceAtLeast(0)
-            if (after < player.mediaItemCount) {
-                player.removeMediaItems(after, player.mediaItemCount)
+            val common = commonPrefixLength(existingUpcomingIds, targetUpcomingIds)
+            val removeFrom = after + common
+            if (existingUpcomingIds.size > common && removeFrom < player.mediaItemCount) {
+                player.removeMediaItems(removeFrom, player.mediaItemCount)
             }
-            if (targetUpcoming.isNotEmpty()) {
-                player.addMediaItems(targetUpcoming.map { it.song.toMediaItem(fallbackAlbumArt = fallbackAlbumArt) })
+            if (targetUpcoming.size > common) {
+                player.addMediaItems(
+                    targetUpcoming.drop(common).mapIndexed { index, item ->
+                        item.song.toMediaItem(
+                            fallbackAlbumArt = fallbackAlbumArt,
+                            includeArtwork = (common + index) < ARTWORK_AHEAD,
+                        )
+                    },
+                )
             }
         } else if (targetUpcoming.isNotEmpty()) {
             refreshUpcomingMetadata(player, targetUpcoming.map { it.song }, fallbackAlbumArt)
@@ -136,5 +148,14 @@ object QueueExoAdapter {
         if (player.shuffleModeEnabled) {
             player.shuffleModeEnabled = false
         }
+    }
+
+    private const val ARTWORK_AHEAD = 2
+
+    internal fun commonPrefixLength(a: List<String>, b: List<String>): Int {
+        val max = minOf(a.size, b.size)
+        var i = 0
+        while (i < max && a[i] == b[i]) i++
+        return i
     }
 }

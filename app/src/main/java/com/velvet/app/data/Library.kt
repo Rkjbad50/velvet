@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.updateAndGet
@@ -18,6 +19,8 @@ import kotlinx.serialization.json.encodeToStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import com.velvet.app.data.charts.ChartCountries
 
@@ -84,6 +87,7 @@ data class LibraryData(
     /** Region used by the Home trending chart; defaults to the device country, then IN. */
     val country: String = ChartCountries.defaultDeviceCountry(),
     val artistLanguageMap: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile> = emptyMap(),
+    val verboseLogging: Boolean = false,
 ) {
     companion object {
         const val CURRENT_VERSION = 3
@@ -128,8 +132,6 @@ class LibraryStore(private val dir: File) {
         }
         val main = parse(file)
         if (main != null) {
-            // remember this as the last known good copy
-            runCatching { file.copyTo(backup, overwrite = true) }
             return LoadResult.Loaded(main, fromBackup = false)
         }
         val quarantined = runCatching {
@@ -140,19 +142,59 @@ class LibraryStore(private val dir: File) {
         else LoadResult.Failed(quarantined, "library.json could not be read")
     }
 
+    /** Copies library.json to .bak only when length or lastModified differs. Returns true if copied. */
+    fun syncBackupIfChanged(): Boolean {
+        if (!file.exists()) return false
+        val same = backup.exists() &&
+            backup.length() == file.length() &&
+            backup.lastModified() == file.lastModified()
+        if (same) return false
+        return runCatching {
+            val tmpBak = File(dir, "library.json.bak.tmp")
+            file.copyTo(tmpBak, overwrite = true)
+            try {
+                Files.move(
+                    tmpBak.toPath(),
+                    backup.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                tmpBak.copyTo(backup, overwrite = true)
+                tmpBak.delete()
+            }
+            backup.setLastModified(file.lastModified())
+            true
+        }.getOrDefault(false)
+    }
+
     /** Writes [data]; throws on failure so the caller can retry and report. */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    fun save(data: LibraryData) {
+    fun save(
+        data: LibraryData,
+        atomicMove: (File, File) -> Unit = ::defaultAtomicMove,
+    ) {
         val tmp = File(dir, "library.json.tmp")
         FileOutputStream(tmp).use { out ->
             json.encodeToStream(LibraryData.serializer(), data, out)
             out.flush()
         }
-        if (!tmp.renameTo(file)) {
-            // some filesystems won't rename over an existing file
-            file.delete()
-            if (!tmp.renameTo(file)) throw IOException("Couldn't replace library.json")
+        try {
+            atomicMove(tmp, file)
+        } catch (_: Exception) {
+            // Never delete the target before copy succeeds; copy tmp over file atomically-safe.
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
         }
+    }
+
+    private fun defaultAtomicMove(src: File, dst: File) {
+        Files.move(
+            src.toPath(),
+            dst.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE,
+        )
     }
 
     private fun parse(f: File): LibraryData? = runCatching {
@@ -266,16 +308,31 @@ class Library(dir: File) {
 
     // id sets so long song lists can check "liked?" / "downloaded?" cheaply
     val likedIds: StateFlow<Set<String>> =
-        _data.map { d -> d.liked.mapTo(HashSet()) { it.id } }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+        _data.map { it.liked }
+            .distinctUntilChanged()
+            .map { list -> list.mapTo(HashSet()) { it.id } }
+            .stateIn(scope, SharingStarted.Eagerly, emptySet())
     val downloadedIds: StateFlow<Set<String>> =
-        _data.map { d -> d.downloads.mapTo(HashSet()) { it.id } }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+        _data.map { it.downloads }
+            .distinctUntilChanged()
+            .map { list -> list.mapTo(HashSet()) { it.id } }
+            .stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    @Volatile
+    private var pendingUrgentSave: Boolean = false
 
     init {
         com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.setDeviceMap(_data.value.artistLanguageMap)
+        com.velvet.app.diagnostics.DiagnosticsLogger.verboseLoggingEnabled = _data.value.verboseLogging
+        scope.launch(Dispatchers.IO) {
+            store.syncBackupIfChanged()
+        }
         // one writer: rapid changes (EQ sliders, likes) collapse into a single write of the latest state
         scope.launch {
             for (signal in saveSignals) {
-                delay(SAVE_COALESCE_MS)
+                val coalesceMs = if (pendingUrgentSave) SAVE_COALESCE_MS else SAVE_COALESCE_NON_CRITICAL_MS
+                pendingUrgentSave = false
+                delay(coalesceMs)
                 writeWithRetry()
             }
         }
@@ -547,7 +604,7 @@ class Library(dir: File) {
 
     // ---------------------------------------------------------------- history & downloads
 
-    fun addRecent(song: Song) = update { d ->
+    fun addRecent(song: Song) = update(urgent = false) { d ->
         d.copy(recent = (listOf(song) + d.recent.filterNot { it.id == song.id }).take(MAX_RECENT))
     }
 
@@ -694,7 +751,7 @@ class Library(dir: File) {
 
     fun setSkipNearDuplicatesInShuffle(enabled: Boolean) = update { it.copy(skipNearDuplicatesInShuffle = enabled) }
 
-    fun recordListenEvent(event: ListenEvent) = update { current ->
+    fun recordListenEvent(event: ListenEvent) = update(urgent = false) { current ->
         val now = now()
         val retentionCutoff = now - (180L * 24 * 60 * 60 * 1000L) // 180 days
         val prunedEvents = (current.listenEvents.filter { it.startedAt >= retentionCutoff } + event)
@@ -733,6 +790,11 @@ class Library(dir: File) {
 
     fun setAutoBackup(enabled: Boolean) = update { it.copy(autoBackup = enabled) }
 
+    fun setVerboseLogging(enabled: Boolean) {
+        com.velvet.app.diagnostics.DiagnosticsLogger.verboseLoggingEnabled = enabled
+        update { it.copy(verboseLogging = enabled) }
+    }
+
     /** Merges a restored backup into the library (nothing already here is lost). */
     fun restore(incoming: LibraryData) = update { mergeLibraries(it, incoming) }
 
@@ -741,9 +803,10 @@ class Library(dir: File) {
 
     // ---------------------------------------------------------------- storage
 
-    private fun update(change: (LibraryData) -> LibraryData) {
+    private fun update(urgent: Boolean = true, change: (LibraryData) -> LibraryData) {
         val next = _data.updateAndGet(change)
         com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.setDeviceMap(next.artistLanguageMap)
+        if (urgent) pendingUrgentSave = true
         saveSignals.trySend(Unit)
     }
 
@@ -772,6 +835,7 @@ class Library(dir: File) {
         private const val MAX_RECENT = 100
         private const val MAX_SEARCHES = 15
         private const val SAVE_COALESCE_MS = 450L
+        private const val SAVE_COALESCE_NON_CRITICAL_MS = 5_000L
         private const val SAVE_ATTEMPTS = 3
     }
 }

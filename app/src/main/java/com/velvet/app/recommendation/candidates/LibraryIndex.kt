@@ -39,14 +39,37 @@ class LibraryIndex(
     private fun songSignature(song: Song): String =
         "${song.id}|${song.title}|${song.artist}|${song.isTopicRelease}|${song.isUploaderVerified}|${song.rawUploaderName.orEmpty()}"
 
-    private fun buildLibraryDigest(data: LibraryData): String = buildString {
-        append(data.liked.size).append(':')
-        append(data.liked.firstOrNull()?.id.orEmpty()).append(':')
-        append(data.liked.lastOrNull()?.id.orEmpty()).append('|')
-        append(data.recent.size).append(':')
-        append(data.recent.firstOrNull()?.id.orEmpty()).append('|')
-        append(data.playlists.size).append(':')
-        append(data.playlists.sumOf { it.songs.size })
+    private fun fnvHashStep(acc: Long, value: String?): Long {
+        var h = acc
+        if (value != null) {
+            for (i in 0 until value.length) {
+                h = (h xor value[i].code.toLong()) * 1099511628211L
+            }
+        }
+        return (h xor 0xFFL) * 1099511628211L
+    }
+
+    private fun hashSongList(acc: Long, songs: List<Song>): Long =
+        songs.fold(fnvHashStep(acc, songs.size.toString())) { h0, s ->
+            var h = fnvHashStep(h0, s.id)
+            h = fnvHashStep(h, s.title)
+            h = fnvHashStep(h, s.artist)
+            h = (h xor s.durationSec) * 1099511628211L
+            h = (h xor (if (s.isTopicRelease) 1L else 0L)) * 1099511628211L
+            h = (h xor (if (s.isUploaderVerified) 1L else 0L)) * 1099511628211L
+            fnvHashStep(h, s.rawUploaderName)
+        }
+
+    internal fun buildLibraryDigest(data: LibraryData): String {
+        var h = -3750763034362895579L // FNV-1a 64-bit offset basis
+        h = hashSongList(h, data.liked)
+        h = hashSongList(h, data.recent)
+        h = (h xor data.playlists.size.toLong()) * 1099511628211L
+        for (p in data.playlists) {
+            h = fnvHashStep(h, p.id)
+            h = hashSongList(h, p.songs)
+        }
+        return java.lang.Long.toHexString(h)
     }
 
     /**

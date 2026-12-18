@@ -81,9 +81,30 @@ class ExoSyncSerializer(
     private var running = false
     private var pendingTask: (() -> Unit)? = null
 
+    private var pendingJob: Job? = null
+
     fun submit(task: () -> Unit) {
-        val startLoop = synchronized(lock) {
+        synchronized(lock) {
+            pendingJob?.cancel()
+            pendingJob = null
             pendingTask = task
+        }
+        drainLoop()
+    }
+
+    fun submitCoalesced(delayMs: Long, task: () -> Unit) {
+        synchronized(lock) {
+            pendingJob?.cancel()
+            pendingTask = task
+            pendingJob = scope.launch(dispatchDispatcher) {
+                delay(delayMs)
+                drainLoop()
+            }
+        }
+    }
+
+    private fun drainLoop() {
+        val startLoop = synchronized(lock) {
             if (running) {
                 false
             } else {

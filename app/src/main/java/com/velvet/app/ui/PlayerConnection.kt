@@ -362,15 +362,14 @@ object PlayerConnection {
             featureRepository = featRepo,
             isPlaying = isPlaying,
         )
-        if (appContext != null || StreamResolver.resolveProviderForTest != null) {
+        // PlaybackService.onTimelineChanged owns StreamResolver.prefetchUpcoming in production;
+        // only prefetch here when running headless unit tests without a service/context.
+        if (appContext == null && StreamResolver.resolveProviderForTest != null) {
             val upcomingIds = (queueManager.userQueue + queueManager.upNext)
                 .take(StreamResolver.UPCOMING_PREFETCH_COUNT)
                 .map { it.song.id }
             if (upcomingIds.isNotEmpty()) {
-                val downloads = runCatching { VelvetApp.downloads }.getOrNull()
-                StreamResolver.prefetchUpcoming(upcomingIds) { id ->
-                    downloads?.fileFor(id) != null
-                }
+                StreamResolver.prefetchUpcoming(upcomingIds) { false }
             }
         }
         enrichActiveAndUpcomingArtworkIfNeeded()
@@ -476,11 +475,17 @@ object PlayerConnection {
         val parentArt = activeParentAlbumArt
         pendingExpectedExoSongId = queueManager.current?.id
         pendingExpectedExoUntilMs = monoNowMs() + 900L
-        exoSyncSerializer.submit {
-            val directPlayer = controller ?: PlaybackService.player
-            if (directPlayer != null) {
+        val directPlayer = controller ?: PlaybackService.player
+        val isQueueOnlyMutation = directPlayer != null &&
+            directPlayer.mediaItemCount > 0 &&
+            directPlayer.currentMediaItem?.mediaId == queueManager.current?.id &&
+            startPositionMs == 0L &&
+            playlistStart == null
+        val syncBlock: () -> Unit = {
+            val targetPlayer = controller ?: PlaybackService.player
+            if (targetPlayer != null) {
                 QueueExoAdapter.syncToExoPlayer(
-                    player = directPlayer,
+                    player = targetPlayer,
                     state = queueManager.state,
                     playlistStart = playlistStart,
                     isRadio = isRadio,
@@ -501,6 +506,11 @@ object PlayerConnection {
                     )
                 }
             }
+        }
+        if (isQueueOnlyMutation) {
+            exoSyncSerializer.submitCoalesced(150L, syncBlock)
+        } else {
+            exoSyncSerializer.submit(syncBlock)
         }
     }
 

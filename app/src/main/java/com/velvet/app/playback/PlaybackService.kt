@@ -639,6 +639,17 @@ class PlaybackService : MediaSessionService() {
             private set
 
         private var sharedCache: SimpleCache? = null
+        private val cacheExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "velvet-cache-init").apply { isDaemon = true }
+        }
+
+        internal fun warmUpCacheAsync(context: Context) {
+            if (sharedCache != null) return
+            val appCtx = context.applicationContext
+            cacheExecutor.execute {
+                runCatching { cache(appCtx) }
+            }
+        }
 
         // SimpleCache allows one instance per folder per process, and the service can be recreated
         @Synchronized

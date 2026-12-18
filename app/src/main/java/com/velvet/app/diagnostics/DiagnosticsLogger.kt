@@ -21,6 +21,19 @@ object DiagnosticsLogger {
     const val MAX_CAPACITY = 500
     const val MAX_FILE_BYTES = 256 * 1024L
 
+    @Volatile
+    var verboseLoggingEnabled: Boolean = false
+
+    private val VERBOSE_INFO_TAGS = setOf(
+        "PERF-DEBUG",
+        "SWIPE",
+        "StreamPrefetch",
+        "Autoplay",
+        "Runway",
+        "HOME_FEED",
+        "HOME_CHART",
+    )
+
     private val lock = Any()
     private val diskLock = Any()
     private val ringBuffer = ArrayDeque<LogEntry>(MAX_CAPACITY)
@@ -37,6 +50,8 @@ object DiagnosticsLogger {
     private val videoIdPathRegex = Regex("""/([a-zA-Z0-9_-]{11})(?:/|\?|$)""")
 
     private var logDir: File? = null
+    @Volatile
+    private var lastFlowEmitMs: Long = 0L
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     private val writerExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "velvet-diag-writer").apply { isDaemon = true }
@@ -75,25 +90,43 @@ object DiagnosticsLogger {
     }
 
     fun log(level: LogLevel, tag: String, message: String) {
+        if (level == LogLevel.INFO && !verboseLoggingEnabled && tag in VERBOSE_INFO_TAGS) {
+            return
+        }
         val sanitized = redact(message)
+        val now = System.currentTimeMillis()
         val entry = LogEntry(
-            timestamp = System.currentTimeMillis(),
+            timestamp = now,
             level = level,
             tag = tag,
             message = sanitized
         )
 
-        val entriesSnapshot: List<LogEntry>
+        val entriesSnapshot: List<LogEntry>?
         val activeLogDir: File?
         synchronized(lock) {
             if (ringBuffer.size >= MAX_CAPACITY) {
                 ringBuffer.removeFirst()
             }
             ringBuffer.addLast(entry)
-            entriesSnapshot = ringBuffer.toList()
             activeLogDir = logDir
+            // In production (activeLogDir != null), only snapshot & emit StateFlow when Developer UI is subscribed
+            // and throttled to 2/sec. In unit tests (activeLogDir == null), always update immediately.
+            val shouldEmitFlow = if (activeLogDir == null) {
+                true
+            } else {
+                _entries.subscriptionCount.value > 0 && (now - lastFlowEmitMs >= 500L)
+            }
+            entriesSnapshot = if (shouldEmitFlow) {
+                lastFlowEmitMs = now
+                ringBuffer.toList()
+            } else {
+                null
+            }
         }
-        _entries.value = entriesSnapshot
+        if (entriesSnapshot != null) {
+            _entries.value = entriesSnapshot
+        }
         if (activeLogDir != null) {
             writerExecutor.execute {
                 synchronized(diskLock) {
