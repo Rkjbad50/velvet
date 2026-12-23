@@ -36,7 +36,7 @@ object SettingsToggleColors {
         if (isLight(surface)) {
             SwitchColors(
                 checkedTrack = accent,
-                checkedThumb = Color.White,
+                checkedThumb = onAccent,
                 checkedBorder = Color.Transparent,
                 uncheckedTrack = lightUncheckedTrack,
                 uncheckedBorder = lightUncheckedBorder,

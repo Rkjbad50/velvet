@@ -52,6 +52,7 @@ object DiagnosticsLogger {
     private val videoIdQueryRegex = Regex("""[?&](?:v|docid|id)=([a-zA-Z0-9_-]{11})""")
     private val videoIdPathRegex = Regex("""/([a-zA-Z0-9_-]{11})(?:/|\?|$)""")
 
+    @Volatile
     private var logDir: File? = null
     @Volatile
     private var lastFlowEmitMs: Long = 0L
@@ -179,10 +180,19 @@ object DiagnosticsLogger {
         }
     }
 
+    fun flush() {
+        synchronized(diskLock) {
+            flushPendingDiskLocked()
+        }
+    }
+
     fun clear() {
+        pendingDiskEntries.clear()
         synchronized(lock) {
             ringBuffer.clear()
             _entries.value = emptyList()
+        }
+        synchronized(diskLock) {
             logDir?.let { dir ->
                 runCatching { File(dir, "diagnostics.log").delete() }
                 runCatching { File(dir, "diagnostics.log.1").delete() }
@@ -292,15 +302,17 @@ object DiagnosticsLogger {
     }
 
     fun redactUrl(urlString: String): String {
-        val uri = runCatching { URI(urlString) }.getOrNull() ?: return urlString
-        val host = uri.host ?: return urlString
-
-        val isSigned = host.contains("googlevideo.com") ||
+        val isSignedHint = urlString.contains("googlevideo.com", ignoreCase = true) ||
             urlString.contains("expire=") ||
             urlString.contains("signature=") ||
             urlString.contains("sig=")
+        val uri = runCatching { URI(urlString) }.getOrNull()
+        val host = uri?.host
+        if (uri == null || host == null) {
+            return if (isSignedHint) "[UNPARSEABLE_SIGNED_URL_REDACTED]" else urlString
+        }
 
-        if (isSigned) {
+        if (isSignedHint) {
             val videoId = videoIdQueryRegex.find(urlString)?.groupValues?.get(1)
                 ?: videoIdPathRegex.find(urlString)?.groupValues?.get(1)
             val path = uri.path?.take(15) ?: ""

@@ -26,10 +26,14 @@ import com.velvet.app.data.charts.ChartCountries
 @Serializable
 data class BackupFile(
     val app: String = "VELVET",
-    val backupVersion: Int = 1,
+    val backupVersion: Int = CURRENT_BACKUP_VERSION,
     val exportedAt: Long = 0,
     val library: LibraryData = LibraryData(),
-)
+) {
+    companion object {
+        const val CURRENT_BACKUP_VERSION = 1
+    }
+}
 
 /** Turns a library into backup JSON and back. Pure Kotlin, so it is unit-tested. */
 object BackupCodec {
@@ -46,6 +50,9 @@ object BackupCodec {
         val file = runCatching { json.decodeFromString(BackupFile.serializer(), text) }
             .getOrElse { throw IOException("This isn't a VELVET backup file") }
         if (file.app != "VELVET") throw IOException("This isn't a VELVET backup file")
+        if (file.backupVersion > BackupFile.CURRENT_BACKUP_VERSION) {
+            throw IOException("Backup version ${file.backupVersion} is newer than this app supports")
+        }
         return file.library
     }
 }

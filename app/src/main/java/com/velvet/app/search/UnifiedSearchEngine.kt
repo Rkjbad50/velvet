@@ -463,7 +463,7 @@ class UnifiedSearchEngine(
 
     private fun dedupe(entities: List<SearchEntity>): List<SearchEntity> = entities
         .groupBy { it.key }
-        .mapNotNull { (_, group) -> group.maxWithOrNull(compareBy<SearchEntity> { it.score }.thenBy { sourceRank(it.source) }) }
+        .mapNotNull { (_, group) -> group.maxWithOrNull(compareBy<SearchEntity> { sourceRank(it.source) }.thenBy { it.score }) }
         .toList()
 
     private fun sourceRank(source: SearchSource): Int = when (source) {

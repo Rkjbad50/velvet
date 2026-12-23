@@ -23,8 +23,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Unit Tests & Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run Unit Tests & Lint
+        run: gradle testDebugUnitTest lintDebug --stacktrace
+
   build:
-    name: Build & Verify (CI)
+    name: Build Signed Release APK
+    needs: verify
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,10 +67,37 @@ jobs:
           BUILD_NUMBER=${{ github.run_number }}
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
 
-      - name: Run Unit Tests & Build release APK
-        run: gradle testReleaseUnitTest assembleRelease --stacktrace
+      - name: Decode release keystore (if configured)
+        id: keystore
+        env:
+          VELVET_KEYSTORE_B64: ${{ secrets.VELVET_KEYSTORE_B64 }}
+        run: |
+          if [[ -n "$VELVET_KEYSTORE_B64" ]]; then
+            echo "$VELVET_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/velvet.jks"
+            echo "VELVET_KEYSTORE=$RUNNER_TEMP/velvet.jks" >> "$GITHUB_ENV"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed release APK
+        if: steps.keystore.outputs.available == 'true'
+        env:
+          VELVET_KEYSTORE_PASSWORD: ${{ secrets.VELVET_KEYSTORE_PASSWORD }}
+          VELVET_KEY_ALIAS: ${{ secrets.VELVET_KEY_ALIAS }}
+          VELVET_KEY_PASSWORD: ${{ secrets.VELVET_KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease --stacktrace
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          CERT=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep "certificate DN" || true)
+          echo "$CERT"
+          if echo "$CERT" | grep -qi "Android Debug"; then
+            echo "::error::Release APK is signed with the debug key."
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
+        if: steps.keystore.outputs.available == 'true'
         with:
           name: velvet-apk
           path: app/build/outputs/apk/release/*.apk

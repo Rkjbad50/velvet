@@ -385,6 +385,7 @@ class B3CoverArtResolutionTest {
 
         // Re-insert real key, flush, and reload from disk to simulate cold restart -> cache hit in 0ms
         CoverArtCache.put("DkE-T4AICdw", url, isSquareArtwork = true, persist = true)
+        CoverArtCache.flush()
         CoverArtCache.clearForTest(deleteFile = false)
         CoverArtCache.attachDirectory(tempDir)
         assertEquals(url, CoverArtCache.get("DkE-T4AICdw"))

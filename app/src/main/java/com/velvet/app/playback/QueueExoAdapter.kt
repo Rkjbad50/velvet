@@ -77,6 +77,7 @@ object QueueExoAdapter {
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
             player.setMediaItems(allItems, 0, pos)
+            syncPlaybackModes(player, state)
             player.prepare()
             if (autoPlay) {
                 player.play()
@@ -97,6 +98,7 @@ object QueueExoAdapter {
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
             player.setMediaItems(allItems, 0, pos)
+            syncPlaybackModes(player, state)
             player.prepare()
             if (autoPlay) {
                 player.play()
@@ -130,10 +132,15 @@ object QueueExoAdapter {
                     },
                 )
             }
-        } else if (targetUpcoming.isNotEmpty()) {
+        }
+        if (targetUpcoming.isNotEmpty()) {
             refreshUpcomingMetadata(player, targetUpcoming.map { it.song }, fallbackAlbumArt)
         }
 
+        syncPlaybackModes(player, state)
+    }
+
+    private fun syncPlaybackModes(player: Player, state: QueueState) {
         // Sync repeatMode to ExoPlayer
         val targetExoRepeat = when (state.repeatMode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF

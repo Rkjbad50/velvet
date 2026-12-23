@@ -146,6 +146,10 @@ object YouTubeMusicInnertube {
         val client = fastHttpClient() ?: return null
 
         val bodyText = JsonWriter.string().`object`(payload).done()
+        val clientHl = payload.getObject("context")
+            ?.getObject("client")
+            ?.getString("hl")
+            ?.takeIf { it.isNotBlank() }
         val req = Request.Builder()
             .url(url)
             .post(bodyText.toRequestBody(JSON_MEDIA))
@@ -154,7 +158,7 @@ object YouTubeMusicInnertube {
             .header("Referer", "$YTM_ORIGIN/")
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
-            .header("Accept-Language", Locale.getDefault().toLanguageTag())
+            .header("Accept-Language", clientHl ?: Locale.getDefault().toLanguageTag())
             .build()
 
         return runCatching {
@@ -785,7 +789,12 @@ object YouTubeMusicInnertube {
             val isDrc = f.getBoolean("isDrc", false) || url.contains("drc%3D1") || url.contains("drc=1")
             out.add(
                 FallbackAudioCandidate(
-                    url = if (cpn.isNotBlank()) "$url&cpn=$cpn" else url,
+                    url = if (cpn.isNotBlank()) {
+                        val sep = if (url.contains('?')) '&' else '?'
+                        "$url${sep}cpn=$cpn"
+                    } else {
+                        url
+                    },
                     kbps = bitrate / 1000,
                     opus = mime.contains("opus", ignoreCase = true),
                     m4a = mime.startsWith("audio/mp4", ignoreCase = true),
@@ -1566,9 +1575,16 @@ object YouTubeMusicInnertube {
     internal fun parsePlayCountText(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
         val match = PLAY_COUNT_REGEX.find(raw.trim()) ?: return 0L
-        val numText = match.groupValues[1].replace(",", "")
+        val rawNum = match.groupValues[1]
+        val suffix = match.groupValues[2].uppercase(Locale.ROOT)
+        val numText = if (suffix.isNotEmpty() && rawNum.contains(',') && !rawNum.contains('.')) {
+            // European decimal comma with magnitude suffix (e.g. "1,2M views")
+            rawNum.replace(',', '.')
+        } else {
+            rawNum.replace(",", "")
+        }
         val base = numText.toDoubleOrNull() ?: return 0L
-        val mult = when (match.groupValues[2].uppercase(Locale.ROOT)) {
+        val mult = when (suffix) {
             "K" -> 1_000.0
             "M" -> 1_000_000.0
             "B" -> 1_000_000_000.0

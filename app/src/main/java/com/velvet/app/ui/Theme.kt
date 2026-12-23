@@ -129,7 +129,7 @@ internal data class VelvetColors(
     val glassBorder: Color,
 ) {
     val accent = accentText
-    val onAccent: Color get() = readableOnAccent(accent)
+    val onAccent: Color = readableOnAccent(accent)
 }
 
 /** Warm creamy linen and soft ivory palette for Light Mode (no stark #FFFFFF). */
@@ -266,38 +266,13 @@ private fun VelvetColors.colorScheme(dark: Boolean) =
         error = danger,
     )
 
-@OptIn(ExperimentalTextApi::class)
-private fun variableFont(resource: Int, weight: FontWeight) =
-    Font(resource, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
-
-internal val EditorialSerif = FontFamily(
-    variableFont(R.font.source_serif_4, FontWeight.Light),
-    variableFont(R.font.source_serif_4, FontWeight.Normal),
-    variableFont(R.font.source_serif_4, FontWeight.Bold),
-)
-
 internal val SacrificeFont = FontFamily(
     Font(R.font.sacrifice, FontWeight.Bold),
     Font(R.font.sacrifice, FontWeight.Normal),
 )
 
-private val SpaceGrotesk = FontFamily(
-    variableFont(R.font.space_grotesk, FontWeight.Light),
-    variableFont(R.font.space_grotesk, FontWeight.Normal),
-    variableFont(R.font.space_grotesk, FontWeight.Bold),
-)
-
-private val CoolJazz = FontFamily(Font(R.font.cool_jazz))
-private val ChocoCooky = FontFamily(Font(R.font.choco_cooky))
-private val Rosemary = FontFamily(Font(R.font.rosemary))
-
 fun getFontFamily(fontName: String): FontFamily = when (fontName.uppercase()) {
-    "SOURCE_SERIF" -> EditorialSerif
-    "SPACE_GROTESK" -> SpaceGrotesk
     "MONOSPACE" -> FontFamily.Monospace
-    "COOL_JAZZ" -> CoolJazz
-    "CHOCO_COOKY" -> ChocoCooky
-    "ROSEMARY" -> Rosemary
     else -> FontFamily.Default
 }
 

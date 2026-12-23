@@ -197,17 +197,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateDialogInfo by remember { mutableStateOf<UpdateInfo?>(null) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var downloadStatusText by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<ConfirmRequest?>(null) }
     HistoryDialog(confirm) { confirm = null }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        AppUpdater.checkInstallResult(context) { message ->
-            showToast(message, Toast.LENGTH_LONG)
-        }
-    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -243,7 +234,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
+            .background(velvetColors.background)
             .verticalScroll(scrollState),
     ) {
         SettingsHeading("Settings", onBack)
@@ -251,7 +242,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         SettingsGroup("Appearance & Theme", showTopDivider = false) {
             ToggleRow(
                 title = "Dark theme",
-                subtitle = if (data.isDarkTheme) "Pitch black surface" else "Icy pearl frosted light",
+                subtitle = if (data.isDarkTheme) "Material 3 Expressive dark" else "Material 3 Expressive light",
                 checked = data.isDarkTheme,
                 icon = Icons.Default.Star,
                 onChange = library::setDarkTheme,
@@ -594,11 +585,9 @@ fun SettingsScreen(onBack: () -> Unit) {
         val info = updateDialogInfo!!
         VelvetAlertDialog(
             onDismissRequest = {
-                if (!isDownloading) {
-                    showUpdateDialog = false
-                }
+                showUpdateDialog = false
             },
-            canDismiss = !isDownloading,
+            canDismiss = true,
             title = {
                 Text(
                     text = if (info.hasAppUpdate) "Update Available" else "App is Up to Date",
@@ -668,7 +657,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             color = velvetColors.raised,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(130.dp)
+                                .heightIn(min = 80.dp, max = 180.dp)
                         ) {
                             Text(
                                 text = info.releaseNotes,
@@ -681,86 +670,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                         }
                     }
 
-                    if (isDownloading) {
-                        Spacer(Modifier.height(16.dp))
-                        LinearProgressIndicator(
-                            progress = { downloadProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = velvetColors.accent,
-                            trackColor = velvetColors.track,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = downloadStatusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = velvetColors.accentText,
-                        )
-                    }
                 }
             },
             confirmButton = { dialog ->
                 if (info.hasAppUpdate) {
                     FilledTonalButton(
-                        enabled = !isDownloading,
                         onClick = {
-                            if (!info.downloadUrl.endsWith(".apk", ignoreCase = true)) {
-                                dialog.dismissThen {
-                                    openReleases(context, info.downloadUrl)
-                                    showUpdateDialog = false
-                                }
-                                return@FilledTonalButton
-                            }
-                            isDownloading = true
-                            downloadProgress = 0f
-                            downloadStatusText = "Connecting..."
-                            scope.launch(Dispatchers.IO) {
-                                val apkFile = AppUpdater.getUpdateFile(context)
-                                try {
-                                    AppUpdater.downloadApk(
-                                        http = VelvetApp.http,
-                                        downloadUrl = info.downloadUrl,
-                                        destinationFile = apkFile,
-                                    ) { downloaded, total ->
-                                        if (total > 0) {
-                                            downloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                            val mbDown = downloaded / (1024 * 1024f)
-                                            val mbTot = total / (1024 * 1024f)
-                                            downloadStatusText = "Downloading: %.1f MB / %.1f MB (%.0f%%)".format(mbDown, mbTot, downloadProgress * 100)
-                                        } else {
-                                            val mbDown = downloaded / (1024 * 1024f)
-                                            downloadStatusText = "Downloading: %.1f MB".format(mbDown)
-                                        }
-                                    }
-                                    downloadStatusText = "Verifying SHA-256..."
-                                    AppUpdater.verifySha256(apkFile, info.expectedSha256)
-
-                                    downloadStatusText = "Verifying signing certificate..."
-                                    AppUpdater.verifySigningCertificate(context, apkFile)
-
-                                    withContext(Dispatchers.Main) {
-                                        downloadStatusText = "Installing..."
-                                        when (val result = AppUpdater.installApk(context, apkFile, info.latestVersionCode)) {
-                                            is UpdateInstallResult.PromptLaunched -> {
-                                                showToast("Installing update...", Toast.LENGTH_SHORT)
-                                                dialog.dismissThen { showUpdateDialog = false }
-                                            }
-                                            is UpdateInstallResult.PermissionRequired -> {
-                                                showToast("Please allow Velvet to install unknown apps, then tap Install again", Toast.LENGTH_LONG)
-                                            }
-                                            is UpdateInstallResult.Failure -> {
-                                                showToast("Install error: ${result.reason}", Toast.LENGTH_LONG)
-                                            }
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    withContext(Dispatchers.Main) {
-                                        showToast(e.message ?: "Update failed", Toast.LENGTH_LONG)
-                                    }
-                                } finally {
-                                    withContext(Dispatchers.Main) {
-                                        isDownloading = false
-                                    }
-                                }
+                            dialog.dismissThen {
+                                val targetUrl = BuildConfig.RELEASES_URL.ifBlank { UPSTREAM_RELEASES_URL }
+                                openReleases(context, targetUrl)
+                                showUpdateDialog = false
                             }
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
@@ -768,7 +687,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             contentColor = velvetColors.onAccent,
                         ),
                     ) {
-                        Text(if (isDownloading) "Downloading..." else "Download & Install")
+                        Text("Download on GitHub")
                     }
                 } else {
                     TextButton(onClick = { dialog.dismissThen { showUpdateDialog = false } }) {
@@ -779,7 +698,6 @@ fun SettingsScreen(onBack: () -> Unit) {
             dismissButton = { dialog ->
                 if (info.hasAppUpdate) {
                     TextButton(
-                        enabled = !isDownloading,
                         onClick = { dialog.dismissThen { showUpdateDialog = false } }
                     ) {
                         Text("Later", color = velvetColors.muted)
@@ -799,8 +717,6 @@ private fun openReleases(context: android.content.Context, url: String) {
 }
 
 private fun countLabel(n: Int, one: String, many: String): String = "$n ${if (n == 1) one else many}"
-
-private val SettingsGroupShape = RoundedCornerShape(20.dp)
 
 @Composable
 private fun SettingsIconBadge(icon: ImageVector) {
@@ -1083,7 +999,7 @@ fun ListeningLanguagesScreen(onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
+            .background(velvetColors.background)
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp),
     ) {
@@ -1144,7 +1060,7 @@ fun ChartRegionScreen(onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
+            .background(velvetColors.background)
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp),
     ) {

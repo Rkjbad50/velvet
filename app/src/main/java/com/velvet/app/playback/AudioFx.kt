@@ -43,16 +43,19 @@ object AudioFx {
     val presets = listOf("Flat", "Bass boost", "Vocal", "Treble", "Rock", "Pop", "Acoustic")
 
     private var attachedSessionId: Int = 0
+    private var effectsAttemptedForSessionId: Int = 0
 
     @Synchronized
     fun attach(sessionId: Int, initialSettings: EqSettings = current) {
         releaseEffectsOnly()
         attachedSessionId = sessionId
+        effectsAttemptedForSessionId = 0
         current = initialSettings
         if (sessionId <= 0) return
         // Only attach Android AudioEffects when EQ or ULT Bass is actually enabled so
         // normal playback keeps hardware deep-buffer / audio offload active (zero Camera/OS jitter).
         if (initialSettings.enabled || initialSettings.ultra) {
+            effectsAttemptedForSessionId = sessionId
             instantiateEffectsLocked(sessionId)
             apply(current)
         }
@@ -99,6 +102,7 @@ object AudioFx {
     @Synchronized
     fun release() {
         attachedSessionId = 0
+        effectsAttemptedForSessionId = 0
         releaseEffectsOnly()
     }
 
@@ -133,10 +137,13 @@ object AudioFx {
         val wantsEffects = settings.enabled || settings.ultra
         if (!wantsEffects) {
             // Release native AudioEffects when disabled so Android AudioFlinger stays on deep-buffer / offload
+            effectsAttemptedForSessionId = 0
             releaseEffectsOnly()
             return
         }
-        if (eq == null && attachedSessionId > 0) {
+        // Only attempt instantiation once per audio session so unsupported devices don't leak handles
+        if (attachedSessionId > 0 && effectsAttemptedForSessionId != attachedSessionId) {
+            effectsAttemptedForSessionId = attachedSessionId
             instantiateEffectsLocked(attachedSessionId)
         }
         val info = _bands.value ?: eq?.let(::extractBandInfo)?.also { _bands.value = it }

@@ -412,14 +412,12 @@ object CoverArtResolver {
             ensureActive()
             var anyChanged = false
             val upgradedSongs = mutableListOf<Song>()
-            val batchToCache = mutableListOf<Pair<String, String>>()
+            val batchToCache = mutableListOf<Triple<String, String, Boolean>>()
             for ((idx, finalThumb) in resolvedBatch) {
                 val prev = working[idx]
                 if (!finalThumb.isNullOrBlank()) {
                     val isSquare = prev.hasSquareArtwork || isSquareHostedThumb(finalThumb)
-                    if (CoverArtCache.put(prev.id, finalThumb, isSquareArtwork = isSquare, persist = false)) {
-                        batchToCache += prev.id to finalThumb
-                    }
+                    batchToCache += Triple(prev.id, finalThumb, isSquare)
                     if (finalThumb != prev.thumb) {
                         val updated = prev.copy(thumb = finalThumb, hasSquareArtwork = isSquare)
                         working[idx] = updated
@@ -429,7 +427,7 @@ object CoverArtResolver {
                 }
             }
             if (batchToCache.isNotEmpty()) {
-                CoverArtCache.putBatch(batchToCache)
+                CoverArtCache.putBatchWithSquare(batchToCache)
             }
             if (anyChanged) {
                 onSongsUpdated(working.toList())

@@ -1453,15 +1453,40 @@ private fun PlayingEqualizerBars(color: Color) {
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        listOf(bar1, bar2, bar3).forEach { fraction ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight(fraction)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(color),
-            )
-        }
+        val bottomOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = bar1
+                    transformOrigin = bottomOrigin
+                }
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(color),
+        )
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = bar2
+                    transformOrigin = bottomOrigin
+                }
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(color),
+        )
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = bar3
+                    transformOrigin = bottomOrigin
+                }
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(color),
+        )
     }
 }
 

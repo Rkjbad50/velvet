@@ -133,7 +133,7 @@ object DiagnosticRunner {
         val report = DiagnosticReport(
             results = checkResults,
             verdict = verdict,
-            resolvedUrl = resolvedStream?.url,
+            resolvedUrl = resolvedStream?.url?.let(DiagnosticsLogger::redactUrl),
         )
 
         _state.value = State(

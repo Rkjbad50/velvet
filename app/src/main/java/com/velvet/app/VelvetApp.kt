@@ -92,8 +92,21 @@ class VelvetApp : Application(), ImageLoaderFactory {
     fun saveCoPlayGraph() {
         runCatching {
             val tmp = java.io.File(filesDir, "co_play_graph.json.tmp")
-            tmp.writeText(coPlayGraphJson.encodeToString(coPlayGraphSerializer, coPlayGraph.export()))
-            if (!tmp.renameTo(graphFile)) {
+            val bytes = coPlayGraphJson.encodeToString(coPlayGraphSerializer, coPlayGraph.export())
+                .toByteArray(Charsets.UTF_8)
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    graphFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
                 tmp.copyTo(graphFile, overwrite = true)
                 tmp.delete()
             }
@@ -390,19 +403,18 @@ class VelvetApp : Application(), ImageLoaderFactory {
         runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             if (cm != null) {
-                var lostSinceLastAvailable = false
+                val lostSinceLastAvailable = java.util.concurrent.atomic.AtomicBoolean(false)
                 val mainHandler = Handler(Looper.getMainLooper())
                 val req = NetworkRequest.Builder()
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .build()
                 cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
                     override fun onLost(network: Network) {
-                        lostSinceLastAvailable = true
+                        lostSinceLastAvailable.set(true)
                     }
 
                     override fun onAvailable(network: Network) {
-                        if (lostSinceLastAvailable) {
-                            lostSinceLastAvailable = false
+                        if (lostSinceLastAvailable.compareAndSet(true, false)) {
                             mainHandler.post {
                                 com.velvet.app.ui.PlayerConnection.onNetworkRegained()
                             }

@@ -27,7 +27,11 @@ val gitCommit = runCatching {
         commandLine("git", "rev-parse", "--short", "HEAD")
     }.standardOutput.asText.get().trim()
 }.getOrNull()?.takeIf { it.isNotBlank() } ?: "f897992"
-val buildTime = Instant.now().toString()
+val buildTime = runCatching {
+    providers.exec {
+        commandLine("git", "show", "-s", "--format=%cI", "HEAD")
+    }.standardOutput.asText.get().trim()
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "reproducible"
 
 // CI passes the build number so every build installs as an update over the previous one.
 val buildNumber = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 230
@@ -68,23 +72,28 @@ android {
             keystorePropsFile.inputStream().use { load(it) }
         }
     }
-    val hasLocalKeystoreConfig = localKeystore.exists() &&
-        (keystoreProps.getProperty("storePassword") != null || System.getenv("VELVET_KEYSTORE_PASSWORD") != null)
+    val resolvedStoreFile = when {
+        localKeystore.exists() -> localKeystore
+        !keystorePath.isNullOrBlank() && file(keystorePath).exists() -> file(keystorePath)
+        else -> null
+    }
+    val resolvedStorePassword = (System.getenv("VELVET_KEYSTORE_PASSWORD")
+        ?: keystoreProps.getProperty("storePassword"))?.takeIf { it.isNotBlank() }
+    val resolvedKeyAlias = (System.getenv("VELVET_KEY_ALIAS")
+        ?: keystoreProps.getProperty("keyAlias"))?.takeIf { it.isNotBlank() }
+    val resolvedKeyPassword = (System.getenv("VELVET_KEY_PASSWORD")
+        ?: keystoreProps.getProperty("keyPassword"))?.takeIf { it.isNotBlank() }
+    val releaseKeystoreReady = resolvedStoreFile != null &&
+        resolvedStorePassword != null &&
+        resolvedKeyAlias != null &&
+        resolvedKeyPassword != null
     signingConfigs {
         create("release") {
-            if (hasLocalKeystoreConfig) {
-                storeFile = localKeystore
-                storePassword = System.getenv("VELVET_KEYSTORE_PASSWORD")
-                    ?: keystoreProps.getProperty("storePassword")
-                keyAlias = System.getenv("VELVET_KEY_ALIAS")
-                    ?: keystoreProps.getProperty("keyAlias")
-                keyPassword = System.getenv("VELVET_KEY_PASSWORD")
-                    ?: keystoreProps.getProperty("keyPassword")
-            } else if (keystorePath != null) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("VELVET_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("VELVET_KEY_ALIAS")
-                keyPassword = System.getenv("VELVET_KEY_PASSWORD")
+            if (releaseKeystoreReady) {
+                storeFile = resolvedStoreFile
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
             }
         }
     }
@@ -96,7 +105,6 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Never fall back to debug signing on release builds (Play Protect flags debug-signed release APKs).
-            val releaseKeystoreReady = hasLocalKeystoreConfig || keystorePath != null
             signingConfig = if (releaseKeystoreReady) signingConfigs.getByName("release") else null
         }
     }
@@ -179,27 +187,22 @@ dependencies {
 }
 
 /**
- * Refuse to build a release APK/bundle without a real release keystore so Play Protect never
- * receives a debug-signed release build silently.
+ * Refuse to build a release APK/bundle without a real, complete release keystore so Play Protect
+ * never receives a debug-signed release build silently.
  */
-val releaseKeystoreReadyForTasks = run {
-    val localKeystore = rootProject.file("keystore/velvet.jks")
-    val props = rootProject.file("keystore.properties")
-    val envPath = System.getenv("VELVET_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::file)
-    val hasLocal = localKeystore.exists() &&
-        (props.exists() || System.getenv("VELVET_KEYSTORE_PASSWORD") != null)
-    val hasEnv = envPath?.exists() == true && System.getenv("VELVET_KEYSTORE_PASSWORD") != null
-    hasLocal || hasEnv
-}
-
 gradle.taskGraph.whenReady {
     val wantsReleaseArtifact = allTasks.any { task ->
         (task.name == "assembleRelease" || task.name == "bundleRelease") && task.project == project
     }
-    if (wantsReleaseArtifact && !releaseKeystoreReadyForTasks) {
+    val releaseSigning = android.signingConfigs.findByName("release")
+    val ready = releaseSigning?.storeFile?.exists() == true &&
+        !releaseSigning.storePassword.isNullOrBlank() &&
+        !releaseSigning.keyAlias.isNullOrBlank() &&
+        !releaseSigning.keyPassword.isNullOrBlank()
+    if (wantsReleaseArtifact && !ready) {
         throw GradleException(
             """
-            Release keystore missing — refusing to build a release APK.
+            Release keystore missing or incomplete — refusing to build a release APK.
             Needed: keystore/velvet.jks and keystore.properties (storePassword, keyAlias, keyPassword)
             or env VELVET_KEYSTORE / VELVET_KEYSTORE_PASSWORD / VELVET_KEY_ALIAS / VELVET_KEY_PASSWORD.
             Signing a release with the debug key makes Play Protect block the APK.

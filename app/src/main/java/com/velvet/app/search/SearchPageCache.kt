@@ -9,21 +9,31 @@ package com.velvet.app.search
  */
 class SearchPageCache<T>(
     private val maxEntries: Int = 80,
+    private val ttlMs: Long = 10L * 60L * 1_000L,
 ) {
     private data class Key(val query: String, val token: String?)
+    private data class CachedPage<T>(val page: List<T>, val storedAtMs: Long)
 
-    private val entries = object : LinkedHashMap<Key, List<T>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, List<T>>): Boolean =
+    private val entries = object : LinkedHashMap<Key, CachedPage<T>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, CachedPage<T>>): Boolean =
             size > maxEntries
     }
 
     @Synchronized
-    fun get(query: String, token: String?): List<T>? = entries[Key(normalize(query), token)]
+    fun get(query: String, token: String?): List<T>? {
+        val key = Key(normalize(query), token)
+        val cached = entries[key] ?: return null
+        if (System.currentTimeMillis() - cached.storedAtMs > ttlMs) {
+            entries.remove(key)
+            return null
+        }
+        return cached.page
+    }
 
     @Synchronized
     fun put(query: String, token: String?, page: List<T>) {
         if (page.isEmpty()) return
-        entries[Key(normalize(query), token)] = page
+        entries[Key(normalize(query), token)] = CachedPage(page, System.currentTimeMillis())
     }
 
     @Synchronized

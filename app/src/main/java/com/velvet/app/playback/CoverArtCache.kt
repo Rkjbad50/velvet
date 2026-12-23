@@ -122,12 +122,18 @@ object CoverArtCache {
         )
     }
 
-    fun putBatch(entries: List<Pair<String, String>>, nowMs: Long = System.currentTimeMillis()): Int {
+    fun putBatch(entries: List<Pair<String, String>>, nowMs: Long = System.currentTimeMillis()): Int =
+        putBatchWithSquare(entries.map { (vid, url) -> Triple(vid, url, false) }, nowMs)
+
+    fun putBatchWithSquare(
+        entries: List<Triple<String, String, Boolean>>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int {
         if (entries.isEmpty()) return 0
         var count = 0
         synchronized(lock) {
-            for ((vid, url) in entries) {
-                if (put(vid, url, nowMs = nowMs, persist = false)) {
+            for ((vid, url, isSquare) in entries) {
+                if (put(vid, url, isSquareArtwork = isSquare, nowMs = nowMs, persist = false)) {
                     count++
                 }
             }

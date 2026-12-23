@@ -42,7 +42,7 @@ object SearchIndex {
     )
 
     private val ROMAN_ALIASES = listOf(
-        "श्री" to "shree", "श्री" to "shri", "हनुमान" to "hanuman", "चालीसा" to "chalisa",
+        "श्री" to "shree", "हनुमान" to "hanuman", "चालीसा" to "chalisa",
         "भजन" to "bhajan", "आरती" to "aarti", "मंत्र" to "mantra", "गीत" to "geet",
         "सोंग" to "song", "सॉन्ग" to "song", "सॉंग" to "song", "सांग" to "song", "प्रेम" to "prem", "रात" to "raat",
         "दिल" to "dil", "इश्क" to "ishq", "प्यार" to "pyaar", "महादेव" to "mahadev",

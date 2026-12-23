@@ -317,19 +317,26 @@ class Phase0RunwayAndStuckStateReproTest {
         val logDir = java.io.File(rootDir, "diagnostics")
         val crashDir = java.io.File(rootDir, "crash")
 
-        DiagnosticsLogger.attachLogDirectory(logDir)
-        for (i in 1..250) {
-            DiagnosticsLogger.i("Autoplay", "Event $i url=https://rr1.googlevideo.com/videoplayback?expire=999&signature=SECRET$i&id=dQw4w9WgXcQ")
-        }
-        val tail200 = DiagnosticsLogger.tailFormatted(200)
-        assertEquals(200, tail200.size)
-        assertTrue(tail200.last().contains("Event 250"))
-        assertFalse(tail200.any { it.contains("SECRET") })
-        assertTrue(java.io.File(logDir, "diagnostics.log").exists())
+        val prevVerbose = DiagnosticsLogger.verboseLoggingEnabled
+        DiagnosticsLogger.verboseLoggingEnabled = true
+        try {
+            DiagnosticsLogger.attachLogDirectory(logDir)
+            for (i in 1..250) {
+                DiagnosticsLogger.i("Autoplay", "Event $i url=https://rr1.googlevideo.com/videoplayback?expire=999&signature=SECRET$i&id=dQw4w9WgXcQ")
+            }
+            DiagnosticsLogger.flush()
+            val tail200 = DiagnosticsLogger.tailFormatted(200)
+            assertEquals(200, tail200.size)
+            assertTrue(tail200.last().contains("Event 250"))
+            assertFalse(tail200.any { it.contains("SECRET") })
+            assertTrue(java.io.File(logDir, "diagnostics.log").exists())
 
-        // Simulate fresh process reload reading persisted tail
-        val reloadedLines = java.io.File(logDir, "diagnostics.log").readLines()
-        assertTrue(reloadedLines.any { it.contains("Event 250") })
+            // Simulate fresh process reload reading persisted tail
+            val reloadedLines = java.io.File(logDir, "diagnostics.log").readLines()
+            assertTrue(reloadedLines.any { it.contains("Event 250") })
+        } finally {
+            DiagnosticsLogger.verboseLoggingEnabled = prevVerbose
+        }
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         try {

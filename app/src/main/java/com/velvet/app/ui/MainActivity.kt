@@ -141,9 +141,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         PlayerConnection.onForeground()
-        AppUpdater.checkInstallResult(this) { message ->
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        }
     }
 
     override fun onStop() {
@@ -790,7 +787,6 @@ private fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
                     .clip(tabShape)
                     .background(background)
                     .selectable(selected = active, role = Role.Tab) { onSelect(i) }
-                    .semantics { contentDescription = tab.label }
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

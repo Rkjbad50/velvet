@@ -307,9 +307,15 @@ class RunwayController(
                             }
                         }
                     }
+                    if (snapshotProvider().queueVersion != snap.queueVersion && !force) {
+                        return@launch
+                    }
                     if (directSongs.isNotEmpty()) {
                         val elapsed = (clock() - t0).coerceAtLeast(0L)
                         recordLatency(elapsed)
+                        if (preparedSeedCache.size > 64) {
+                            preparedSeedCache.clear()
+                        }
                         preparedSeedCache[anchor.id] = directSongs
                         val directReqId = java.util.UUID.randomUUID().toString()
                         val directResult = com.velvet.app.recommendation.model.RecommendationResult(

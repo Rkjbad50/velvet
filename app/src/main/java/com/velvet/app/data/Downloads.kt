@@ -110,8 +110,17 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
                 // a remove() that won the race leaves nothing behind
                 if (attempts[song.id] !== attempt) throw CancellationException("removed")
                 val target = File(dir, song.id)
-                target.delete()
-                if (!part.renameTo(target)) throw IOException("Couldn't save ${song.id}")
+                try {
+                    java.nio.file.Files.move(
+                        part.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    )
+                } catch (_: Exception) {
+                    part.copyTo(target, overwrite = true)
+                    part.delete()
+                }
                 library.completeDownload(song)
             }
         } catch (e: CancellationException) {
@@ -137,8 +146,9 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
             while (true) {
                 coroutineContext.ensureActive()
                 val end = (position + CHUNK - 1).let { e -> total?.let { minOf(e, it - 1) } ?: e }
+                val sep = if ('?' in stream.url) "&" else "?"
                 val request = Request.Builder()
-                    .url(stream.url + "&rn=" + (++requestNo))
+                    .url("${stream.url}${sep}rn=${++requestNo}")
                     .post(byteArrayOf(0x78, 0).toRequestBody())
                     .header("Range", "bytes=$position-$end")
                     .apply { stream.headers.forEach { (k, v) -> header(k, v) } }

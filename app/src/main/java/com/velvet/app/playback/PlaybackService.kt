@@ -683,9 +683,12 @@ class PlaybackService : MediaSessionService() {
         /** Clears stream resolver in-memory cache and ExoPlayer cache for current playback. */
         fun clearStreamCache() {
             StreamResolver.clearCache()
-            runCatching {
-                sharedCache?.keys?.forEach { key ->
-                    sharedCache?.removeResource(key)
+            val cacheRef = sharedCache ?: return
+            cacheExecutor.execute {
+                runCatching {
+                    cacheRef.keys.toList().forEach { key ->
+                        cacheRef.removeResource(key)
+                    }
                 }
             }
         }

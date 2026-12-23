@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -229,24 +230,37 @@ fun MiniRadioEqualizerBars(accent: Color) {
             .height(18.dp)
             .padding(end = 4.dp)
     ) {
+        val bottomOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .fillMaxHeight(h1)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = h1
+                    transformOrigin = bottomOrigin
+                }
                 .clip(RoundedCornerShape(1.5.dp))
                 .background(accent)
         )
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .fillMaxHeight(h2)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = h2
+                    transformOrigin = bottomOrigin
+                }
                 .clip(RoundedCornerShape(1.5.dp))
                 .background(accent)
         )
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .fillMaxHeight(h3)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = h3
+                    transformOrigin = bottomOrigin
+                }
                 .clip(RoundedCornerShape(1.5.dp))
                 .background(accent)
         )

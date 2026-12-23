@@ -400,9 +400,10 @@ fun OriginTransformBox(
         fallbackOffsetYPx = 28f * densityPx,
     )
 
-    val specState = remember(origin, boxW, boxH, isExiting) {
+    val specState = remember(origin, boxW, boxH, boxTopLeftInRoot, densityPx, isExiting) {
         androidx.compose.runtime.derivedStateOf { currentSpec() }
     }
+    val shapeCache = remember { HashMap<Int, RoundedCornerShape>(16) }
 
     Box(
         modifier = modifier
@@ -436,7 +437,8 @@ fun OriginTransformBox(
                     scaleY = spec.scale
                     alpha = spec.shellAlpha
                     if (spec.cornerDp >= 1f) {
-                        shape = RoundedCornerShape(kotlin.math.round(spec.cornerDp).dp)
+                        val key = kotlin.math.round(spec.cornerDp).toInt()
+                        shape = shapeCache.getOrPut(key) { RoundedCornerShape(key.dp) }
                         clip = true
                     }
                 }
@@ -445,7 +447,7 @@ fun OriginTransformBox(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = currentSpec().contentAlpha },
+                    .graphicsLayer { alpha = specState.value.contentAlpha },
             ) {
                 content()
             }

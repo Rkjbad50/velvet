@@ -132,6 +132,7 @@ class LibraryStore(private val dir: File) {
         }
         val main = parse(file)
         if (main != null) {
+            syncBackupIfChanged()
             return LoadResult.Loaded(main, fromBackup = false)
         }
         val quarantined = runCatching {
@@ -178,6 +179,7 @@ class LibraryStore(private val dir: File) {
         FileOutputStream(tmp).use { out ->
             json.encodeToStream(LibraryData.serializer(), data, out)
             out.flush()
+            runCatching { out.fd.sync() }
         }
         try {
             atomicMove(tmp, file)

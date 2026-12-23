@@ -499,5 +499,6 @@ internal object ReleaseCheck {
     fun clearCache() {
         cachedUpdateInfo = null
         lastCheckTimestamp = 0L
+        lastIncludedPrereleases = false
     }
 }

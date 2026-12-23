@@ -162,7 +162,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                             text = "  ${idx + 1}. $cause",
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,
-                            color = Color(0xFFFF8A80),
+                            color = velvetColors.danger,
                             modifier = Modifier.padding(vertical = 2.dp),
                         )
                     }
@@ -226,15 +226,15 @@ fun DeveloperScreen(onBack: () -> Unit) {
                 if (diagState.isRunning) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
-                        color = Color.White,
+                        color = velvetColors.onAccent,
                         strokeWidth = 2.dp,
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Running Checks...", color = Color.White)
+                    Text("Running Checks...", color = velvetColors.onAccent)
                 } else {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White)
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = velvetColors.onAccent)
                     Spacer(Modifier.width(8.dp))
-                    Text("Run Diagnostics", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Run Diagnostics", color = velvetColors.onAccent, fontWeight = FontWeight.Bold)
                 }
             }
 

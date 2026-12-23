@@ -55,6 +55,11 @@ class UpdateCheckJobService : JobService() {
         return true
     }
 
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
     companion object {
         const val JOB_ID = 918273
         private const val CHANNEL_ID = "velvet_updates_silent"

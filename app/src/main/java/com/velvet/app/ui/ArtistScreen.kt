@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -272,9 +273,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                 val featuring = artistFeaturingSongs(page)
                 if (featuring.isNotEmpty()) {
                     item(key = "artist_featuring_header") {
-                        SectionTitle("Featuring ${info.name}", action = if (featuring.size > 10) "Show all" else null) {
-                            releasesExpanded = true
-                        }
+                        SectionTitle("Featuring ${info.name}")
                     }
                     item(key = "artist_featuring_row") {
                         LazyRow(
@@ -296,7 +295,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                     item(key = "artist_radio") {
                         ArtistRadioCard(
                             artistName = info.name,
-                            modifier = Modifier.clickable {
+                            onClick = {
                                 PlayerConnection.playOrResumePlaylist(
                                     "artist-radio:${artist.url}",
                                     radioTracks,
@@ -370,9 +369,9 @@ private fun ArtistFeatureCard(
 private fun ArtistMiniSongCard(song: Song, onClick: () -> Unit) {
     Column(
         Modifier
+            .width(140.dp)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(end = 2.dp),
+            .clickable(onClick = onClick),
     ) {
         Artwork(song.thumb, 140.dp, corner = 12.dp)
         Text(
@@ -380,6 +379,7 @@ private fun ArtistMiniSongCard(song: Song, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = velvetColors.text,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
         )
         Text(
@@ -387,12 +387,13 @@ private fun ArtistMiniSongCard(song: Song, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = velvetColors.muted,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-private fun ArtistRadioCard(artistName: String, modifier: Modifier = Modifier) {
+private fun ArtistRadioCard(artistName: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxWidth()
@@ -403,6 +404,7 @@ private fun ArtistRadioCard(artistName: String, modifier: Modifier = Modifier) {
                     listOf(velvetColors.accent.copy(alpha = 0.32f), velvetColors.surface),
                 ),
             )
+            .clickable(onClick = onClick)
             .padding(18.dp),
     ) {
         Text("RADIO", style = MaterialTheme.typography.labelLarge, color = velvetColors.accentText)

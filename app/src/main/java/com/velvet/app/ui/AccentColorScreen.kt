@@ -154,23 +154,27 @@ fun AccentColorScreen(onBack: () -> Unit) {
         }
     }
 
-    val currentAdaptedArgb = if (data.accentColor.startsWith("#") || lastCommittedByScreen?.startsWith("#") == true) {
-        AccentMath.adaptAccentArgb(
-            rawHex = pickedHex,
-            dark = data.isDarkTheme,
-            surfaceArgb = if (data.isDarkTheme) AccentMath.DARK_SURFACE_ARGB else AccentMath.LIGHT_SURFACE_ARGB,
-        )
-    } else {
-        VelvetAccents.colorFor(data.accentColor, data.isDarkTheme).toArgb()
+    val currentAdaptedArgb = remember(pickedHex, pickedArgb, data.isDarkTheme, data.accentColor, lastCommittedByScreen) {
+        if (data.accentColor.startsWith("#") || lastCommittedByScreen?.startsWith("#") == true) {
+            AccentMath.adaptAccentArgb(
+                rawHex = pickedHex,
+                dark = data.isDarkTheme,
+                surfaceArgb = if (data.isDarkTheme) AccentMath.DARK_SURFACE_ARGB else AccentMath.LIGHT_SURFACE_ARGB,
+            )
+        } else {
+            VelvetAccents.colorFor(data.accentColor, data.isDarkTheme).toArgb()
+        }
     }
-    val oppositeAdaptedArgb = if (data.accentColor.startsWith("#") || lastCommittedByScreen?.startsWith("#") == true) {
-        AccentMath.adaptAccentArgb(
-            rawHex = pickedHex,
-            dark = !data.isDarkTheme,
-            surfaceArgb = if (!data.isDarkTheme) AccentMath.DARK_SURFACE_ARGB else AccentMath.LIGHT_SURFACE_ARGB,
-        )
-    } else {
-        VelvetAccents.colorFor(data.accentColor, !data.isDarkTheme).toArgb()
+    val oppositeAdaptedArgb = remember(pickedHex, pickedArgb, data.isDarkTheme, data.accentColor, lastCommittedByScreen) {
+        if (data.accentColor.startsWith("#") || lastCommittedByScreen?.startsWith("#") == true) {
+            AccentMath.adaptAccentArgb(
+                rawHex = pickedHex,
+                dark = !data.isDarkTheme,
+                surfaceArgb = if (!data.isDarkTheme) AccentMath.DARK_SURFACE_ARGB else AccentMath.LIGHT_SURFACE_ARGB,
+            )
+        } else {
+            VelvetAccents.colorFor(data.accentColor, !data.isDarkTheme).toArgb()
+        }
     }
     val isCustomMode = data.accentColor.startsWith("#")
     val wasAdapted = isCustomMode && currentAdaptedArgb != pickedArgb
@@ -178,7 +182,7 @@ fun AccentColorScreen(onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(if (data.isDarkTheme) Color.Black else velvetColors.background)
+            .background(velvetColors.background)
             .verticalScroll(rememberScrollState())
             .padding(bottom = 32.dp),
     ) {

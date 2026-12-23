@@ -327,7 +327,7 @@ fun WavySeekBar(
     )
     val lifecycleOwner = LocalLifecycleOwner.current
     var phase by remember(songId) { mutableFloatStateOf(0f) }
-    val needsWaveAnimation = isPlaying && !style.equals("WIDE", ignoreCase = true)
+    val needsWaveAnimation = isPlaying && style.equals("DOT_MATRIX", ignoreCase = true)
     LaunchedEffect(songId, needsWaveAnimation, lifecycleOwner) {
         if (!needsWaveAnimation) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -342,7 +342,7 @@ fun WavySeekBar(
     }
 
     val isDarkSurface = velvetColors.surface.luminance() < 0.5f
-    val handleFillColor = if (isDarkSurface) Color.White else VelvetLightPalette.Surface
+    val handleFillColor = if (isDarkSurface) Color.White else velvetColors.surface
 
     Canvas(
         modifier

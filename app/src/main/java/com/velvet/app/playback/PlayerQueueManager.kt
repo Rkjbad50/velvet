@@ -142,31 +142,44 @@ class QueueManager(
         dismissedObserver?.let { DismissedTrackRegistry.addObserver(it) }
     }
 
-    /** Update current state via a pure transformation function. */
+    private val stateLock = Any()
+
+    /** Update current state atomically via a pure transformation function. */
     fun update(transform: (QueueState) -> QueueState): QueueState {
-        val before = state
-        val nextState = transform(before)
-        if (nextState != before) {
-            state = nextState
-            queueVersion++
-            val from = before.current?.song
-            val to = nextState.current?.song
-            if (from != null && to != null && from.id != to.id) {
-                val playedMs = (lastKnownPositionProvider?.invoke() ?: 0L).coerceAtLeast(0L)
-                onTrackTransition?.invoke(
-                    from.id,
-                    to.id,
-                    playedMs,
-                    from.durationSec.toLong().coerceAtLeast(0L) * 1000L,
-                )
+        var transitionFrom: Song? = null
+        var transitionTo: Song? = null
+        val resultingState = synchronized(stateLock) {
+            val before = state
+            val nextState = transform(before)
+            if (nextState != before) {
+                state = nextState
+                queueVersion++
+                val from = before.current?.song
+                val to = nextState.current?.song
+                if (from != null && to != null && from.id != to.id) {
+                    transitionFrom = from
+                    transitionTo = to
+                }
             }
+            state
         }
-        return state
+        val from = transitionFrom
+        val to = transitionTo
+        if (from != null && to != null) {
+            val playedMs = (lastKnownPositionProvider?.invoke() ?: 0L).coerceAtLeast(0L)
+            onTrackTransition?.invoke(
+                from.id,
+                to.id,
+                playedMs,
+                from.durationSec.toLong().coerceAtLeast(0L) * 1000L,
+            )
+        }
+        return resultingState
     }
 
     // Instance convenience delegates
     fun start(songs: List<Song>, startIndex: Int = 0, shuffled: Boolean = false, rng: Random = Random()) {
-        if (syncWithDismissedRegistry) DismissedTrackRegistry.clear()
+        if (songs.isNotEmpty() && syncWithDismissedRegistry) DismissedTrackRegistry.clear()
         update { Companion.start(it, songs, startIndex, shuffled, rng = rng) }
     }
 
@@ -1446,8 +1459,10 @@ class QueueManager(
             return result
         }
 
+        private val ARTIST_SPLIT_REGEX = Regex("""(?i)\s*(?:,|&|\b(?:x|feat\.?|ft\.?)\b)\s*""")
+
         private fun Song.primaryArtistKey(): String =
-            this.artist.split(",", "&", " x ", "feat", "ft", ignoreCase = true)
+            this.artist.split(ARTIST_SPLIT_REGEX)
                 .firstOrNull()?.trim()?.lowercase() ?: ""
     }
 }

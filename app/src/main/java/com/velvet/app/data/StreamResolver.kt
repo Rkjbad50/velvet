@@ -305,7 +305,7 @@ object StreamResolver {
         val existing = inFlightResolves.putIfAbsent(k, mine)
         if (existing != null) {
             return try {
-                val shared = existing.get()
+                val shared = existing.get(15_000L, TimeUnit.MILLISECONDS)
                 if (!isPrefetch) {
                     val waitedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
                     QueueHealthMonitor.recordStreamResolve(
@@ -444,7 +444,8 @@ object StreamResolver {
         val mine = CompletableFuture<List<Song>>()
         val existingFuture = inFlightRelated.putIfAbsent(relKey, mine)
         if (existingFuture != null) {
-            return runCatching { existingFuture.get() }.getOrDefault(relatedCache[videoId].orEmpty())
+            return runCatching { existingFuture.get(10_000L, TimeUnit.MILLISECONDS) }
+                .getOrDefault(relatedCache[videoId].orEmpty())
         }
         try {
             fun isDistinctFromSeed(seed: Song?, cand: Song): Boolean {
@@ -729,7 +730,7 @@ object StreamResolver {
             expiresAtMs = expiryOf(best.url),
             quality = qualityLabel(candidate),
             rendition = "${best.itag}${if (best.drc) "d" else ""}",
-            fast = true,
+            fast = false,
         )
     }
 
