@@ -227,95 +227,45 @@ private fun NowPlayingArtworkCard(
     artworkCorner: Dp,
     isDark: Boolean,
     artColor: Color,
+    isPlaying: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val shape = remember(artworkCorner) { RoundedCornerShape(artworkCorner) }
+    val elevation by androidx.compose.animation.core.animateDpAsState(
+        targetValue = when {
+            isPlaying && isDark -> 28.dp
+            isPlaying -> 20.dp
+            isDark -> 10.dp
+            else -> 8.dp
+        },
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+        label = "npArtElevation",
+    )
+    val sleeveEdgeColor = if (isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.06f)
+    }
     Box(
-        modifier = modifier.size(artworkSize),
+        modifier = modifier
+            .size(artworkSize)
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = if (isDark) Color.Black.copy(alpha = 0.55f) else artColor.copy(alpha = 0.28f),
+                spotColor = if (isDark) artColor.copy(alpha = if (isPlaying) 0.52f else 0.26f) else Color.Black.copy(alpha = if (isPlaying) 0.30f else 0.16f),
+            )
+            .clip(shape)
+            .border(0.5.dp, sleeveEdgeColor, shape),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(artworkSize + 22.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            artColor.copy(alpha = 0.45f),
-                            artColor.copy(alpha = 0.12f),
-                            Color.Transparent,
-                        )
-                    )
-                )
+        Artwork(
+            url = cardSong.thumb,
+            size = artworkSize,
+            corner = artworkCorner,
+            crossfade = false,
+            memoryCacheKey = "np_art_${cardSong.id}",
         )
-        Box(
-            Modifier
-                .size(artworkSize)
-                .shadow(
-                    elevation = 24.dp,
-                    shape = RoundedCornerShape(artworkCorner),
-                    spotColor = artColor.copy(alpha = 0.60f),
-                    ambientColor = artColor.copy(alpha = 0.35f),
-                )
-                .clip(RoundedCornerShape(artworkCorner)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Artwork(
-                url = cardSong.thumb,
-                size = artworkSize,
-                corner = artworkCorner,
-                crossfade = false,
-                memoryCacheKey = "np_art_${cardSong.id}",
-            )
-
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color(0x330A0C0E),
-                                    Color(0x880A0C0E),
-                                    Color(0xDD0A0C0E),
-                                )
-                            } else {
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color(0x10000000),
-                                    Color(0x30000000),
-                                    Color(0x55000000),
-                                )
-                            }
-                        )
-                    )
-            )
-
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color(0x440A0C0E),
-                                    Color(0x880A0C0E),
-                                )
-                            } else {
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color(0x18000000),
-                                    Color(0x40000000),
-                                )
-                            }
-                        )
-                    )
-            )
-        }
     }
 }
 
@@ -1073,9 +1023,14 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val artworkSize = minOf(maxWidth - 2.dp, maxHeight, 345.dp)
+                    val artworkSize = minOf(maxWidth - 16.dp, maxHeight - 8.dp, 348.dp)
                     if (artworkSize > 16.dp) {
-                        val artworkCorner = 24.dp
+                        val artworkCorner = 16.dp
+                        val artPlayScale by animateFloatAsState(
+                            targetValue = if (isPlaying) 1f else 0.86f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+                            label = "npArtPlayScale",
+                        )
                         val density = LocalDensity.current
                         val artPx = with(density) { artworkSize.roundToPx() }
                         LaunchedEffect(song.id, prevSong?.id, nextSong?.id, artPx) {
@@ -1257,9 +1212,10 @@ fun NowPlayingScreen(
                                     artworkCorner = artworkCorner,
                                     isDark = isDark,
                                     artColor = artColor,
+                                    isPlaying = isPlaying,
                                     modifier = Modifier.graphicsLayer {
                                         translationX = offset
-                                        val s = 1f - 0.10f * absProgress
+                                        val s = artPlayScale * (1f - 0.08f * absProgress)
                                         scaleX = s
                                         scaleY = s
                                         alpha = (1f - 0.25f * absProgress).coerceIn(0f, 1f)
@@ -1286,23 +1242,25 @@ fun NowPlayingScreen(
                                 }
                             }
 
-                            // Floating Share Button directly positioned underneath top bar's 3-dot icon
+                            // Floating Share Button directly positioned in the top-right corner of the album sleeve
                             Box(
                                 modifier = Modifier
                                     .size(artworkSize)
                                     .graphicsLayer {
                                         translationX = offset
+                                        scaleX = artPlayScale * (1f - 0.08f * absProgress)
+                                        scaleY = artPlayScale * (1f - 0.08f * absProgress)
                                         alpha = (1f - absProgress * 1.4f).coerceIn(0f, 1f)
                                     },
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(top = 10.dp, end = 6.dp)
-                                        .size(42.dp)
+                                        .padding(top = 12.dp, end = 12.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(if (isDark) Color(0x66000000) else velvetColors.surface.copy(alpha = 0.92f))
-                                        .border(1.dp, if (isDark) Color(0x33FFFFFF) else velvetColors.glassBorder, CircleShape)
+                                        .background(if (isDark) Color(0x66000000) else velvetColors.surface.copy(alpha = 0.88f))
+                                        .border(0.5.dp, if (isDark) Color(0x33FFFFFF) else velvetColors.glassBorder, CircleShape)
                                         .clickable { shareSong(context, song) },
                                     contentAlignment = Alignment.Center,
                                 ) {

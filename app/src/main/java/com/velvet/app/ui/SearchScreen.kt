@@ -495,7 +495,7 @@ class SearchViewModel : ViewModel() {
         searchJob = viewModelScope.launch {
             try {
                 if (filter == SearchFilter.All) {
-                    unifiedPageCache.get(q, null)?.firstOrNull()?.let { cachedUnified ->
+                    unifiedPageCache.get(q, null)?.firstOrNull()?.takeIf { it.allEntities.isNotEmpty() }?.let { cachedUnified ->
                         unified = cachedUnified
                         loading = false
                         return@launch
@@ -510,7 +510,9 @@ class SearchViewModel : ViewModel() {
                             // Latest-query-wins: drop obsolete results if query/filter/order changed.
                             if (requestSeq != searchRequestSeq || query != requestQuery || filter != requestFilter) return@collect
                             unified = response
-                            unifiedPageCache.put(q, null, listOf(response))
+                            if (response.allEntities.isNotEmpty()) {
+                                unifiedPageCache.put(q, null, listOf(response))
+                            }
                             loading = false
                             if (!impressionsRecorded) {
                                 val impressionCandidates = response.allEntities.mapNotNull { it.song }.take(8)
@@ -1463,7 +1465,13 @@ private fun UnifiedResults(vm: SearchViewModel) {
             }
             response != null && response.allEntities.isEmpty() -> {
                 item(key = "unified_empty") {
-                    EmptyHint("No results matched \"${response.query}\". Try another query.")
+                    val lastCode = YouTubeMusicInnertube.lastSearchHttpCode
+                    val msg = when (lastCode) {
+                        403, 429 -> "YouTube temporarily rate-limited this network (HTTP $lastCode). Switch Wi-Fi/Mobile Data or try again later."
+                        -1 -> "Network error while searching YouTube Music (${YouTubeMusicInnertube.lastSearchError ?: "timeout"})."
+                        else -> "No results matched \"${response.query}\". Try another query."
+                    }
+                    EmptyHint(msg)
                 }
             }
             response != null -> {

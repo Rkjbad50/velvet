@@ -42,8 +42,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.velvet.app.data.YouTubeMusicInnertube
+import com.velvet.app.diagnostics.QueueHealthMonitor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONObject
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +77,237 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Composable
+private fun DevAppHealthCard() {
+    val runtime = remember { Runtime.getRuntime() }
+    val usedMb = remember { ((runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)).coerceAtLeast(1L) }
+    val maxMb = remember { (runtime.maxMemory() / (1024L * 1024L)).coerceAtLeast(1L) }
+    val cacheMb = remember {
+        runCatching { PlaybackService.cacheBytes() / (1024L * 1024L) }.getOrDefault(0L)
+    }
+    val lib = remember { VelvetApp.library.data.value }
+    val searchCode = YouTubeMusicInnertube.lastSearchHttpCode
+    val searchStatusText = when (searchCode) {
+        0 -> "Idle"
+        in 200..299 -> "OK (HTTP $searchCode)"
+        403, 429 -> "Rate-Limited (HTTP $searchCode)"
+        -1 -> "Network Error"
+        else -> "HTTP $searchCode"
+    }
+    val searchStatusColor = when (searchCode) {
+        in 200..299 -> Color(0xFF22C55E)
+        403, 429, -1 -> velvetColors.danger
+        else -> velvetColors.muted
+    }
+    val memColor = when {
+        usedMb.toFloat() / maxMb.toFloat() > 0.80f -> velvetColors.danger
+        usedMb.toFloat() / maxMb.toFloat() > 0.60f -> Color(0xFFF59E0B)
+        else -> Color(0xFF22C55E)
+    }
+    val queueSummary = remember {
+        runCatching {
+            val ahead = PlayerConnection.queue.count { it.qid != "current" }
+            val playing = if (PlayerConnection.isPlaying) "Playing" else "Idle"
+            "$playing • $ahead upcoming"
+        }.getOrDefault("Idle")
+    }
+
+    DevSectionCard(title = "App Health") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Memory (RAM Heap)", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
+            Text("$usedMb / $maxMb MB", style = MaterialTheme.typography.bodySmall, color = memColor, fontWeight = FontWeight.SemiBold)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("YTM Search API", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
+            Text(searchStatusText, style = MaterialTheme.typography.bodySmall, color = searchStatusColor, fontWeight = FontWeight.SemiBold)
+        }
+        InfoRow("Playback & Queue", queueSummary)
+        InfoRow("Stream Cache", "$cacheMb MB")
+        InfoRow("Library", "${lib.liked.size} liked • ${lib.playlists.size} playlists • ${lib.downloads.size} downloads")
+        InfoRow("SDK Range", "min ${BuildConfig.MIN_SDK_VERSION} • target ${BuildConfig.TARGET_SDK_VERSION} • compile ${BuildConfig.COMPILE_SDK_VERSION}")
+    }
+}
+
+private data class DependencyEntry(
+    val label: String,
+    val installed: String,
+    val githubRepo: String?,
+    val latest: String? = null,
+    val status: String? = null,
+)
+
+private fun normalizeVersion(raw: String): String =
+    raw.trim().removePrefix("v").removePrefix("V").removePrefix("release-")
+
+private fun fetchLatestGithubTag(repo: String): String? = runCatching {
+    val req = Request.Builder()
+        .url("https://api.github.com/repos/$repo/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "VELVET/${BuildConfig.VERSION_NAME}")
+        .build()
+    VelvetApp.http.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        val body = resp.body?.string() ?: return@use null
+        JSONObject(body).optString("tag_name").takeIf { it.isNotBlank() }
+    }
+}.getOrNull() ?: runCatching {
+    val req = Request.Builder()
+        .url("https://api.github.com/repos/$repo/tags?per_page=1")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "VELVET/${BuildConfig.VERSION_NAME}")
+        .build()
+    VelvetApp.http.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        val body = resp.body?.string() ?: return@use null
+        val arr = org.json.JSONArray(body)
+        if (arr.length() > 0) arr.getJSONObject(0).optString("name").takeIf { it.isNotBlank() } else null
+    }
+}.getOrNull()
+
+@Composable
+private fun DevDependenciesUpdateCard() {
+    val scope = rememberCoroutineScope()
+    val initial = remember {
+        listOf(
+            // Core App & Streaming Engines
+            DependencyEntry("VELVET App", BuildConfig.VERSION_NAME, "Rkjbad50/velvet"),
+            DependencyEntry("YouTube Music InnerTube", "WEB_REMIX 1.20241120", null, status = "Live YouTube Music API (Search / Browse / Radio)"),
+            DependencyEntry("NewPipeExtractor", BuildConfig.NEWPIPE_VERSION, "TeamNewPipe/NewPipeExtractor"),
+            DependencyEntry("nanojson", "e9d656ddb4", null, status = "Pinned to NewPipeExtractor commit"),
+            DependencyEntry("LRCLIB Lyrics API", "v1 (lrclib.net)", null, status = "Synced & plain lyrics provider"),
+            DependencyEntry("GitHub Releases API", "REST v3", null, status = "App & dependency update checks"),
+            // Networking, Media & Image
+            DependencyEntry("Media3 (ExoPlayer)", BuildConfig.MEDIA3_VERSION, "androidx/media"),
+            DependencyEntry("OkHttp", BuildConfig.OKHTTP_VERSION, "square/okhttp"),
+            DependencyEntry("Coil Image Loader", "2.7.0", "coil-kt/coil"),
+            // Language, UI & Runtime
+            DependencyEntry("Kotlin", BuildConfig.KOTLIN_VERSION, "JetBrains/kotlin"),
+            DependencyEntry("Jetpack Compose BOM", BuildConfig.COMPOSE_VERSION, null, status = "Latest stable Compose BOM"),
+            DependencyEntry("kotlinx.coroutines", "1.11.0", "Kotlin/kotlinx.coroutines"),
+            DependencyEntry("kotlinx.serialization", "1.13.0", "Kotlin/kotlinx.serialization"),
+            // AndroidX & Platform
+            DependencyEntry("AndroidX Core KTX", "1.15.0", null, status = "Platform core utilities"),
+            DependencyEntry("AndroidX Activity Compose", "1.9.3", null, status = "Edge-to-edge & back handling"),
+            DependencyEntry("AndroidX Lifecycle Compose", "2.8.7", null, status = "ViewModel & StateFlow lifecycle"),
+            DependencyEntry("AndroidX Palette KTX", "1.1.0", null, status = "Dynamic cover art color extraction"),
+            DependencyEntry("AndroidX ProfileInstaller", "1.4.1", null, status = "Startup baseline profile installer"),
+            DependencyEntry("Desugar JDK Libs NIO", "2.1.5", null, status = "Java time / NIO backport"),
+        )
+    }
+    var entries by remember { mutableStateOf(initial) }
+    var checking by remember { mutableStateOf(false) }
+
+    DevSectionCard(title = "Dependencies, APIs & Updates") {
+        entries.forEachIndexed { idx, entry ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = velvetColors.text,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                    )
+                    Text(
+                        text = entry.installed,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = velvetColors.muted,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    )
+                }
+                if (entry.latest != null) {
+                    val isUpToDate = normalizeVersion(entry.latest) == normalizeVersion(entry.installed) ||
+                        entry.latest.contains(normalizeVersion(entry.installed), ignoreCase = true)
+                    val badgeColor = if (isUpToDate) Color(0xFF22C55E) else Color(0xFFF59E0B)
+                    Text(
+                        text = if (isUpToDate) {
+                            "Latest: ${entry.latest}  •  Up to date"
+                        } else {
+                            "Latest: ${entry.latest}  •  Update available"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                } else if (entry.status != null) {
+                    Text(
+                        text = entry.status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = velvetColors.muted,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (idx < entries.lastIndex) {
+                HorizontalDivider(color = velvetColors.rule.copy(alpha = 0.55f))
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        FilledTonalButton(
+            onClick = {
+                if (checking) return@FilledTonalButton
+                checking = true
+                scope.launch {
+                    val updated = withContext(Dispatchers.IO) {
+                        entries.map { entry ->
+                            val repo = entry.githubRepo ?: return@map entry
+                            val latest = fetchLatestGithubTag(repo)
+                            if (latest != null) {
+                                entry.copy(latest = latest, status = null)
+                            } else {
+                                entry.copy(status = "Could not check (offline or rate-limited)")
+                            }
+                        }
+                    }
+                    entries = updated
+                    checking = false
+                }
+            },
+            enabled = !checking,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (checking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Checking latest versions…")
+            } else {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Check Dependency Updates")
+            }
+        }
+    }
+}
 
 @Composable
 fun DeveloperScreen(onBack: () -> Unit) {
@@ -121,9 +360,18 @@ fun DeveloperScreen(onBack: () -> Unit) {
 
         DevSectionCard(title = "App & Device Info") {
             InfoRow("App Version", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+            InfoRow("Git Commit", BuildConfig.GIT_COMMIT)
             InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}")
             InfoRow("Android Version", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         }
+
+        Spacer(Modifier.height(16.dp))
+
+        DevAppHealthCard()
+
+        Spacer(Modifier.height(16.dp))
+
+        DevDependenciesUpdateCard()
 
         Spacer(Modifier.height(16.dp))
 

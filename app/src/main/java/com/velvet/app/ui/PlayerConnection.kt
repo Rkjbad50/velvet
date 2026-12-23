@@ -2160,19 +2160,29 @@ object PlayerConnection {
         }
     }
 
+    private var lastPreviousTapAtMs: Long = 0L
+
     private fun runPreviousWithPlayer(p: androidx.media3.common.Player): AdvanceOutcome {
         reconcileFromPlayer(p, source = "before_previous", force = true)
+        val nowMs = monoNowMs()
+        val isQuickSecondTap = (nowMs - lastPreviousTapAtMs) in 1L..1_500L
+        lastPreviousTapAtMs = nowMs
         val pos = p.currentPosition.coerceAtLeast(0L)
         val dur = durationMs
         val outgoing = current
-        if (pos > 3000L) {
+        val hasHistory = queueManager.history.isNotEmpty()
+        if (pos > 3000L && !isQuickSecondTap) {
             outgoing?.let {
                 VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
             }
+            savedInitialPositionMs = 0L
+            pendingSeekTargetMs = 0L
+            pendingSeekUntilMs = nowMs + 900L
             p.seekTo(0)
             return AdvanceOutcome.REPLAYED_CURRENT
         } else {
-            val prevSong = queueManager.previous(pos)
+            val effectivePos = if (isQuickSecondTap && hasHistory) 0L else pos
+            val prevSong = queueManager.previous(effectivePos)
             if (prevSong != null) {
                 VelvetApp.eventRecorderOrNull()?.onExplicitTrackAdvance(
                     outgoingSong = outgoing,
@@ -2182,6 +2192,9 @@ object PlayerConnection {
                     repeatModeLabel = currentRepeatLabel(),
                     transitionReason = "MANUAL_PREVIOUS",
                 )
+                savedInitialPositionMs = 0L
+                pendingSeekTargetMs = 0L
+                pendingSeekUntilMs = nowMs + 900L
                 syncQueueState()
                 syncToExoPlayer()
                 requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
@@ -2192,7 +2205,7 @@ object PlayerConnection {
                 }
                 savedInitialPositionMs = 0L
                 pendingSeekTargetMs = 0L
-                pendingSeekUntilMs = monoNowMs() + 900L
+                pendingSeekUntilMs = nowMs + 900L
                 p.seekTo(0)
                 return AdvanceOutcome.REPLAYED_CURRENT
             }

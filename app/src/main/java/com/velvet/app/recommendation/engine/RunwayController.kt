@@ -284,30 +284,46 @@ class RunwayController(
                         snap.historySongs.forEach { add(it.id) }
                     }
                     val rawYtm = runCatching { directYtmRadioProvider.invoke(anchor) }.getOrDefault(emptyList())
-                    val latestSnap = snapshotProvider()
-                    if (latestSnap.queueVersion != snap.queueVersion && !force) {
+                    val latestSnapAfterFirst = snapshotProvider()
+                    val anchorChangedAfterFirst =
+                        latestSnapAfterFirst.currentSong?.id != null &&
+                            latestSnapAfterFirst.currentSong.id != anchor.id &&
+                            !force
+                    if (anchorChangedAfterFirst) {
                         return@launch
                     }
                     var directSongs = rawYtm
                         .filter { it.id !in excludedIds && !dismissedFilter(it) }
                         .distinctBy { it.id }
                         .take(RunwayPolicy.MAX_BATCH)
-                    if (directSongs.size < 8) {
-                        val chainSeed = directSongs.lastOrNull()
-                            ?: snap.upcomingSongs.lastOrNull { it.id != anchor.id }
-                            ?: snap.historySongs.lastOrNull { it.id != anchor.id }
-                        if (chainSeed != null) {
-                            val rawChained = runCatching { directYtmRadioProvider.invoke(chainSeed) }.getOrDefault(emptyList())
-                            val combined = (directSongs + rawChained)
-                                .filter { it.id !in excludedIds && !dismissedFilter(it) }
-                                .distinctBy { it.id }
-                                .take(RunwayPolicy.MAX_BATCH)
-                            if (combined.size > directSongs.size) {
-                                directSongs = combined
-                            }
+                    // Up to 2 chain hops when YouTube Music returns a tiny radio for obscure/video tracks
+                    val triedSeeds = mutableSetOf(anchor.id)
+                    var hop = 0
+                    while (directSongs.size < 10 && hop < 2) {
+                        hop++
+                        val chainSeed = directSongs.lastOrNull { it.id !in triedSeeds }
+                            ?: snap.upcomingSongs.lastOrNull { it.id !in triedSeeds }
+                            ?: snap.historySongs.lastOrNull { it.id !in triedSeeds }
+                            ?: break
+                        triedSeeds.add(chainSeed.id)
+                        val rawChained = runCatching { directYtmRadioProvider.invoke(chainSeed) }.getOrDefault(emptyList())
+                        val combined = (directSongs + rawChained)
+                            .filter { it.id !in excludedIds && !dismissedFilter(it) }
+                            .distinctBy { it.id }
+                            .take(RunwayPolicy.MAX_BATCH)
+                        if (combined.size > directSongs.size) {
+                            directSongs = combined
+                        } else {
+                            break
                         }
                     }
-                    if (snapshotProvider().queueVersion != snap.queueVersion && !force) {
+                    val latestSnap = snapshotProvider()
+                    val anchorChanged =
+                        latestSnap.currentSong?.id != null &&
+                            latestSnap.currentSong.id != anchor.id &&
+                            !force
+                    val alreadyFilled = !force && !autoPlayNext && latestSnap.upcomingSongs.size >= RunwayPolicy.REFILL_BELOW
+                    if (anchorChanged || alreadyFilled) {
                         return@launch
                     }
                     if (directSongs.isNotEmpty()) {
@@ -337,12 +353,15 @@ class RunwayController(
                         )
                         DiagnosticsLogger.i(
                             "Runway",
-                            "DirectYtmRadio anchor='${anchor.title}' returned=${directSongs.size} in ${elapsed}ms",
+                            "DirectYtmRadio anchor='${anchor.title}' returned=${directSongs.size} hops=$hop in ${elapsed}ms",
                         )
                         withContext(mainDispatcher) {
                             onDecision(directDecision)
                         }
-                        return@launch
+                        // If YTM still only gave 1–3 tracks, fall through to coordinator to top up the queue!
+                        if (directSongs.size >= 4) {
+                            return@launch
+                        }
                     }
                 }
             }

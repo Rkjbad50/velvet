@@ -128,14 +128,27 @@ object YouTubeMusicInnertube {
     @Volatile
     private var cachedFastBase: OkHttpClient? = null
 
+    @Volatile
+    var lastSearchHttpCode: Int = 0
+        private set
+
+    @Volatile
+    var lastSearchError: String? = null
+        private set
+
     private fun fastHttpClient(): OkHttpClient? {
         val base = runCatching { VelvetApp.http }.getOrNull() ?: return null
         val cached = cachedFastHttp
         if (cached != null && cachedFastBase === base) return cached
+        val dedicatedDispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 10
+        }
         val built = base.newBuilder()
-            .connectTimeout(3500, TimeUnit.MILLISECONDS)
-            .readTimeout(4000, TimeUnit.MILLISECONDS)
-            .writeTimeout(3000, TimeUnit.MILLISECONDS)
+            .dispatcher(dedicatedDispatcher)
+            .connectTimeout(5000, TimeUnit.MILLISECONDS)
+            .readTimeout(7000, TimeUnit.MILLISECONDS)
+            .writeTimeout(4000, TimeUnit.MILLISECONDS)
             .build()
         cachedFastBase = base
         cachedFastHttp = built
@@ -144,12 +157,9 @@ object YouTubeMusicInnertube {
 
     private fun postJson(url: String, payload: JsonObject, userAgent: String = YtDownloader.USER_AGENT): JsonObject? {
         val client = fastHttpClient() ?: return null
+        val isSearch = url.contains("/search")
 
         val bodyText = JsonWriter.string().`object`(payload).done()
-        val clientHl = payload.getObject("context")
-            ?.getObject("client")
-            ?.getString("hl")
-            ?.takeIf { it.isNotBlank() }
         val req = Request.Builder()
             .url(url)
             .post(bodyText.toRequestBody(JSON_MEDIA))
@@ -158,15 +168,28 @@ object YouTubeMusicInnertube {
             .header("Referer", "$YTM_ORIGIN/")
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
-            .header("Accept-Language", clientHl ?: Locale.getDefault().toLanguageTag())
+            .header("Accept-Language", Locale.getDefault().toLanguageTag())
             .build()
 
         return runCatching {
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
+                if (isSearch) {
+                    lastSearchHttpCode = resp.code
+                    lastSearchError = if (resp.isSuccessful) null else "HTTP ${resp.code}"
+                }
+                if (!resp.isSuccessful) {
+                    DiagnosticsLogger.w("Innertube", "HTTP ${resp.code} for ${url.substringBefore('?')}")
+                    return null
+                }
                 val raw = resp.body?.string()?.takeIf { it.isNotBlank() } ?: return null
                 JsonParser.`object`().from(raw)
             }
+        }.onFailure { err ->
+            if (isSearch) {
+                lastSearchHttpCode = -1
+                lastSearchError = "${err.javaClass.simpleName}: ${err.message ?: "error"}"
+            }
+            DiagnosticsLogger.w("Innertube", "postJson failed for ${url.substringBefore('?')}: ${err.javaClass.simpleName}: ${err.message}")
         }.getOrNull()
     }
 

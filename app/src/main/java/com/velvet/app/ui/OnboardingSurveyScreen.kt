@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -668,7 +669,7 @@ fun OnboardingSurveyScreen(
     }
 
     val progressFraction by animateFloatAsState(
-        targetValue = (step + 1) / 3f,
+        targetValue = (step + 1) / 2f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
         label = "surveyProgress",
     )
@@ -722,9 +723,8 @@ fun OnboardingSurveyScreen(
                         )
                         Text(
                             when (step) {
-                                0 -> "Step 1 of 3 · Languages"
-                                1 -> "Step 2 of 3 · Favorite Artists"
-                                else -> "Step 3 of 3 · Genres & Vibes"
+                                0 -> "Step 1 of 2 · Languages"
+                                else -> "Step 2 of 2 · Favorite Artists"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = velvetColors.accentText,
@@ -736,7 +736,7 @@ fun OnboardingSurveyScreen(
                         border = BorderStroke(1.dp, velvetColors.glassBorder),
                     ) {
                         Text(
-                            "${step + 1}/3",
+                            "${step + 1}/2",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = velvetColors.text,
@@ -788,7 +788,7 @@ fun OnboardingSurveyScreen(
                                 else selectedLanguages.add(lang)
                             },
                         )
-                        1 -> {
+                        else -> {
                             val visibleArtists = remember(curatedArtists, artistSearchResults, artistQuery) {
                                 SurveyArtistCatalog.filterArtistsForQuery(
                                     curated = curatedArtists,
@@ -816,14 +816,6 @@ fun OnboardingSurveyScreen(
                                 },
                             )
                         }
-                        else -> GenreStepPage(
-                            selectedLanguages = selectedLanguages,
-                            selectedGenres = selectedGenres,
-                            onToggleGenre = { genre ->
-                                if (genre in selectedGenres) selectedGenres.remove(genre)
-                                else selectedGenres.add(genre)
-                            },
-                        )
                     }
                 }
             }
@@ -840,21 +832,20 @@ fun OnboardingSurveyScreen(
                 ) {
                     val canAdvance = when (step) {
                         0 -> selectedLanguages.isNotEmpty()
-                        1 -> selectedArtists.size >= 3
-                        else -> selectedGenres.isNotEmpty()
+                        else -> selectedArtists.size >= 3
                     }
                     val buttonLabel = when (step) {
                         0 -> if (selectedLanguages.isEmpty()) "Select at least 1 language" else "Continue"
-                        1 -> if (selectedArtists.size < 3) "Pick ${3 - selectedArtists.size} more artist${if (3 - selectedArtists.size == 1) "" else "s"} (${selectedArtists.size}/3)" else "Continue with ${selectedArtists.size} artists"
-                        else -> if (selectedGenres.isEmpty()) "Choose at least 1 genre" else "Start Listening"
+                        else -> if (selectedArtists.size < 3) "Pick ${3 - selectedArtists.size} more artist${if (3 - selectedArtists.size == 1) "" else "s"} (${selectedArtists.size}/3)" else "Start Listening"
                     }
 
                     Button(
                         enabled = canAdvance && !isAnalyzing,
                         onClick = {
-                            if (step < 2) {
+                            if (step < 1) {
                                 step++
                             } else {
+                                val allGenres = SURVEY_GENRES.map { it.key }
                                 isAnalyzing = true
                                 scope.launch {
                                     val resolvedArtists = selectedArtists.map { a ->
@@ -865,7 +856,7 @@ fun OnboardingSurveyScreen(
                                     onAnalyzeStart(
                                         selectedLanguages.toList(),
                                         resolvedArtists,
-                                        selectedGenres.toList(),
+                                        allGenres,
                                     )
                                     analyzingStatusIdx = 0
                                     delay(360)
@@ -876,7 +867,7 @@ fun OnboardingSurveyScreen(
                                     onComplete(
                                         selectedLanguages.toList(),
                                         resolvedArtists,
-                                        selectedGenres.toList(),
+                                        allGenres,
                                     )
                                 }
                             }
@@ -910,7 +901,7 @@ fun OnboardingSurveyScreen(
         ) {
             val statusLines = listOf(
                 "Tuning live YouTube Music charts for ${selectedLanguages.take(2).joinToString(" & ")}...",
-                "Mapping ${selectedArtists.size} favorite artists & ${selectedGenres.size} genres...",
+                "Mapping ${selectedArtists.size} favorite artists across all genres...",
                 "Building your Speed Dial & personalized mixes...",
             )
             Box(
@@ -925,10 +916,13 @@ fun OnboardingSurveyScreen(
                     borderColor = velvetColors.accent.copy(alpha = 0.4f),
                     modifier = Modifier
                         .padding(horizontal = 28.dp)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .widthIn(max = 460.dp),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(

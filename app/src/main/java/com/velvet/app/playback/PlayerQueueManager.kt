@@ -196,8 +196,8 @@ class QueueManager(
     fun previous(positionMs: Long = 0L): Song? {
         var prevSong: Song? = null
         update {
-            val (newState, _) = Companion.previous(it, positionMs)
-            prevSong = newState.current?.song
+            val (newState, restarted) = Companion.previous(it, positionMs)
+            prevSong = if (restarted) null else newState.current?.song
             newState
         }
         return prevSong

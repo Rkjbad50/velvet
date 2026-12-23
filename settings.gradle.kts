@@ -15,7 +15,7 @@ dependencyResolutionManagement {
                 maven("https://maven-central.storage-download.googleapis.com/maven2")
             }
             filter {
-                includeVersion("org.jetbrains.kotlin", "kotlin-compiler-embeddable", "2.1.0")
+                includeVersion("org.jetbrains.kotlin", "kotlin-compiler-embeddable", "2.5.0")
             }
         }
         maven("https://jitpack.io")

@@ -558,15 +558,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            if (data.developerOptionsUnlocked) {
-                ActionRow(
-                    title = "Developer options",
-                    subtitle = "Playback diagnostics, crash info and recovery",
-                    readout = "Enabled",
-                    icon = Icons.Default.Build,
-                ) {
-                    nav.open(Route.Developer)
-                }
+            ActionRow(
+                title = "Developer options",
+                subtitle = "App health, library versions, updates and diagnostics",
+                readout = "Open",
+                icon = Icons.Default.Build,
+            ) {
+                nav.open(Route.Developer)
             }
             val releasesUrl = BuildConfig.RELEASES_URL.ifBlank { UPSTREAM_RELEASES_URL }
             ActionRow(
