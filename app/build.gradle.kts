@@ -5,7 +5,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
@@ -43,14 +42,18 @@ val releaseUrl = System.getenv("VELVET_RELEASES_URL")
 
 android {
     namespace = "com.velvet.app"
-    compileSdk = compileSdkVer
+    compileSdk {
+        version = release(compileSdkVer) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = System.getenv("VELVET_APPLICATION_ID")?.takeIf { it.isNotBlank() } ?: "com.velvet.app"
         minSdk = minSdkVer
         targetSdk = targetSdkVer
         versionCode = buildNumber
-        versionName = "1.4"
+        versionName = "1.4.5"
         buildConfigField("int", "UPSTREAM_BUILD_NUMBER", upstreamBuildNumber.toString())
         buildConfigField("String", "RELEASES_URL", "\"${releaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
@@ -160,7 +163,7 @@ dependencies {
     implementation(libs.findLibrary("nanojson").get())
     implementation(libs.findLibrary("okhttp").get())
 
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-ktx:1.19.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
@@ -180,7 +183,8 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.palette:palette-ktx:1.1.0")
 
-    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")

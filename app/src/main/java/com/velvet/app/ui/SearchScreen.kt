@@ -102,8 +102,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.AppDisplayLocale
 import com.velvet.app.data.BrowseItem
@@ -246,6 +247,59 @@ class SearchViewModel : ViewModel() {
     private val _genreArtUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val genreArtUrls: StateFlow<Map<String, String>> = _genreArtUrls.asStateFlow()
 
+    private val _moodSections = MutableStateFlow<List<YouTubeMusicInnertube.YtmMoodSection>>(emptyList())
+    val moodSections: StateFlow<List<YouTubeMusicInnertube.YtmMoodSection>> = _moodSections.asStateFlow()
+
+    private val _collectionCollageThumbs = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val collectionCollageThumbs: StateFlow<Map<String, List<String>>> = _collectionCollageThumbs.asStateFlow()
+    private val collageRequested = ConcurrentHashMap.newKeySet<String>()
+
+    var activeMoodTitle by mutableStateOf<String?>(null)
+        private set
+    var activeMoodLoading by mutableStateOf(false)
+        private set
+    var activeMoodPage by mutableStateOf<YouTubeMusicInnertube.YtmMoodPage?>(null)
+        private set
+    private var moodJob: Job? = null
+
+    fun ensureCollectionCollages(collections: List<com.velvet.app.data.YtmCollection>) {
+        val missing = collections
+            .filter { it.thumb.isNullOrBlank() && collageRequested.add(it.browseId) }
+            .take(10)
+        if (missing.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val semaphore = Semaphore(3)
+            for (c in missing) {
+                semaphore.withPermit {
+                    val thumbs = withTimeoutOrNull(4_000L) {
+                        runCatching {
+                            YouTubeMusicInnertube.browseCollectionTracks(c.browseId, limit = 8)
+                                .mapNotNull { it.thumb?.trim()?.takeIf { t -> t.isNotBlank() } }
+                                .distinct()
+                                .take(4)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (thumbs.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            _collectionCollageThumbs.value = _collectionCollageThumbs.value + (c.browseId to thumbs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun ensureAlbumCollages(albums: List<com.velvet.app.data.AlbumRef>) {
+        val missing = albums.mapNotNull { album ->
+            if (!album.thumb.isNullOrBlank()) return@mapNotNull null
+            val browseId = Regex("""/browse/([^/?#]+)""").find(album.url)?.groupValues?.getOrNull(1)
+                ?: Regex("""[?&]list=([^&#]+)""").find(album.url)?.groupValues?.getOrNull(1)
+                ?: return@mapNotNull null
+            com.velvet.app.data.YtmCollection(browseId, album.title, album.subtitle, null, album.isAlbum)
+        }
+        ensureCollectionCollages(missing)
+    }
+
     var query by mutableStateOf("")
         private set
     var filter by mutableStateOf(SearchFilter.All)
@@ -321,6 +375,7 @@ class SearchViewModel : ViewModel() {
                 val changed = lastAppliedLanguageKey != null && lastAppliedLanguageKey != state.key
                 lastAppliedLanguageKey = state.key
                 loadGenreTileArtwork(state, LanguageLocaleConfig.genreCatalogFor(state))
+                loadMoodSections()
                 if (changed) {
                     invalidatePerTypeSearchCaches()
                     suggestions = emptyList()
@@ -332,6 +387,51 @@ class SearchViewModel : ViewModel() {
                 }
             }
         }
+    }
+
+    private fun loadMoodSections() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sections = runCatching {
+                YouTubeMusicInnertube.fetchMoodAndGenres(
+                    glOverride = AppDisplayLocale.gl(),
+                    hlOverride = AppDisplayLocale.hl(),
+                )
+            }.getOrDefault(emptyList())
+            if (sections.isNotEmpty()) {
+                _moodSections.value = sections
+            }
+        }
+    }
+
+    fun openMood(item: YouTubeMusicInnertube.YtmMoodItem) {
+        moodJob?.cancel()
+        activeMoodTitle = item.title
+        activeMoodPage = null
+        activeMoodLoading = true
+        moodJob = viewModelScope.launch {
+            val page = withContext(Dispatchers.IO) {
+                runCatching {
+                    YouTubeMusicInnertube.browseMoodPage(
+                        browseId = item.browseId,
+                        params = item.params,
+                        glOverride = AppDisplayLocale.gl(),
+                        hlOverride = AppDisplayLocale.hl(),
+                    )
+                }.getOrNull()
+            }
+            activeMoodPage = page
+            activeMoodLoading = false
+            if (page != null && page.playlists.isNotEmpty()) {
+                ensureCollectionCollages(page.playlists)
+            }
+        }
+    }
+
+    fun closeMood() {
+        moodJob?.cancel()
+        activeMoodTitle = null
+        activeMoodPage = null
+        activeMoodLoading = false
     }
 
     private fun loadGenreTileArtwork(state: SearchLanguageState, tiles: List<GenreTileSpec>) {
@@ -410,7 +510,8 @@ class SearchViewModel : ViewModel() {
         suggestions = localHints
 
         suggestJob = viewModelScope.launch {
-            delay(220)
+            // 500 ms debounce prevents every keystroke from hammering /search on flagged networks
+            delay(500)
             val remote = withContext(Dispatchers.IO) {
                 runCatching { YouTube.suggestions(trimmed, langState) }.getOrDefault(emptyList())
             }
@@ -458,6 +559,25 @@ class SearchViewModel : ViewModel() {
     ) {
         val q = searchQuery.trim()
         if (q.isEmpty()) return
+        closeMood()
+        // Vivi Music link-paste support: play direct YouTube / YT Music track links immediately
+        val linkedVideoId = YouTube.videoIdFromText(q)
+        if (linkedVideoId != null) {
+            query = ""
+            showingResults = false
+            suggestions = emptyList()
+            viewModelScope.launch {
+                val info = withContext(Dispatchers.IO) {
+                    runCatching { YouTube.streamInfo(linkedVideoId) }.getOrNull()
+                }
+                if (info != null) {
+                    PlayerConnection.playSimilarSongs(YouTube.songFrom(info))
+                } else {
+                    error = "Couldn't open that link."
+                }
+            }
+            return
+        }
         query = q
         filter = nextSearchFilter(filter, resetFilter)
         showingResults = true
@@ -762,6 +882,8 @@ fun SearchScreen(vm: SearchViewModel) {
     val preHintQueries by vm.preHintQueries.collectAsStateWithLifecycle()
     val genreTiles by vm.genreTiles.collectAsStateWithLifecycle()
     val genreArtUrls by vm.genreArtUrls.collectAsStateWithLifecycle()
+    val moodSections by vm.moodSections.collectAsStateWithLifecycle()
+    val collectionCollageThumbs by vm.collectionCollageThumbs.collectAsStateWithLifecycle()
 
     val nav = LocalNav.current
     val focus = LocalFocusManager.current
@@ -791,9 +913,13 @@ fun SearchScreen(vm: SearchViewModel) {
             nav.currentEntries.isEmpty() &&
             !nav.nowPlayingOpen &&
             !languageSheetOpen &&
-            (isSearchFocused || vm.showingResults || vm.query.isNotBlank()),
+            (vm.activeMoodTitle != null || isSearchFocused || vm.showingResults || vm.query.isNotBlank()),
     ) {
-        exitSearch()
+        if (vm.activeMoodTitle != null) {
+            vm.closeMood()
+        } else {
+            exitSearch()
+        }
     }
 
     LaunchedEffect(nav.tab) {
@@ -918,7 +1044,7 @@ fun SearchScreen(vm: SearchViewModel) {
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = velvetColors.surface,
                 unfocusedContainerColor = velvetColors.surface,
@@ -993,17 +1119,43 @@ fun SearchScreen(vm: SearchViewModel) {
                     onClearRecent = library::clearSearches,
                     onQuickPickClick = { submitPickedQuery(it) },
                 )
-                SearchBodyMode.IDLE_HOME -> SearchHome(
-                    langState = langState,
-                    preHintQueries = preHintQueries,
-                    genreTiles = genreTiles,
-                    genreArtUrls = genreArtUrls,
-                    onPreHintClick = { submitPickedQuery(it) },
-                    onGenre = { genre ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        nav.open(Route.Genre(genre.title))
-                    },
-                )
+                SearchBodyMode.IDLE_HOME -> if (vm.activeMoodTitle != null) {
+                    MoodDetailView(
+                        title = vm.activeMoodTitle.orEmpty(),
+                        loading = vm.activeMoodLoading,
+                        page = vm.activeMoodPage,
+                        collageThumbs = collectionCollageThumbs,
+                        onBack = { vm.closeMood() },
+                        onPlaySong = { song -> PlayerConnection.playSimilarSongs(song) },
+                        onOpenCollection = { collection ->
+                            val album = com.velvet.app.data.AlbumRef(
+                                url = "https://music.youtube.com/browse/${collection.browseId}",
+                                title = collection.title,
+                                subtitle = collection.subtitle,
+                                thumb = collection.thumb,
+                                isAlbum = collection.isAlbum,
+                            )
+                            nav.open(Route.Album(album))
+                        },
+                    )
+                } else {
+                    SearchHome(
+                        langState = langState,
+                        preHintQueries = preHintQueries,
+                        moodSections = moodSections,
+                        genreTiles = genreTiles,
+                        genreArtUrls = genreArtUrls,
+                        onPreHintClick = { submitPickedQuery(it) },
+                        onMoodClick = { mood ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.openMood(mood)
+                        },
+                        onGenre = { genre ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            nav.open(Route.Genre(genre.title))
+                        },
+                    )
+                }
             }
         }
     }
@@ -1259,9 +1411,11 @@ private fun FocusedRecentsView(
 private fun SearchHome(
     langState: SearchLanguageState,
     preHintQueries: List<String>,
+    moodSections: List<YouTubeMusicInnertube.YtmMoodSection>,
     genreTiles: List<GenreTileSpec>,
     genreArtUrls: Map<String, String>,
     onPreHintClick: (String) -> Unit,
+    onMoodClick: (YouTubeMusicInnertube.YtmMoodItem) -> Unit,
     onGenre: (GenreTileSpec) -> Unit,
 ) {
     LazyVerticalGrid(
@@ -1291,7 +1445,7 @@ private fun SearchHome(
             }
         }
 
-        // 2. Spotify-style Browse All / Genres responsive grid
+        // 2. Spotify-style Browse All / Genres FIRST on top (consistent professional visual anchor)
         item(key = "genres_header", span = { GridItemSpan(maxLineSpan) }) {
             Column(modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)) {
                 Text(
@@ -1318,6 +1472,162 @@ private fun SearchHome(
                 modifier = Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement),
                 onClick = { onGenre(tile) },
             )
+        }
+
+        // 3. Moods & Genres from YouTube Music rendered with the exact same unified tile design
+        moodSections.take(2).forEachIndexed { sectionIdx, section ->
+            item(key = "mood_hdr_$sectionIdx", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = section.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = velvetColors.text,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+                )
+            }
+            gridItems(
+                items = section.items.take(12),
+                key = { "mood_${sectionIdx}_${it.browseId}_${it.params.orEmpty()}" },
+            ) { mood ->
+                val spec = remember(mood) {
+                    val primary = (mood.stripeColorArgb.toInt() or 0xFF000000.toInt()).let { argb ->
+                        if (argb == 0xFF000000.toInt()) 0xFF6366F1.toInt() else argb
+                    }
+                    val c = Color(primary)
+                    val darker = Color(
+                        red = (c.red * 0.62f).coerceIn(0f, 1f),
+                        green = (c.green * 0.62f).coerceIn(0f, 1f),
+                        blue = (c.blue * 0.62f).coerceIn(0f, 1f),
+                        alpha = 1f,
+                    )
+                    val argbPrimary = (0xFF000000L or (primary.toLong() and 0xFFFFFFL))
+                    val argbSecondary = (
+                        (0xFFL shl 24) or
+                            ((darker.red * 255).toLong() shl 16) or
+                            ((darker.green * 255).toLong() shl 8) or
+                            (darker.blue * 255).toLong()
+                        )
+                    GenreTileSpec(
+                        id = "ytm_${mood.browseId}_${mood.params.orEmpty()}",
+                        title = mood.title,
+                        subtitle = if (sectionIdx == 0) "Mood playlists" else "Genre picks",
+                        primaryColorArgb = argbPrimary,
+                        secondaryColorArgb = argbSecondary,
+                        iconKey = if (sectionIdx == 0) "sparkles" else "disc",
+                        trendingSeed = mood.title,
+                        albumSeed = mood.title,
+                        playlistSeeds = listOf(mood.title),
+                        rotatingSeeds = listOf(mood.title),
+                    )
+                }
+                SpotifyGenreTile(
+                    spec = spec,
+                    artworkUrl = null,
+                    onClick = { onMoodClick(mood) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodDetailView(
+    title: String,
+    loading: Boolean,
+    page: YouTubeMusicInnertube.YtmMoodPage?,
+    collageThumbs: Map<String, List<String>>,
+    onBack: () -> Unit,
+    onPlaySong: (Song) -> Unit,
+    onOpenCollection: (com.velvet.app.data.YtmCollection) -> Unit,
+) {
+    val songFallbackThumbs = remember(page?.songs) {
+        page?.songs.orEmpty()
+            .mapNotNull { it.thumb?.trim()?.takeIf { t -> t.isNotBlank() } }
+            .distinct()
+            .take(4)
+    }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item(key = "mood_detail_hdr") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = velvetColors.text,
+                    )
+                }
+                Text(
+                    text = page?.title?.ifBlank { title } ?: title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = velvetColors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        when {
+            loading -> item(key = "mood_loading") { LoadingBox() }
+            page == null || (page.playlists.isEmpty() && page.songs.isEmpty()) -> {
+                item(key = "mood_empty") {
+                    EmptyHint("Couldn't load \"$title\" right now. Try again shortly.")
+                }
+            }
+            else -> {
+                if (page.playlists.isNotEmpty()) {
+                    item(key = "mood_playlists_hdr") { BrowseSection("Featured playlists") }
+                    item(key = "mood_playlists_row") {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clipToBounds(),
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(
+                                items = page.playlists.distinctBy { it.browseId },
+                                key = { it.browseId },
+                            ) { collection ->
+                                val album = remember(collection) {
+                                    com.velvet.app.data.AlbumRef(
+                                        url = "https://music.youtube.com/browse/${collection.browseId}",
+                                        title = collection.title,
+                                        subtitle = collection.subtitle,
+                                        thumb = collection.thumb,
+                                        isAlbum = collection.isAlbum,
+                                    )
+                                }
+                                val fallback = collageThumbs[collection.browseId] ?: songFallbackThumbs
+                                AlbumCard(
+                                    album = album,
+                                    size = 150.dp,
+                                    fallbackThumbs = fallback,
+                                ) { onOpenCollection(collection) }
+                            }
+                        }
+                    }
+                }
+                if (page.songs.isNotEmpty()) {
+                    item(key = "mood_songs_hdr") { BrowseSection("Songs") }
+                    itemsIndexed(page.songs, key = { idx, s -> "ms_${s.id}_$idx" }) { _, song ->
+                        SongRow(
+                            song = song,
+                            artistSubtitleClickable = SEARCH_RESULT_ARTIST_SUBTITLE_CLICKABLE,
+                            onClick = { onPlaySong(song) },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1468,10 +1778,18 @@ private fun UnifiedResults(vm: SearchViewModel) {
                     val lastCode = YouTubeMusicInnertube.lastSearchHttpCode
                     val msg = when (lastCode) {
                         403, 429 -> "YouTube temporarily rate-limited this network (HTTP $lastCode). Switch Wi-Fi/Mobile Data or try again later."
-                        -1 -> "Network error while searching YouTube Music (${YouTubeMusicInnertube.lastSearchError ?: "timeout"})."
+                        -1 -> "Network is slow or unreachable. Check your connection and try again."
                         else -> "No results matched \"${response.query}\". Try another query."
                     }
-                    EmptyHint(msg)
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        EmptyHint(msg)
+                        TextButton(onClick = { vm.submit(remember = false) }) {
+                            Text("Try again", color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
             response != null -> {
@@ -1554,13 +1872,25 @@ private fun UnifiedResults(vm: SearchViewModel) {
                         -> {
                             item(key = "${sectionKey}_hdr") { BrowseSection(section.title) }
                             item(key = "${sectionKey}_row") {
+                                val collageThumbs by vm.collectionCollageThumbs.collectAsStateWithLifecycle()
+                                LaunchedEffect(section.entities) {
+                                    vm.ensureAlbumCollages(section.entities.mapNotNull { it.album })
+                                }
                                 LazyRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clipToBounds(),
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     itemsIndexed(section.entities, key = { idx, entity -> "${sectionKey}_card_${entity.key}_$idx" }) { _, entity ->
                                         val album = entity.album ?: return@itemsIndexed
-                                        AlbumCard(album = album) { nav.open(Route.Album(album)) }
+                                        val browseId = Regex("""/browse/([^/?#]+)""").find(album.url)?.groupValues?.getOrNull(1)
+                                            ?: Regex("""[?&]list=([^&#]+)""").find(album.url)?.groupValues?.getOrNull(1)
+                                        AlbumCard(
+                                            album = album,
+                                            fallbackThumbs = browseId?.let { collageThumbs[it] }.orEmpty(),
+                                        ) { nav.open(Route.Album(album)) }
                                     }
                                 }
                             }

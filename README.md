@@ -1,94 +1,63 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v1.3-orange.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
+[![Version](https://img.shields.io/badge/version-v1.4.5-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-An ad-free, open-source music streaming & offline playback client for Android built with Jetpack Compose and Media3.
+An ad-free, open-source Android music streaming and offline playback client built with Jetpack Compose and Media3.
 
 ---
 
-## Highlights in v1.3
+## What's New in v1.4.5
 
-- **Spotify-Style Queue Sheet & Gesture Lock**
-  - Strict 3-stop detents (`Closed` / `Half` / `Full`) with velocity-independent single-step transitions so normal drags expand or collapse cleanly without overshooting.
-  - Smooth horizontal row swipes (swipe to remove or play next) with subtle `6.dp` rounded edges and floating drag-handle (`≡`) reordering.
-- **Popularity-Aware Search & Pagination Stability**
-  - Prefix/honorific normalization (`Shree`, `Shri`, `Sri`, `Om`, `Jai`) combined with logarithmic play-count authority and official artist/Topic audio prioritization.
-  - Filtered generic/re-upload channels out of the Artists carousel.
-  - Fixed pagination crashes with composite list keys, page-scoped deduplication, null-safe mixed-type guards, and immutable UI state snapshots.
-- **Dynamic Radio & Anti-Duplicate Autoplay Engine**
-  - Core composition fingerprinting (`extractCompositionKey`) prevents same-song cover floods in Autoplay & Smart Queue while preserving distinct related tracks.
-  - YouTube Music dynamic radio (`RDAMVM`) integration, rolling `60`-track surfaced history penalty, and weighted probabilistic sampling for fresh queue variety on every session.
-- **System Stability & Performance**
-  - Eliminated main-thread / SystemUI stalls with throttled progress updates, pooled graphics layers, and bounded image/network concurrency.
-  - Faster progressive search results and quicker Artist Radio / Autoplay track loading.
-- **Settings & Polish**
-  - Moved **Listening languages** and **Chart region** under **Playback** in Settings.
-  - Audited Settings options and cleaned up irrelevant Developer Options toggles.
-
-See [CHANGELOG.md](CHANGELOG.md) for the full version history.
+- **Redesigned Now Playing**: Clean dark canvas with uppercase `NOW PLAYING` header and accent underline, large rounded cover art (swipe strictly bounded to artwork), outlined circular heart button, sleek `6.dp` capsule seekbar, bold tactile transport controls, and a hairline-divided bottom dock (`ULT Bass`, `Queue`, `Sleep Timer`).
+- **Unified Search, Moods & Genres**: Vivi Music-inspired search flow with pill search bar, direct YouTube/YouTube Music link paste support, and live `FEmusic_moods_and_genres` discovery using a unified gradient tile design (`Browse genres` first, followed by `Moods & moments` and `Genres`).
+- **Album & Playlist Fixes**: InnerTube-first loading fixes `"URL not accepted"` errors for `MPREb_` / `OLAK5uy_` / `VLPL` collections, adds embedded playlist ID fallback, and renders **2×2 song collage covers** when collection artwork is missing.
+- **Smooth UI & Consistent Settings Transitions**: Fixed scroll wobble in Moods/Genres playlists and unified every Settings sub-page opening/closing animation to match the Accent Color screen.
+- **Modernized 2026 Stack & Search Resilience**: Upgraded to `compileSdk 37.1`, `AGP 9.5.3`, `Gradle 9.9.4`, `Kotlin 2.5.0`, `Compose BOM 2026.12.00`, `Media3 1.12.0-rc02`, `OkHttp 5.5.1`, `Coil 3.7.0`, and `NewPipeExtractor v0.27.2`, plus session bootstrap, cooldowns, single-flight dedup, and NewPipe backup search.
 
 ---
 
 ## Core Features
 
-- **Unified Search** — Fast, tiered search across Songs, Artists, Albums, Playlists, and YouTube results with progressive rendering and pagination.
-- **Smart Autoplay & Radio** — Language-, mood-, and artist-aware endless queue generation backed by local taste memory and skip tracking.
-- **Audio Engine & DSP** — 5-band Equalizer, **ULT Bass**, 3D sound, loudness enhancer, and self-healing stream resolution via Media3 ExoPlayer.
-- **Offline Downloads & Cache** — Persistent audio downloads, configurable streaming cache, and automatic/manual backup & restore.
-- **Rich Player Experience** — Adaptive album-art theming, pulse wave visualizer, synced/unsynced lyrics lookup, sleep timer, and Light/Dark themes.
+- **Unified Search** — Progressive search across Songs, Artists, Albums, Playlists, and YouTube Music with live Moods & Genres browsing.
+- **Smart Autoplay & Radio** — Language- and vibe-aware endless queue powered by YouTube Music Radio + local taste profile.
+- **Audio Engine & DSP** — 5-band Equalizer, **ULT Bass**, 3D sound, and self-healing Media3 ExoPlayer playback.
+- **Offline Downloads & Backup** — Persistent audio downloads, streaming cache, and backup/restore support.
+- **Customization** — Material 3 Light/Dark themes, accent color wheel, synced lyrics lookup, sleep timer, and Developer Options with live dependency & app health checks.
 
 ---
 
 ## Tech Stack
 
-- **Language:** Kotlin `2.1.0`
-- **UI:** Jetpack Compose (`BOM 2024.12.01`), Material 3
-- **Media & Audio:** AndroidX Media3 (`1.5.1`) — ExoPlayer, MediaSession, OkHttp DataSource
-- **Extraction & Networking:** NewPipeExtractor (`v0.27.1`), OkHttp (`4.12.0`), nanojson
-- **Minimum / Target SDK:** Android 12 (API `31`) / API `36`
+- **Language:** Kotlin `2.5.0`
+- **UI:** Jetpack Compose (`BOM 2026.12.00`), Material 3
+- **Media:** AndroidX Media3 (`1.12.0-rc02`) — ExoPlayer & MediaSession
+- **Networking & Extraction:** NewPipeExtractor (`v0.27.2`), OkHttp (`5.5.1`), Coil (`3.7.0`), nanojson
+- **SDK:** `minSdk 31` / `compileSdk 37.1` / `targetSdk 36`
 
 ---
 
 ## Installation
 
-Download the latest signed APK from [**GitHub Releases**](https://github.com/Rkjbad50/velvet/releases/latest) and install it on an Android 12+ device.
+Download the latest signed APK from [**GitHub Releases**](https://github.com/Rkjbad50/velvet/releases/latest) on an Android 12+ device.
 
 ---
 
 ## Building from Source
 
-### Prerequisites
-
-- Android SDK (`compileSdk 36`, `minSdk 31`)
-- JDK 17+
-- Gradle
-
-### Debug Build
-
 ```bash
+# Debug build
 gradle :app:assembleDebug
-```
 
-### Release Build (Bring Your Own Signing Key)
+# Unit tests
+gradle :app:testDebugUnitTest
 
-Signing keys and keystores are **not** included in this repository. Provide your own keystore via environment variables or a gitignored `keystore.properties` file:
-
-```bash
-export VELVET_KEYSTORE=/path/to/your-release.jks
-export VELVET_KEYSTORE_PASSWORD=your_store_password
-export VELVET_KEY_ALIAS=your_key_alias
-export VELVET_KEY_PASSWORD=your_key_password
-
+# Release build (provide your own signing key via env vars or gitignored keystore.properties)
 gradle :app:assembleRelease
 ```
 
-### Running Tests & Lint
-
-```bash
-gradle :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug
-```
+Signing keys and keystores are **never** stored in this repository.
 
 ---
 

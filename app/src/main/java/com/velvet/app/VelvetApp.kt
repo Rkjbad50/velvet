@@ -8,10 +8,14 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 import com.velvet.app.data.Backups
 import com.velvet.app.data.Downloads
 import com.velvet.app.data.Library
@@ -34,7 +38,7 @@ import org.schabi.newpipe.extractor.localization.Localization
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-class VelvetApp : Application(), ImageLoaderFactory {
+class VelvetApp : Application(), SingletonImageLoader.Factory {
     lateinit var library: Library
         private set
     lateinit var downloads: Downloads
@@ -430,12 +434,13 @@ class VelvetApp : Application(), ImageLoaderFactory {
         }
     }
 
-    // Artwork URLs never change, so ignore the servers' short cache headers and keep images on disk
-    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient(http)
+    // Artwork URLs never change, so keep images cached aggressively in memory and on disk
+    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { http }))
+        }
         .crossfade(150)
-        .respectCacheHeaders(false)
-        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(200L * 1024 * 1024).build() }
         .build()
 
@@ -444,7 +449,7 @@ class VelvetApp : Application(), ImageLoaderFactory {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             runCatching {
-                coil.Coil.imageLoader(this).memoryCache?.clear()
+                SingletonImageLoader.get(this).memoryCache?.clear()
             }
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "PERF-DEBUG",

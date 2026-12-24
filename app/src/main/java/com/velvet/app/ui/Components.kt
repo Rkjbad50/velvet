@@ -135,10 +135,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
-import coil.compose.AsyncImage
-import coil.compose.AsyncImagePainter
-import coil.imageLoader
-import coil.request.ImageRequest
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.crossfade
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.AlbumRef
 import com.velvet.app.data.ArtistRef
@@ -467,7 +469,7 @@ fun rememberArtColor(url: String?, fallback: Color = velvetColors.accent): Color
 
 private suspend fun extractColor(context: Context, url: String): Color? = runCatching {
     val request = ImageRequest.Builder(context).data(thumbSized(url, 96)).size(96).allowHardware(false).build()
-    val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
+    val bitmap = (context.imageLoader.execute(request).image as? coil3.BitmapImage)?.bitmap
         ?: return@runCatching null
     val palette = Palette.from(bitmap).generate()
     val argb = palette.getVibrantColor(palette.getLightVibrantColor(palette.getDominantColor(0)))
@@ -839,14 +841,27 @@ fun shareSong(context: Context, song: Song) {
 // ------------------------------------------------------------------ albums & artists
 
 @Composable
-fun AlbumCard(album: AlbumRef, size: Dp = 150.dp, onClick: () -> Unit) {
+fun AlbumCard(
+    album: AlbumRef,
+    size: Dp = 150.dp,
+    fallbackThumbs: List<String> = emptyList(),
+    onClick: () -> Unit,
+) {
     Column(
         Modifier
             .width(size)
             .captureOriginOnPress(cornerRadiusDp = 26f)
             .clickable(onClick = onClick),
     ) {
-        Artwork(album.thumb, size, corner = 26.dp, placeholder = AppIcons.Album)
+        if (!album.thumb.isNullOrBlank()) {
+            Artwork(album.thumb, size, corner = 26.dp, placeholder = AppIcons.Album)
+        } else if (fallbackThumbs.size >= 4) {
+            AlbumCollageCover(thumbs = fallbackThumbs.take(4), size = size, corner = 26.dp)
+        } else if (fallbackThumbs.isNotEmpty()) {
+            Artwork(fallbackThumbs.first(), size, corner = 26.dp, placeholder = AppIcons.Album)
+        } else {
+            Artwork(null, size, corner = 26.dp, placeholder = AppIcons.Album)
+        }
         Text(
             album.title,
             style = MaterialTheme.typography.titleSmall,
@@ -862,6 +877,31 @@ fun AlbumCard(album: AlbumRef, size: Dp = 150.dp, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun AlbumCollageCover(thumbs: List<String>, size: Dp, corner: Dp = 26.dp) {
+    val half = size / 2
+    val px = with(LocalDensity.current) { half.roundToPx() }
+    Column(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(corner))
+            .background(velvetColors.raised),
+    ) {
+        repeat(2) { row ->
+            Row {
+                repeat(2) { col ->
+                    AsyncImage(
+                        model = thumbSized(thumbs[row * 2 + col], px),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(half),
+                    )
+                }
+            }
         }
     }
 }

@@ -863,9 +863,7 @@ private fun SettingsRow(
             .fillMaxWidth()
             .then(
                 if (onClick != null) {
-                    Modifier
-                        .captureOriginOnPress(cornerRadiusDp = 16f)
-                        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                    Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 } else {
                     Modifier
                 },

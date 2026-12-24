@@ -369,12 +369,12 @@ fun WavySeekBar(
 
         when (style.uppercase()) {
             "WIDE" -> {
-                // Style 2: Wide - bold, tactile capsule slider
-                val trackHeight = 12.dp.toPx()
+                // Sleek capsule slider with crisp circular accent thumb matching reference Now Playing UI
+                val trackHeight = 6.dp.toPx()
                 val pillRadius = trackHeight / 2f
                 // Unplayed background capsule
                 drawRoundRect(
-                    color = unplayedColor.copy(alpha = 0.22f),
+                    color = if (isDarkSurface) Color.White.copy(alpha = 0.16f) else unplayedColor.copy(alpha = 0.24f),
                     topLeft = Offset(0f, centerY - pillRadius),
                     size = Size(width, trackHeight),
                     cornerRadius = CornerRadius(pillRadius, pillRadius),
@@ -388,30 +388,18 @@ fun WavySeekBar(
                         cornerRadius = CornerRadius(pillRadius, pillRadius),
                     )
                 }
-                // Tactile vertical pill handle
-                val thumbW = 6.dp.toPx() * (0.95f + 0.15f * thumbScale)
-                val thumbH = 22.dp.toPx() * (0.85f + 0.15f * thumbScale)
-                val thumbTopLeft = Offset(playheadX - thumbW / 2f, centerY - thumbH / 2f)
-                val thumbSize = Size(thumbW, thumbH)
-                val thumbCorner = CornerRadius(thumbW / 2f, thumbW / 2f)
-                drawRoundRect(
-                    color = playheadColor.copy(alpha = haloAlpha),
-                    topLeft = Offset(thumbTopLeft.x - 2.5.dp.toPx(), thumbTopLeft.y - 2.5.dp.toPx()),
-                    size = Size(thumbW + 5.dp.toPx(), thumbH + 5.dp.toPx()),
-                    cornerRadius = CornerRadius((thumbW + 5.dp.toPx()) / 2f, (thumbW + 5.dp.toPx()) / 2f),
+                // Crisp circular accent handle with subtle glow halo
+                val thumbRadius = 7.dp.toPx() * (0.94f + 0.12f * thumbScale)
+                val thumbCenter = Offset(playheadX, centerY)
+                drawCircle(
+                    color = playheadColor.copy(alpha = haloAlpha * 0.72f),
+                    radius = thumbRadius + (if (isDragging) 6.dp.toPx() else 3.dp.toPx()),
+                    center = thumbCenter,
                 )
-                drawRoundRect(
-                    color = handleFillColor,
-                    topLeft = thumbTopLeft,
-                    size = thumbSize,
-                    cornerRadius = thumbCorner,
-                )
-                drawRoundRect(
+                drawCircle(
                     color = playedColor,
-                    topLeft = thumbTopLeft,
-                    size = thumbSize,
-                    cornerRadius = thumbCorner,
-                    style = Stroke(width = 1.4.dp.toPx()),
+                    radius = thumbRadius,
+                    center = thumbCenter,
                 )
             }
 

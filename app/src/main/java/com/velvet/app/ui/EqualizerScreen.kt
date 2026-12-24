@@ -208,10 +208,20 @@ private fun SliderRow(
             Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(end = 8.dp))
             ConsoleReadout(valueText, Modifier.widthIn(min = 86.dp))
         }
+        val sliderState = remember(range) {
+            androidx.compose.material3.SliderState(current, 0, range)
+        }
+        androidx.compose.runtime.LaunchedEffect(current) {
+            if (!isActive && sliderState.value != current) {
+                sliderState.value = current
+            }
+        }
         Slider(
-            value = current,
-            onValueChange = onChange,
-            valueRange = range,
+            state = sliderState,
+            onValueChange = {
+                sliderState.value = it
+                onChange(it)
+            },
             enabled = enabled,
             interactionSource = interactionSource,
             modifier = Modifier.fillMaxWidth().semantics {

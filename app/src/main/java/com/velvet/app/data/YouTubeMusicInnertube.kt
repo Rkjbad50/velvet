@@ -53,9 +53,102 @@ object YouTubeMusicInnertube {
         searchAllCache.clear()
         DiagnosticsLogger.i("ALGO-DEBUG", "InnertubeCache cleared session radio/search caches")
     }
+    private const val WEB_REMIX_CLIENT_VERSION_FALLBACK = "1.20241120.01.00"
+    private const val WEB_SESSION_TTL_MS = 24 * 60 * 60 * 1000L
+    private const val SEARCH_COOLDOWN_MS = 30_000L
+    private const val CLIENT_COOLDOWN_MS = 60_000L
+    private const val WEB_REMIX_CLIENT_ID = "67"
+    private const val ANDROID_VR_CLIENT_ID = "28"
     private const val ANDROID_VR_CLIENT_VERSION = "1.60.19"
     private const val ANDROID_VR_USER_AGENT =
         "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+
+    private data class WebSession(
+        val apiKey: String?,
+        val clientVersion: String,
+        val visitorData: String?,
+        val cookies: Map<String, String>,
+        val fetchedAtMs: Long = System.currentTimeMillis(),
+    )
+
+    @Volatile
+    private var cachedWebSession: WebSession? = null
+
+    @Volatile
+    private var capturedVisitorData: String? = null
+
+    private val webSessionLock = Any()
+    private val searchCooldownUntilMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val clientCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val inFlightSearches = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<YtmSearchBundle>>()
+
+    private fun isClientCoolingDown(clientId: String): Boolean =
+        (clientCooldownUntilMs[clientId] ?: 0L) > System.currentTimeMillis()
+
+    private fun markClientCooldown(clientId: String) {
+        clientCooldownUntilMs[clientId] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
+    }
+
+    private fun getOrBootstrapWebSession(forceRefresh: Boolean = false): WebSession? {
+        val now = System.currentTimeMillis()
+        val existing = cachedWebSession
+        if (!forceRefresh && existing != null && (now - existing.fetchedAtMs) in 0L..WEB_SESSION_TTL_MS) {
+            return existing
+        }
+        synchronized(webSessionLock) {
+            val recheck = cachedWebSession
+            if (!forceRefresh && recheck != null && (System.currentTimeMillis() - recheck.fetchedAtMs) in 0L..WEB_SESSION_TTL_MS) {
+                return recheck
+            }
+            val client = fastHttpClient() ?: return recheck
+            val req = Request.Builder()
+                .url("$YTM_ORIGIN/")
+                .header("User-Agent", YtDownloader.USER_AGENT)
+                .header("Accept-Language", AppDisplayLocale.hl())
+                .header("Cookie", "CONSENT=YES+cb; SOCS=CAI")
+                .get()
+                .build()
+            val fetched = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val html = resp.body.string()
+                    val apiKey = Regex(""""INNERTUBE_API_KEY":"([^"]+)"""")
+                        .find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+                    val clientVersion = Regex(""""INNERTUBE_CLIENT_VERSION":"([^"]+)"""")
+                        .find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+                        ?: WEB_REMIX_CLIENT_VERSION_FALLBACK
+                    val visitor = Regex(""""VISITOR_DATA":"([^"]+)"""")
+                        .find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+                    val cookies = resp.headers("Set-Cookie")
+                        .mapNotNull { it.substringBefore(';').split('=', limit = 2).takeIf { p -> p.size == 2 } }
+                        .associate { it[0].trim() to it[1].trim() }
+                    if (visitor != null) {
+                        capturedVisitorData = visitor
+                        DiagnosticsLogger.i("Innertube", "visitorData captured (${visitor.take(8)}…)")
+                    }
+                    DiagnosticsLogger.i("Innertube", "webSession bootstrapped ver=$clientVersion key=${apiKey != null} cookies=${cookies.size}")
+                    WebSession(
+                        apiKey = apiKey,
+                        clientVersion = clientVersion,
+                        visitorData = visitor ?: capturedVisitorData,
+                        cookies = cookies,
+                    )
+                }
+            }.getOrNull()
+            if (fetched != null) {
+                cachedWebSession = fetched
+                return fetched
+            }
+            return recheck
+        }
+    }
+
+    private fun buildCookieHeader(session: WebSession?): String = buildString {
+        session?.cookies?.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) append("$k=$v; ")
+        }
+        append("CONSENT=YES+cb; SOCS=CAI")
+    }
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val REJECTED_VIDEO_TYPES = setOf(
@@ -78,18 +171,21 @@ object YouTubeMusicInnertube {
     private fun webRemixContext(
         glOverride: String? = null,
         hlOverride: String? = null,
+        clientVersion: String = cachedWebSession?.clientVersion ?: WEB_REMIX_CLIENT_VERSION_FALLBACK,
     ): JsonObject {
         val hl = hlOverride?.takeIf { it.isNotBlank() } ?: AppDisplayLocale.hl()
         val gl = glOverride?.takeIf { it.isNotBlank() } ?: AppDisplayLocale.gl()
+        val visitor = capturedVisitorData ?: cachedWebSession?.visitorData
         return JsonObject().apply {
             put(
                 "client",
                 JsonObject().apply {
                     put("clientName", "WEB_REMIX")
-                    put("clientVersion", WEB_REMIX_CLIENT_VERSION)
+                    put("clientVersion", clientVersion)
                     put("hl", hl)
                     put("gl", gl)
                     put("platform", "DESKTOP")
+                    if (!visitor.isNullOrBlank()) put("visitorData", visitor)
                 },
             )
             put(
@@ -147,50 +243,137 @@ object YouTubeMusicInnertube {
         val built = base.newBuilder()
             .dispatcher(dedicatedDispatcher)
             .connectTimeout(5000, TimeUnit.MILLISECONDS)
-            .readTimeout(7000, TimeUnit.MILLISECONDS)
-            .writeTimeout(4000, TimeUnit.MILLISECONDS)
+            // Search response ~200 KB; 15s avoids premature timeouts on mobile data
+            .readTimeout(15000, TimeUnit.MILLISECONDS)
+            .writeTimeout(5000, TimeUnit.MILLISECONDS)
             .build()
         cachedFastBase = base
         cachedFastHttp = built
         return built
     }
 
-    private fun postJson(url: String, payload: JsonObject, userAgent: String = YtDownloader.USER_AGENT): JsonObject? {
-        val client = fastHttpClient() ?: return null
-        val isSearch = url.contains("/search")
+    internal sealed interface HttpOutcome {
+        data class Ok(val body: JsonObject) : HttpOutcome
+        data class HttpError(val code: Int, val bodyHead: String?) : HttpOutcome
+        data class TransportError(val cause: Throwable) : HttpOutcome
+    }
 
+    private fun postJson(
+        url: String,
+        payload: JsonObject,
+        userAgent: String = YtDownloader.USER_AGENT,
+        clientId: String = WEB_REMIX_CLIENT_ID,
+        clientVersion: String = cachedWebSession?.clientVersion ?: WEB_REMIX_CLIENT_VERSION_FALLBACK,
+        recordSearchStatus: Boolean = false,
+    ): JsonObject? {
+        val outcome = postJsonOutcome(url, payload, userAgent, clientId, clientVersion, recordSearchStatus)
+        return (outcome as? HttpOutcome.Ok)?.body
+    }
+
+    private fun postJsonOutcome(
+        url: String,
+        payload: JsonObject,
+        userAgent: String = YtDownloader.USER_AGENT,
+        clientId: String = WEB_REMIX_CLIENT_ID,
+        clientVersion: String = cachedWebSession?.clientVersion ?: WEB_REMIX_CLIENT_VERSION_FALLBACK,
+        recordSearchStatus: Boolean = false,
+    ): HttpOutcome {
+        val client = fastHttpClient() ?: return HttpOutcome.TransportError(IllegalStateException("no http client"))
+        val isSearch = url.contains("/search")
+        val session = if (clientId == WEB_REMIX_CLIENT_ID) getOrBootstrapWebSession() else cachedWebSession
+        val effectiveUrl = if (clientId == WEB_REMIX_CLIENT_ID && !session?.apiKey.isNullOrBlank() && !url.contains("key=")) {
+            val sep = if (url.contains('?')) '&' else '?'
+            "$url${sep}key=${session!!.apiKey}"
+        } else {
+            url
+        }
+        val effectiveVersion = if (clientId == WEB_REMIX_CLIENT_ID) {
+            session?.clientVersion ?: clientVersion
+        } else {
+            clientVersion
+        }
+        val clientHl = payload.getObject("context")
+            ?.getObject("client")
+            ?.getString("hl")
+            ?.takeIf { it.isNotBlank() }
+        val visitor = capturedVisitorData ?: session?.visitorData
         val bodyText = JsonWriter.string().`object`(payload).done()
-        val req = Request.Builder()
-            .url(url)
+        val reqBuilder = Request.Builder()
+            .url(effectiveUrl)
             .post(bodyText.toRequestBody(JSON_MEDIA))
             .header("User-Agent", userAgent)
             .header("Origin", YTM_ORIGIN)
             .header("Referer", "$YTM_ORIGIN/")
-            .header("X-YouTube-Client-Name", "67")
-            .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
-            .header("Accept-Language", Locale.getDefault().toLanguageTag())
-            .build()
+            .header("X-YouTube-Client-Name", clientId)
+            .header("X-YouTube-Client-Version", effectiveVersion)
+            .header("Accept-Language", clientHl ?: Locale.getDefault().toLanguageTag())
+            .header("Cookie", buildCookieHeader(session))
+        if (!visitor.isNullOrBlank()) {
+            reqBuilder.header("X-Goog-Visitor-Id", visitor)
+        }
+        val req = reqBuilder.build()
 
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (isSearch) {
-                    lastSearchHttpCode = resp.code
-                    lastSearchError = if (resp.isSuccessful) null else "HTTP ${resp.code}"
+        var attempt = 0
+        while (true) {
+            attempt++
+            val result = try {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val head = runCatching { resp.body.string().take(200) }.getOrNull()
+                        if (isSearch && recordSearchStatus) {
+                            lastSearchHttpCode = resp.code
+                            lastSearchError = "HTTP ${resp.code}"
+                        }
+                        if (isSearch && (resp.code == 403 || resp.code == 429)) {
+                            searchCooldownUntilMs.set(System.currentTimeMillis() + SEARCH_COOLDOWN_MS)
+                            markClientCooldown(clientId)
+                            if (clientId == WEB_REMIX_CLIENT_ID && resp.code == 403) {
+                                cachedWebSession = null
+                            }
+                        }
+                        DiagnosticsLogger.w("Innertube", "HTTP ${resp.code} client=$clientId for ${url.substringBefore('?')}")
+                        HttpOutcome.HttpError(resp.code, head)
+                    } else {
+                        val raw = resp.body.string().takeIf { it.isNotBlank() }
+                        if (raw == null) {
+                            HttpOutcome.HttpError(resp.code, null)
+                        } else {
+                            val root = JsonParser.`object`().from(raw)
+                            root.getObject("responseContext")
+                                ?.getString("visitorData")
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { newVisitor ->
+                                    if (newVisitor != capturedVisitorData) {
+                                        capturedVisitorData = newVisitor
+                                        DiagnosticsLogger.i("Innertube", "visitorData captured (${newVisitor.take(8)}…)")
+                                    }
+                                }
+                            if (isSearch && recordSearchStatus) {
+                                lastSearchHttpCode = resp.code
+                                lastSearchError = null
+                            }
+                            HttpOutcome.Ok(root)
+                        }
+                    }
                 }
-                if (!resp.isSuccessful) {
-                    DiagnosticsLogger.w("Innertube", "HTTP ${resp.code} for ${url.substringBefore('?')}")
-                    return null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (err: Throwable) {
+                val retryable = err is java.net.SocketTimeoutException || err is java.io.InterruptedIOException
+                if (retryable && attempt < 2) {
+                    DiagnosticsLogger.i("Innertube", "timeout, retry $attempt for ${url.substringBefore('?')}")
+                    runCatching { Thread.sleep(300L) }
+                    continue
                 }
-                val raw = resp.body?.string()?.takeIf { it.isNotBlank() } ?: return null
-                JsonParser.`object`().from(raw)
+                if (isSearch && recordSearchStatus) {
+                    lastSearchHttpCode = -1
+                    lastSearchError = "${err.javaClass.simpleName}: ${err.message ?: "error"}"
+                }
+                DiagnosticsLogger.w("Innertube", "postJson failed client=$clientId for ${url.substringBefore('?')}: ${err.javaClass.simpleName}: ${err.message}")
+                HttpOutcome.TransportError(err)
             }
-        }.onFailure { err ->
-            if (isSearch) {
-                lastSearchHttpCode = -1
-                lastSearchError = "${err.javaClass.simpleName}: ${err.message ?: "error"}"
-            }
-            DiagnosticsLogger.w("Innertube", "postJson failed for ${url.substringBefore('?')}: ${err.javaClass.simpleName}: ${err.message}")
-        }.getOrNull()
+            return result
+        }
     }
 
     data class NextRadioPage(
@@ -484,26 +667,74 @@ object YouTubeMusicInnertube {
         params: String? = null,
         glOverride: String? = null,
         hlOverride: String? = null,
+        recordSearchStatus: Boolean = true,
     ): JsonObject? {
         if (query.isBlank()) return null
-        val body = JsonObject().apply {
-            put("context", webRemixContext(glOverride = glOverride, hlOverride = hlOverride))
-            put("query", query)
-            if (!params.isNullOrBlank()) put("params", params)
+        if (System.currentTimeMillis() < searchCooldownUntilMs.get()) {
+            DiagnosticsLogger.i("Innertube", "search cooling down")
+            return null
         }
-        return postJson(YTM_SEARCH_URL, body)
+
+        // 1) WEB_REMIX with bootstrapped browser session
+        if (!isClientCoolingDown(WEB_REMIX_CLIENT_ID)) {
+            val session = getOrBootstrapWebSession()
+            val body = JsonObject().apply {
+                put(
+                    "context",
+                    webRemixContext(
+                        glOverride = glOverride,
+                        hlOverride = hlOverride,
+                        clientVersion = session?.clientVersion ?: WEB_REMIX_CLIENT_VERSION_FALLBACK,
+                    ),
+                )
+                put("query", query)
+                if (!params.isNullOrBlank()) put("params", params)
+            }
+            val outcome = postJsonOutcome(
+                url = YTM_SEARCH_URL,
+                payload = body,
+                userAgent = YtDownloader.USER_AGENT,
+                clientId = WEB_REMIX_CLIENT_ID,
+                clientVersion = session?.clientVersion ?: WEB_REMIX_CLIENT_VERSION_FALLBACK,
+                recordSearchStatus = recordSearchStatus,
+            )
+            if (outcome is HttpOutcome.Ok) return outcome.body
+        }
+
+        // 2) Single rotation to ANDROID_VR (separate quota bucket, never 3x3 retry storm)
+        if (!isClientCoolingDown(ANDROID_VR_CLIENT_ID)) {
+            DiagnosticsLogger.w("Innertube", "WEB_REMIX blocked — retry via ANDROID_VR")
+            val vrBody = JsonObject().apply {
+                put("context", androidVrContext())
+                put("query", query)
+                if (!params.isNullOrBlank()) put("params", params)
+            }
+            val vrOutcome = postJsonOutcome(
+                url = YTM_SEARCH_URL,
+                payload = vrBody,
+                userAgent = ANDROID_VR_USER_AGENT,
+                clientId = ANDROID_VR_CLIENT_ID,
+                clientVersion = ANDROID_VR_CLIENT_VERSION,
+                recordSearchStatus = recordSearchStatus,
+            )
+            if (vrOutcome is HttpOutcome.Ok) return vrOutcome.body
+        }
+
+        return null
     }
 
-    /** One live, unfiltered YouTube Music search page for the unified Search surface (session-cached). */
+    /** One live, unfiltered YouTube Music search page for the unified Search surface (session-cached + stale fallback + single-flight). */
     fun searchAllLoose(
         query: String,
         limit: Int = 40,
         glOverride: String? = null,
         hlOverride: String? = null,
+        recordSearchStatus: Boolean = true,
     ): YtmSearchBundle {
         if (query.isBlank()) return YtmSearchBundle()
         val cacheKey = "${query.trim().lowercase(Locale.ROOT)}|$limit|${glOverride.orEmpty()}|${hlOverride.orEmpty()}"
         val nowMs = System.currentTimeMillis()
+        var staleFallback: YtmSearchBundle? = null
         searchAllCache[cacheKey]?.let { cached ->
             val b = cached.bundle
             val hasData = b.songs.isNotEmpty() || b.artists.isNotEmpty() || b.collections.isNotEmpty()
@@ -511,18 +742,59 @@ object YouTubeMusicInnertube {
                 DiagnosticsLogger.i("ALGO-DEBUG", "InnertubeCache HIT searchAllLoose query='${query.take(36)}' songs=${b.songs.size}")
                 return b
             }
+            if (hasData) staleFallback = b
         }
-        val root = searchRoot(query, null, glOverride, hlOverride) ?: return YtmSearchBundle()
-        val bundle = parseSearchBundle(root)
-        val trimmed = bundle.copy(
-            songs = bundle.songs.take(limit),
-            artists = bundle.artists.take(limit),
-            collections = bundle.collections.take(limit),
-        )
-        if (trimmed.songs.isNotEmpty() || trimmed.artists.isNotEmpty() || trimmed.collections.isNotEmpty()) {
-            searchAllCache[cacheKey] = CachedAllSearch(trimmed, System.currentTimeMillis())
+
+        // Single-flight deduplication for identical query+params+locale
+        val mine = java.util.concurrent.CompletableFuture<YtmSearchBundle>()
+        val existing = inFlightSearches.putIfAbsent(cacheKey, mine)
+        if (existing != null) {
+            return runCatching { existing.get(16_000L, TimeUnit.MILLISECONDS) }
+                .getOrDefault(staleFallback ?: YtmSearchBundle())
         }
-        return trimmed
+
+        return try {
+            val root = searchRoot(query, null, glOverride, hlOverride, recordSearchStatus = recordSearchStatus)
+            if (root == null) {
+                val fallback = staleFallback
+                val result = if (fallback != null) {
+                    DiagnosticsLogger.i("Innertube", "serving stale cache for '${query.take(24)}'")
+                    fallback
+                } else {
+                    YtmSearchBundle()
+                }
+                mine.complete(result)
+                result
+            } else {
+                val bundle = parseSearchBundle(root)
+                val trimmed = bundle.copy(
+                    songs = bundle.songs.take(limit),
+                    artists = bundle.artists.take(limit),
+                    collections = bundle.collections.take(limit),
+                )
+                val hasData = trimmed.songs.isNotEmpty() || trimmed.artists.isNotEmpty() || trimmed.collections.isNotEmpty()
+                val result = if (hasData) {
+                    searchAllCache[cacheKey] = CachedAllSearch(trimmed, System.currentTimeMillis())
+                    trimmed
+                } else if (staleFallback != null) {
+                    DiagnosticsLogger.i("Innertube", "serving stale cache for '${query.take(24)}'")
+                    staleFallback!!
+                } else {
+                    trimmed
+                }
+                mine.complete(result)
+                result
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            mine.cancel(false)
+            throw e
+        } catch (t: Throwable) {
+            val result = staleFallback ?: YtmSearchBundle()
+            mine.complete(result)
+            result
+        } finally {
+            inFlightSearches.remove(cacheKey, mine)
+        }
     }
 
     /** Follows a YouTube Music continuation token without starting a new query. */
@@ -647,6 +919,8 @@ object YouTubeMusicInnertube {
     /**
      * Extracts a YouTube / YouTube Music playlist or album browseId from a URL or raw ID and fetches
      * track-level metadata (including per-track square artwork when present in InnerTube browse).
+     * For MPREb/OLAK album pages that omit tracks in the top-level browse payload, follows any
+     * embedded `watchPlaylistEndpoint.playlistId` (Vivi Music pattern).
      */
     fun browseCollectionTracks(
         urlOrBrowseId: String,
@@ -655,7 +929,146 @@ object YouTubeMusicInnertube {
         limit: Int = 100,
     ): List<Song> {
         val browseId = extractBrowseId(urlOrBrowseId) ?: return emptyList()
-        return browsePlaylistSongs(browseId, glOverride = glOverride, hlOverride = hlOverride, limit = limit)
+        val normalizedId = when {
+            browseId.startsWith("VL") || browseId.startsWith("FE") || browseId.startsWith("MP") -> browseId
+            else -> "VL$browseId"
+        }
+        val body = JsonObject().apply {
+            put("context", webRemixContext(glOverride = glOverride, hlOverride = hlOverride))
+            put("browseId", normalizedId)
+        }
+        val root = postJson(YTM_BROWSE_URL, body) ?: return emptyList()
+        val directSongs = parseSearchOrBrowseSongsJson(root, relaxed = true).take(limit)
+        if (directSongs.isNotEmpty()) return directSongs
+
+        // Some YouTube Music albums expose only a play-button playlistId (OLAK5uy_...) in their header
+        val embeddedPlaylistId = extractEmbeddedPlaylistId(root)
+        if (!embeddedPlaylistId.isNullOrBlank() && embeddedPlaylistId != browseId && "VL$embeddedPlaylistId" != normalizedId) {
+            val playlistSongs = browsePlaylistSongs(embeddedPlaylistId, glOverride = glOverride, hlOverride = hlOverride, limit = limit)
+            if (playlistSongs.isNotEmpty()) return playlistSongs
+        }
+        return emptyList()
+    }
+
+    internal fun extractEmbeddedPlaylistId(root: JsonObject): String? {
+        val watchPlaylists = mutableListOf<JsonObject>()
+        collectRenderersRecursive(root, "watchPlaylistEndpoint", watchPlaylists)
+        for (ep in watchPlaylists) {
+            val pid = ep.getString("playlistId")?.trim()?.takeIf { it.isNotBlank() }
+            if (pid != null && (pid.startsWith("OLAK") || pid.startsWith("PL") || pid.startsWith("RDCLAK"))) {
+                return pid
+            }
+        }
+        val microformatUrl = root.getObject("microformat")
+            .getObject("microformatDataRenderer")
+            .getString("urlCanonical", "")
+        val canonicalList = Regex("""[?&]list=([^&#]+)""").find(microformatUrl)?.groupValues?.getOrNull(1)
+        if (!canonicalList.isNullOrBlank()) return canonicalList
+        return null
+    }
+
+    data class YtmMoodItem(
+        val title: String,
+        val stripeColorArgb: Long,
+        val browseId: String,
+        val params: String? = null,
+    )
+
+    data class YtmMoodSection(
+        val title: String,
+        val items: List<YtmMoodItem>,
+    )
+
+    data class YtmMoodPage(
+        val title: String,
+        val songs: List<Song>,
+        val playlists: List<YtmCollection>,
+    )
+
+    @Volatile
+    private var cachedMoodSections: Pair<String, List<YtmMoodSection>>? = null
+
+    /**
+     * Fetches live Moods & Genres sections from YouTube Music (`FEmusic_moods_and_genres`),
+     * adapted from Vivi Music's MoodAndGenres parser.
+     */
+    fun fetchMoodAndGenres(
+        glOverride: String? = null,
+        hlOverride: String? = null,
+    ): List<YtmMoodSection> {
+        val gl = glOverride ?: AppDisplayLocale.gl()
+        val hl = hlOverride ?: AppDisplayLocale.hl()
+        val cacheKey = "$gl|$hl"
+        cachedMoodSections?.let { (k, v) ->
+            if (k == cacheKey && v.isNotEmpty()) return v
+        }
+        val body = JsonObject().apply {
+            put("context", webRemixContext(glOverride = gl, hlOverride = hl))
+            put("browseId", "FEmusic_moods_and_genres")
+        }
+        val root = postJson(YTM_BROWSE_URL, body) ?: return emptyList()
+        val parsed = parseMoodAndGenresJson(root)
+        if (parsed.isNotEmpty()) cachedMoodSections = cacheKey to parsed
+        return parsed
+    }
+
+    internal fun parseMoodAndGenresJson(root: JsonObject): List<YtmMoodSection> {
+        val grids = mutableListOf<JsonObject>()
+        collectRenderersRecursive(root, "gridRenderer", grids)
+        val sections = mutableListOf<YtmMoodSection>()
+        for (grid in grids) {
+            val sectionTitle = extractRunsText(
+                grid.getObject("header").getObject("gridHeaderRenderer").getObject("title").getArray("runs"),
+            )?.trim()?.takeIf { it.isNotBlank() } ?: continue
+            val itemsArr = grid.getArray("items") ?: continue
+            val items = mutableListOf<YtmMoodItem>()
+            for (i in 0 until itemsArr.size) {
+                val btn = itemsArr.getObject(i)?.getObject("musicNavigationButtonRenderer") ?: continue
+                val title = extractRunsText(btn.getObject("buttonText").getArray("runs"))?.trim()?.takeIf { it.isNotBlank() }
+                    ?: continue
+                val ep = btn.getObject("clickCommand").getObject("browseEndpoint")
+                val browseId = ep.getString("browseId")?.trim()?.takeIf { it.isNotBlank() } ?: continue
+                val params = ep.getString("params")?.trim()?.takeIf { it.isNotBlank() }
+                val stripeColor = btn.getObject("solid").getLong("leftStripeColor", 0xFF6366F1L)
+                items.add(
+                    YtmMoodItem(
+                        title = title,
+                        stripeColorArgb = stripeColor,
+                        browseId = browseId,
+                        params = params,
+                    ),
+                )
+            }
+            if (items.isNotEmpty()) {
+                sections.add(YtmMoodSection(title = sectionTitle, items = items))
+            }
+        }
+        return sections
+    }
+
+    /** Browses one live Mood & Genres category (`FEmusic_moods_and_genres_category` + params). */
+    fun browseMoodPage(
+        browseId: String,
+        params: String? = null,
+        glOverride: String? = null,
+        hlOverride: String? = null,
+        limit: Int = 30,
+    ): YtmMoodPage? {
+        if (browseId.isBlank()) return null
+        val body = JsonObject().apply {
+            put("context", webRemixContext(glOverride = glOverride, hlOverride = hlOverride))
+            put("browseId", browseId)
+            if (!params.isNullOrBlank()) put("params", params)
+        }
+        val root = postJson(YTM_BROWSE_URL, body) ?: return null
+        val title = extractRunsText(
+            root.getObject("header").getObject("musicHeaderRenderer").getObject("title").getArray("runs"),
+        )?.trim().orEmpty()
+        return YtmMoodPage(
+            title = title,
+            songs = parseSearchOrBrowseSongsJson(root, relaxed = true).take(limit),
+            playlists = parseSearchCollectionsJson(root).take(limit),
+        )
     }
 
     /**
@@ -1009,6 +1422,37 @@ object YouTubeMusicInnertube {
         preserveProviderOrder = true,
     )
 
+    private fun extractCollectionThumbUrl(node: JsonObject): String? {
+        val candidates = listOfNotNull(
+            node.getObject("thumbnail").getObject("musicThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"),
+            node.getObject("thumbnailRenderer").getObject("musicThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"),
+            node.getObject("thumbnail").getObject("croppedSquareThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"),
+            node.getObject("thumbnailRenderer").getObject("croppedSquareThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"),
+            node.getObject("thumbnail").getArray("thumbnails"),
+        )
+        for (arr in candidates) {
+            if (arr.isEmpty()) continue
+            var bestUrl: String? = null
+            var bestHeight = -1
+            for (i in 0 until arr.size) {
+                val obj = arr.getObject(i) ?: continue
+                val url = obj.getString("url", "").trim()
+                if (url.isBlank()) continue
+                val h = obj.getInt("height", 0)
+                if (h >= bestHeight) {
+                    bestHeight = h
+                    bestUrl = url
+                }
+            }
+            if (!bestUrl.isNullOrBlank()) {
+                return bestUrl
+                    .replace(Regex("""=w\d+-h\d+[^/]*$"""), "=w544-h544-l90-rj")
+                    .replace(Regex("""=s\d+[^/]*$"""), "=s544")
+            }
+        }
+        return null
+    }
+
     /**
      * Albums and playlists live in two-row and responsive renderers with a browse endpoint.
      * Classification uses YTM pageType first, then browse-id shape and subtitle as fallbacks.
@@ -1036,17 +1480,12 @@ object YouTubeMusicInnertube {
             val isPlaylist = pageType == "MUSIC_PAGE_TYPE_PLAYLIST" ||
                 browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK")
             if (!isAlbum && !isPlaylist) continue
-            val thumbs = card.getObject("thumbnail")
-                .getObject("musicThumbnailRenderer")
-                .getObject("thumbnail")
-                .getArray("thumbnails")
-            val (thumbUrl, _) = parseThumbnails(thumbs, browseId)
             collections.add(
                 YtmCollection(
                     browseId = browseId,
                     title = title,
                     subtitle = subtitle,
-                    thumb = thumbUrl.takeIf { it.isNotBlank() && !it.contains("i.ytimg.com/vi/") },
+                    thumb = extractCollectionThumbUrl(card),
                     isAlbum = isAlbum && !isPlaylist,
                 ),
             )
@@ -1072,22 +1511,12 @@ object YouTubeMusicInnertube {
                 browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK")
             if (!isAlbum && !isPlaylist) continue
 
-            val thumbs = renderer.getObject("thumbnail")
-                .getObject("musicThumbnailRenderer")
-                .getObject("thumbnail")
-                .getArray("thumbnails")
-                ?: renderer.getObject("thumbnailRenderer")
-                    .getObject("musicThumbnailRenderer")
-                    .getObject("thumbnail")
-                    .getArray("thumbnails")
-                ?: renderer.getObject("thumbnail").getArray("thumbnails")
-            val (thumbUrl, _) = parseThumbnails(thumbs, browseId)
             collections.add(
                 YtmCollection(
                     browseId = browseId,
                     title = title,
                     subtitle = subtitle,
-                    thumb = thumbUrl.takeIf { it.isNotBlank() && !it.contains("i.ytimg.com/vi/") },
+                    thumb = extractCollectionThumbUrl(renderer),
                     isAlbum = isAlbum && !isPlaylist,
                 ),
             )

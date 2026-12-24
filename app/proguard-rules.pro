@@ -5,7 +5,9 @@
 -dontobfuscate
 
 ## NewPipeExtractor
+-keep class org.schabi.newpipe.extractor.** { *; }
 -keep class org.schabi.newpipe.extractor.timeago.patterns.** { *; }
+-dontwarn org.schabi.newpipe.**
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
     <fields>;
 }

@@ -282,8 +282,8 @@ fun MiniPlayer(
     LaunchedEffect(song.id, prevSong?.id, nextSong?.id) {
         listOfNotNull(prevSong, nextSong).forEach { adj ->
             val url = adj.thumb?.let { com.velvet.app.data.thumbSized(it, miniPx) } ?: return@forEach
-            coil.Coil.imageLoader(miniContext).enqueue(
-                coil.request.ImageRequest.Builder(miniContext)
+            coil3.SingletonImageLoader.get(miniContext).enqueue(
+                coil3.request.ImageRequest.Builder(miniContext)
                     .data(url)
                     .memoryCacheKey("mini_art_${adj.id}")
                     .build(),
@@ -904,12 +904,13 @@ fun NowPlayingScreen(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            "Now Playing",
+                            "NOW PLAYING",
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = if (radioSubtitle != null) 14.sp else 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = if (radioSubtitle != null) 12.sp else 13.5.sp,
+                                letterSpacing = 1.8.sp,
                             ),
-                            color = velvetColors.text,
+                            color = velvetColors.text.copy(alpha = 0.90f),
                             maxLines = 1,
                         )
                         if (radioSubtitle != null) {
@@ -1023,9 +1024,9 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val artworkSize = minOf(maxWidth - 16.dp, maxHeight - 8.dp, 348.dp)
+                    val artworkSize = minOf(maxWidth - 8.dp, maxHeight - 8.dp, 368.dp)
                     if (artworkSize > 16.dp) {
-                        val artworkCorner = 16.dp
+                        val artworkCorner = 20.dp
                         val artPlayScale by animateFloatAsState(
                             targetValue = if (isPlaying) 1f else 0.86f,
                             animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
@@ -1036,8 +1037,8 @@ fun NowPlayingScreen(
                         LaunchedEffect(song.id, prevSong?.id, nextSong?.id, artPx) {
                             listOfNotNull(prevSong, nextSong).forEach { adj ->
                                 val url = adj.thumb?.let { com.velvet.app.data.thumbSized(it, artPx) } ?: return@forEach
-                                coil.Coil.imageLoader(context).enqueue(
-                                    coil.request.ImageRequest.Builder(context)
+                                coil3.SingletonImageLoader.get(context).enqueue(
+                                    coil3.request.ImageRequest.Builder(context)
                                         .data(url)
                                         .memoryCacheKey("np_art_${adj.id}")
                                         .build(),
@@ -1242,36 +1243,6 @@ fun NowPlayingScreen(
                                 }
                             }
 
-                            // Floating Share Button directly positioned in the top-right corner of the album sleeve
-                            Box(
-                                modifier = Modifier
-                                    .size(artworkSize)
-                                    .graphicsLayer {
-                                        translationX = offset
-                                        scaleX = artPlayScale * (1f - 0.08f * absProgress)
-                                        scaleY = artPlayScale * (1f - 0.08f * absProgress)
-                                        alpha = (1f - absProgress * 1.4f).coerceIn(0f, 1f)
-                                    },
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 12.dp, end = 12.dp)
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isDark) Color(0x66000000) else velvetColors.surface.copy(alpha = 0.88f))
-                                        .border(0.5.dp, if (isDark) Color(0x33FFFFFF) else velvetColors.glassBorder, CircleShape)
-                                        .clickable { shareSong(context, song) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Default.Share,
-                                        contentDescription = "Share",
-                                        tint = if (isDark) Color.White else velvetColors.text,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
                         }
                         }
                     }
@@ -1319,13 +1290,13 @@ fun NowPlayingScreen(
                         }
                     }
 
-                    // Heart/Favorite inside circular button with glowing theme accent border
+                    // Outlined circular Heart/Favorite button matching reference UI
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(velvetColors.surface)
-                            .border(1.5.dp, accent, CircleShape)
+                            .background(Color.Transparent)
+                            .border(1.6.dp, accent, CircleShape)
                             .clickable { VelvetApp.library.toggleLike(song) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1461,11 +1432,11 @@ private fun SeekbarTimelineSection(
             Text(
                 quality.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 0.85.sp,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = 0.6.sp,
                 ),
-                color = accent.copy(alpha = 0.88f),
+                color = velvetColors.muted.copy(alpha = 0.90f),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clickable { PlayerConnection.setHiRes(!hiRes) },
@@ -1513,10 +1484,8 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(shuffleScale)
-                .size(46.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(velvetColors.surface)
-                .border(1.dp, if (shuffleMode != ShuffleMode.OFF) accent else velvetColors.glassBorder, CircleShape)
                 .clickable(
                     interactionSource = shuffleInteractionSource,
                     indication = null,
@@ -1533,8 +1502,8 @@ private fun ModernControlDock(accent: Color) {
                     Icon(
                         AppIcons.Shuffle,
                         contentDescription = "Shuffle off",
-                        tint = velvetColors.muted,
-                        modifier = Modifier.size(22.dp),
+                        tint = velvetColors.text.copy(alpha = 0.92f),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 ShuffleMode.STANDARD -> {
@@ -1542,7 +1511,7 @@ private fun ModernControlDock(accent: Color) {
                         AppIcons.Shuffle,
                         contentDescription = "Shuffle on",
                         tint = accent,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 ShuffleMode.SMART -> {
@@ -1551,13 +1520,13 @@ private fun ModernControlDock(accent: Color) {
                             AppIcons.Shuffle,
                             contentDescription = "Smart Shuffle on",
                             tint = accent,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = 4.dp, y = (-4).dp)
-                                .size(9.dp)
+                                .size(8.dp)
                                 .background(accent, CircleShape),
                         )
                     }
@@ -1615,12 +1584,12 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(playPauseScale)
-                .size(68.dp)
+                .size(72.dp)
                 .shadow(
-                    elevation = if (isPressed) 8.dp else 18.dp,
+                    elevation = if (isPressed) 6.dp else 18.dp,
                     shape = CircleShape,
-                    spotColor = accent.copy(alpha = 0.65f),
-                    ambientColor = accent.copy(alpha = 0.45f),
+                    spotColor = accent.copy(alpha = 0.58f),
+                    ambientColor = accent.copy(alpha = 0.36f),
                 )
                 .clip(CircleShape)
                 .background(accent)
@@ -1645,7 +1614,7 @@ private fun ModernControlDock(accent: Color) {
             ) { state ->
                 when (state) {
                     2 -> CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(30.dp),
                         color = playPauseIconColor,
                         strokeWidth = 3.dp,
                     )
@@ -1653,13 +1622,13 @@ private fun ModernControlDock(accent: Color) {
                         AppIcons.Pause,
                         contentDescription = "Pause",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(34.dp),
                     )
                     else -> Icon(
                         AppIcons.Play,
                         contentDescription = "Play",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(34.dp),
                     )
                 }
             }
@@ -1709,10 +1678,8 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(repeatScale)
-                .size(46.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(velvetColors.surface)
-                .border(1.dp, if (repeatMode != Player.REPEAT_MODE_OFF) accent else velvetColors.glassBorder, CircleShape)
                 .clickable(
                     interactionSource = repeatInteractionSource,
                     indication = null,
@@ -1727,8 +1694,8 @@ private fun ModernControlDock(accent: Color) {
             Icon(
                 if (repeatMode == Player.REPEAT_MODE_ONE) AppIcons.RepeatOne else AppIcons.Repeat,
                 contentDescription = "Repeat",
-                tint = if (repeatMode == Player.REPEAT_MODE_OFF) velvetColors.muted else accent,
-                modifier = Modifier.size(22.dp),
+                tint = if (repeatMode == Player.REPEAT_MODE_OFF) velvetColors.text.copy(alpha = 0.92f) else accent,
+                modifier = Modifier.size(24.dp),
             )
         }
     }
@@ -1771,115 +1738,117 @@ private fun PlayerBottomCards(
         label = "sleepScale",
     )
 
-    Row(
+    val dividerColor = velvetColors.text.copy(alpha = if (isDark) 0.14f else 0.12f)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 4.dp),
     ) {
-        // Button 1: ULT Bass (sleek icon-only tonal pill)
         Box(
             modifier = Modifier
-                .weight(1f)
-                .scale(ultraScale)
-                .height(50.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .then(
-                    if (ultra) {
-                        Modifier
-                            .background(accent.copy(alpha = if (isDark) 0.20f else 0.14f))
-                            .border(1.5.dp, accent, RoundedCornerShape(18.dp))
-                    } else {
-                        Modifier
-                            .background(velvetColors.raised)
-                            .border(1.dp, velvetColors.rule, RoundedCornerShape(18.dp))
-                    }
+                .fillMaxWidth()
+                .height(0.75.dp)
+                .background(dividerColor.copy(alpha = if (isDark) 0.08f else 0.08f)),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Button 1: ULT Bass
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .scale(ultraScale)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(
+                        interactionSource = ultraInteraction,
+                        indication = null,
+                    ) {
+                        try {
+                            haptic.tapFeedback()
+                        } catch (_: Exception) {}
+                        onUltraToggle()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    AppIcons.UltBass,
+                    contentDescription = "ULT Bass",
+                    tint = if (ultra) accent else velvetColors.text.copy(alpha = 0.88f),
+                    modifier = Modifier.size(24.dp),
                 )
-                .clickable(
-                    interactionSource = ultraInteraction,
-                    indication = null,
-                ) {
-                    try {
-                        haptic.tapFeedback()
-                    } catch (_: Exception) {}
-                    onUltraToggle()
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                AppIcons.UltBass,
-                contentDescription = "ULT Bass",
-                tint = if (ultra) accent else velvetColors.text.copy(alpha = 0.78f),
-                modifier = Modifier.size(24.dp),
-            )
-        }
+            }
 
-        // Button 2: Queue (sleek icon-only tonal pill)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .captureOriginOnPress(cornerRadiusDp = 18f)
-                .scale(queueScale)
-                .height(50.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(velvetColors.raised)
-                .border(1.dp, velvetColors.rule, RoundedCornerShape(18.dp))
-                .clickable(
-                    interactionSource = queueInteraction,
-                    indication = null,
-                ) {
-                    try {
-                        haptic.tapFeedback()
-                    } catch (_: Exception) {}
-                    onQueue()
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                AppIcons.QueueMusic,
-                contentDescription = "Queue",
-                tint = velvetColors.text.copy(alpha = 0.78f),
-                modifier = Modifier.size(24.dp),
+            Box(
+                modifier = Modifier
+                    .width(0.85.dp)
+                    .height(22.dp)
+                    .background(dividerColor),
             )
-        }
 
-        // Button 3: Sleep Timer (sleek icon-only tonal pill)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .captureOriginOnPress(cornerRadiusDp = 18f)
-                .scale(sleepScale)
-                .height(50.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .then(
-                    if (sleepActive) {
-                        Modifier
-                            .background(accent.copy(alpha = if (isDark) 0.20f else 0.14f))
-                            .border(1.5.dp, accent, RoundedCornerShape(18.dp))
-                    } else {
-                        Modifier
-                            .background(velvetColors.raised)
-                            .border(1.dp, velvetColors.rule, RoundedCornerShape(18.dp))
-                    }
+            // Button 2: Queue
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .captureOriginOnPress(cornerRadiusDp = 14f)
+                    .scale(queueScale)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(
+                        interactionSource = queueInteraction,
+                        indication = null,
+                    ) {
+                        try {
+                            haptic.tapFeedback()
+                        } catch (_: Exception) {}
+                        onQueue()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    AppIcons.QueueMusic,
+                    contentDescription = "Queue",
+                    tint = velvetColors.text.copy(alpha = 0.88f),
+                    modifier = Modifier.size(24.dp),
                 )
-                .clickable(
-                    interactionSource = sleepInteraction,
-                    indication = null,
-                ) {
-                    try {
-                        haptic.tapFeedback()
-                    } catch (_: Exception) {}
-                    onSleep()
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                AppIcons.Timer,
-                contentDescription = if (sleepActive) "Sleep Timer (${sleepLabel(sleep)})" else "Sleep Timer",
-                tint = if (sleepActive) accent else velvetColors.text.copy(alpha = 0.78f),
-                modifier = Modifier.size(24.dp),
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(0.85.dp)
+                    .height(22.dp)
+                    .background(dividerColor),
             )
+
+            // Button 3: Sleep Timer
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .captureOriginOnPress(cornerRadiusDp = 14f)
+                    .scale(sleepScale)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(
+                        interactionSource = sleepInteraction,
+                        indication = null,
+                    ) {
+                        try {
+                            haptic.tapFeedback()
+                        } catch (_: Exception) {}
+                        onSleep()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    AppIcons.Timer,
+                    contentDescription = if (sleepActive) "Sleep Timer (${sleepLabel(sleep)})" else "Sleep Timer",
+                    tint = if (sleepActive) accent else velvetColors.text.copy(alpha = 0.88f),
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }

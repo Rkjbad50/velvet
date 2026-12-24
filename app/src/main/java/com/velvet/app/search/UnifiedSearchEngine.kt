@@ -102,9 +102,17 @@ class UnifiedSearchEngine(
      * (plus a short 380ms window for NewPipe fallback) resolves, then enriches in parallel with
      * related songs, late fallback results, and collateral album/artist context.
      */
+    @Volatile
+    private var innertubeCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var newPipeCooldownUntilMs: Long = 0L
+
     fun searchProgressive(
         query: String,
         tasteContext: SearchTasteContext? = null,
+        /** false = only stage 1 (ytmSearch + fallback); skip extra related/collateral calls. */
+        enrich: Boolean = true,
     ): Flow<UnifiedSearchResponse> = flow {
         if (query.isBlank()) {
             emit(UnifiedSearchResponse(query, emptyList(), null))
@@ -112,10 +120,29 @@ class UnifiedSearchEngine(
         }
         val emptyFallback = YouTube.TopResults(emptyList(), emptyList(), emptyList(), emptyList())
         coroutineScope {
-            val primaryJob = async { runCatching { ytmSearch(query) }.getOrDefault(YtmSearchBundle()) }
-            val secondaryJob = async {
-                runCatching { withTimeoutOrNull(2600L) { fallbackSearch(query) } ?: emptyFallback }
-                    .getOrDefault(emptyFallback)
+            val now = System.currentTimeMillis()
+            val primaryJob = if (now >= innertubeCooldownUntilMs) {
+                async {
+                    val res = runCatching { ytmSearch(query) }.getOrDefault(YtmSearchBundle())
+                    if (res.songs.isEmpty() && res.artists.isEmpty() && res.collections.isEmpty() &&
+                        (com.velvet.app.data.YouTubeMusicInnertube.lastSearchHttpCode == 403 ||
+                            com.velvet.app.data.YouTubeMusicInnertube.lastSearchHttpCode == 429)
+                    ) {
+                        innertubeCooldownUntilMs = System.currentTimeMillis() + 60_000L
+                    }
+                    res
+                }
+            } else {
+                async { YtmSearchBundle() }
+            }
+            val secondaryJob = if (now >= newPipeCooldownUntilMs) {
+                async {
+                    runCatching { withTimeoutOrNull(6500L) { fallbackSearch(query) } }
+                        .onFailure { newPipeCooldownUntilMs = System.currentTimeMillis() + 60_000L }
+                        .getOrNull() ?: emptyFallback
+                }
+            } else {
+                async { emptyFallback }
             }
 
             val ytm = primaryJob.await()
@@ -123,6 +150,7 @@ class UnifiedSearchEngine(
             val fastFallback = if (ytmHasPrimary) {
                 withTimeoutOrNull(380L) { secondaryJob.await() }
             } else {
+                // When YTM search is empty or rate-limited (e.g. HTTP 403), rely on NewPipe backup cleanly
                 secondaryJob.await()
             }
 
@@ -143,7 +171,7 @@ class UnifiedSearchEngine(
             }
 
             val topSong = initialStage1.topEntity?.song
-            val relatedDeferred: kotlinx.coroutines.Deferred<List<Song>>? = if (topSong != null) {
+            val relatedDeferred: kotlinx.coroutines.Deferred<List<Song>>? = if (enrich && topSong != null) {
                 async {
                     runCatching { withTimeoutOrNull(2200L) { relatedSongs(topSong.id, 30) } ?: emptyList() }
                         .getOrDefault(emptyList())
@@ -151,7 +179,7 @@ class UnifiedSearchEngine(
             } else {
                 null
             }
-            val collateralDeferred: kotlinx.coroutines.Deferred<YtmSearchBundle>? = if (topSong != null) {
+            val collateralDeferred: kotlinx.coroutines.Deferred<YtmSearchBundle>? = if (enrich && topSong != null) {
                 async {
                     val expandedQuery = listOf(topSong.title, topSong.artist).filter { it.isNotBlank() }.joinToString(" ")
                     runCatching { withTimeoutOrNull(2200L) { ytmSearch(expandedQuery) } ?: YtmSearchBundle() }

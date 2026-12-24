@@ -192,14 +192,14 @@ private fun DevDependenciesUpdateCard() {
             // Networking, Media & Image
             DependencyEntry("Media3 (ExoPlayer)", BuildConfig.MEDIA3_VERSION, "androidx/media"),
             DependencyEntry("OkHttp", BuildConfig.OKHTTP_VERSION, "square/okhttp"),
-            DependencyEntry("Coil Image Loader", "2.7.0", "coil-kt/coil"),
+            DependencyEntry("Coil Image Loader", "3.7.0", "coil-kt/coil"),
             // Language, UI & Runtime
             DependencyEntry("Kotlin", BuildConfig.KOTLIN_VERSION, "JetBrains/kotlin"),
-            DependencyEntry("Jetpack Compose BOM", BuildConfig.COMPOSE_VERSION, null, status = "Latest stable Compose BOM"),
+            DependencyEntry("Jetpack Compose BOM", BuildConfig.COMPOSE_VERSION, null, status = "Latest Compose BOM (SDK 37)"),
             DependencyEntry("kotlinx.coroutines", "1.11.0", "Kotlin/kotlinx.coroutines"),
             DependencyEntry("kotlinx.serialization", "1.13.0", "Kotlin/kotlinx.serialization"),
             // AndroidX & Platform
-            DependencyEntry("AndroidX Core KTX", "1.15.0", null, status = "Platform core utilities"),
+            DependencyEntry("AndroidX Core KTX", "1.19.0", null, status = "Platform core utilities"),
             DependencyEntry("AndroidX Activity Compose", "1.9.3", null, status = "Edge-to-edge & back handling"),
             DependencyEntry("AndroidX Lifecycle Compose", "2.8.7", null, status = "ViewModel & StateFlow lifecycle"),
             DependencyEntry("AndroidX Palette KTX", "1.1.0", null, status = "Dynamic cover art color extraction"),
