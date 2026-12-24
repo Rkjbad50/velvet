@@ -395,12 +395,13 @@ object AppIcons {
     val DragHandle = icon("M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z")
     val Search = icon("M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z")
     val GridView = icon("M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z")
-    // Flaticon-style bass subwoofer speaker icon (cabinet + tweeter + woofer cone)
+    // 5-bar rounded soundwave icon for ULT Bass
     val UltBass = icon(
-        "M7.5 2h9A2.5 2.5 0 0 1 19 4.5v15a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 19.5v-15A2.5 2.5 0 0 1 7.5 2zm0 2a.5.5 0 0 0-.5.5v15a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5v-15a.5.5 0 0 0-.5-.5h-9z" +
-            "M12 5.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" +
-            "M12 10.3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm0 1.6a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2z" +
-            "M12 13.3a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z",
+        "M1.5 8.8a1 1 0 0 1 2 0v6.4a1 1 0 0 1 -2 0z" +
+            "M6.25 5.4a1 1 0 0 1 2 0v13.2a1 1 0 0 1 -2 0z" +
+            "M11 2.4a1 1 0 0 1 2 0v19.2a1 1 0 0 1 -2 0z" +
+            "M15.75 5.4a1 1 0 0 1 2 0v13.2a1 1 0 0 1 -2 0z" +
+            "M20.5 8.8a1 1 0 0 1 2 0v6.4a1 1 0 0 1 -2 0z",
     )
 
     private fun icon(path: String): ImageVector =
