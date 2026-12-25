@@ -459,7 +459,7 @@ class PlaybackService : MediaSessionService() {
                 deck.volume = g.incoming
                 if (t >= 1f) break
                 val durA = exo.duration
-                if (durA > 0L && (durA - exo.currentPosition) <= 180L) break
+                if (durA > 0L && (durA - exo.currentPosition) <= 450L) break
                 delay(16L)
             }
 
@@ -494,12 +494,14 @@ class PlaybackService : MediaSessionService() {
                 "Promoting deck startId=$startId -> nextId=$nextId before=${beforeItems.size} after=${afterItems.size} deckTotal=${deck.mediaItemCount}",
             )
 
-            // Inform PlayerConnection FIRST so when MediaSession swaps players,
-            // reconcileFromPlayer() sees `prevQueueCurrentId == nextSong.id` and NEVER calls syncToExoPlayer/seekTo(0)!
+            // Remove listener & pause oldDeck BEFORE swapping MediaSession so it can never emit a stale AUTO event
+            oldDeck.removeListener(listener)
+            oldDeck.pause()
+
+            // Inform PlayerConnection FIRST (arming the 2.5s crossfade IPC guard)
             val newSong = nextItem.toSong()
             PlayerConnection.onCrossfadePromoted(newSong)
 
-            oldDeck.removeListener(listener)
             uhqUpscaler = deckUhq
             exo = deck
             player = deck
@@ -518,7 +520,6 @@ class PlaybackService : MediaSessionService() {
             serviceCheckpointScheduler.scheduleDebounced()
 
             // Release old outgoing deck cleanly after promoting `deck`
-            oldDeck.pause()
             oldDeck.release()
         } finally {
             if (!promoted) {

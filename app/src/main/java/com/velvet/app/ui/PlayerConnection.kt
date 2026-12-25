@@ -470,16 +470,30 @@ object PlayerConnection {
         }
     }
 
+    @Volatile private var crossfadePromotedId: String? = null
+    @Volatile private var crossfadeGuardUntilMs: Long = 0L
+
     private fun syncToExoPlayer(
         playlistStart: PlaylistStart? = null,
         isRadio: Boolean = isRadioActive,
         autoPlay: Boolean = true,
         startPositionMs: Long = 0L,
     ) {
+        val directPlayer = controller ?: PlaybackService.player
+        val guardId = crossfadePromotedId
+        if (guardId != null && monoNowMs() < crossfadeGuardUntilMs) {
+            if (directPlayer?.currentMediaItem?.mediaId == guardId) {
+                crossfadePromotedId = null
+                crossfadeGuardUntilMs = 0L
+            } else {
+                // MediaSession IPC handover from old crossfade deck is still in flight;
+                // never let a stale oldDeck mediaId trigger setMediaItems(..., 0, 0L)!
+                return
+            }
+        }
         val parentArt = activeParentAlbumArt
         pendingExpectedExoSongId = queueManager.current?.id
         pendingExpectedExoUntilMs = monoNowMs() + 900L
-        val directPlayer = controller ?: PlaybackService.player
         val isQueueOnlyMutation = directPlayer != null &&
             directPlayer.mediaItemCount > 0 &&
             directPlayer.currentMediaItem?.mediaId == queueManager.current?.id &&
@@ -786,6 +800,8 @@ object PlayerConnection {
         )
         pendingExpectedExoSongId = null
         pendingExpectedExoUntilMs = 0L
+        crossfadePromotedId = nextSong.id
+        crossfadeGuardUntilMs = monoNowMs() + 2_500L
         trackStartedAt = System.currentTimeMillis()
         lastRecordedEventSongId = null
         syncQueueState(resetPositionOnTrackChange = false)
