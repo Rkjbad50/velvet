@@ -304,23 +304,40 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
             libraryIndex = libraryIndex,
             featureRepository = trackFeatureRepository,
             directYtmRadioProvider = { seed ->
-                val directClone = com.velvet.app.data.YouTubeMusicInnertube.fetchDirectAutoplayClone(
-                    videoId = seed.id,
-                    minCount = 22,
-                    seedTitle = seed.title,
-                    seedArtist = seed.artist,
-                )
-                if (directClone.size >= 10) {
-                    directClone
-                } else {
-                    val related = StreamResolver.relatedWithContinuation(
+                // Exact grapedjuice/ytm-rs radio logic (RDAMVM{id}, params="wAEB8gECeAE%3D",
+                // AUTOMIX_SETTING_NORMAL, playlistPanelVideoWrapperRenderer unwrap, audio-only preference)
+                val ytmRsRadio = runCatching {
+                    com.velvet.app.search.YtmRsBrowse.radio(
                         videoId = seed.id,
-                        seedHint = seed,
-                        loadNextPage = true,
-                        minRawCandidates = 20,
-                        maxContinuationPages = 1,
+                        limit = 28,
                     )
-                    (directClone + related).distinctBy { it.id }
+                }.getOrDefault(emptyList())
+                if (ytmRsRadio.size >= 10) {
+                    ytmRsRadio
+                } else {
+                    val directClone = runCatching {
+                        com.velvet.app.data.YouTubeMusicInnertube.fetchDirectAutoplayClone(
+                            videoId = seed.id,
+                            minCount = 22,
+                            seedTitle = seed.title,
+                            seedArtist = seed.artist,
+                        )
+                    }.getOrDefault(emptyList())
+                    val merged = (ytmRsRadio + directClone).distinctBy { it.id }
+                    if (merged.size >= 10) {
+                        merged
+                    } else {
+                        val related = runCatching {
+                            StreamResolver.relatedWithContinuation(
+                                videoId = seed.id,
+                                seedHint = seed,
+                                loadNextPage = true,
+                                minRawCandidates = 20,
+                                maxContinuationPages = 1,
+                            )
+                        }.getOrDefault(emptyList())
+                        (merged + related).distinctBy { it.id }
+                    }
                 }
             },
         )

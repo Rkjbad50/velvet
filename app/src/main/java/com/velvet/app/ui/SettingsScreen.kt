@@ -331,82 +331,84 @@ fun SettingsScreen(onBack: () -> Unit) {
                 icon = Icons.Default.PlayArrow,
                 onChange = library::setGaplessPlayback,
             )
-            // Crossfade (ytm-rs dual-deck curve: Smooth / Linear / Bass Swap) in a distinct bordered card
+            // Crossfade (exact Spotify-style flat layout)
             val cfSeconds = data.eq.crossfadeSeconds
             val cfStyle = com.velvet.app.playback.CrossfadeStyle.fromId(data.eq.crossfadeStyle)
-            val cfActive = cfSeconds > 0
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(if (cfActive) velvetColors.accent.copy(alpha = 0.08f) else velvetColors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = if (cfActive) velvetColors.accent.copy(alpha = 0.55f) else velvetColors.glassBorder,
-                        shape = RoundedCornerShape(18.dp),
-                    )
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
             ) {
+                Text(
+                    text = "Crossfade",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = velvetColors.text,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Adjust the length of fading and overlap in between tracks.",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                    color = velvetColors.muted,
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Crossfade",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = velvetColors.text,
-                        )
-                        Text(
-                            if (cfSeconds <= 0) "Off · Plays full track" else "${cfSeconds}s · ${cfStyle.label} transition",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = velvetColors.muted,
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = if (cfActive) velvetColors.accent.copy(alpha = 0.16f) else velvetColors.raised,
-                    ) {
-                        Text(
-                            if (cfSeconds <= 0) "Off" else "${cfSeconds}s",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (cfActive) velvetColors.accentText else velvetColors.muted,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
+                    Text(
+                        text = "${cfSeconds} s",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = if (cfSeconds > 0) velvetColors.text else velvetColors.muted,
+                        modifier = Modifier.width(34.dp),
+                    )
+                    androidx.compose.material3.Slider(
+                        value = cfSeconds.toFloat(),
+                        onValueChange = { v -> library.setCrossfade(v.toInt()) },
+                        valueRange = 0f..12f,
+                        steps = 11,
+                        modifier = Modifier.weight(1f),
+                        colors = androidx.compose.material3.SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = velvetColors.accent,
+                            inactiveTrackColor = velvetColors.muted.copy(alpha = 0.28f),
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent,
+                        ),
+                    )
+                    Text(
+                        text = "12 s",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = velvetColors.muted,
+                        modifier = Modifier.width(30.dp),
+                    )
                 }
-                androidx.compose.material3.Slider(
-                    value = cfSeconds.toFloat(),
-                    onValueChange = { v -> library.setCrossfade(v.toInt()) },
-                    valueRange = 0f..12f,
-                    steps = 11,
-                )
-                if (cfActive) {
+                if (cfSeconds > 0) {
+                    Spacer(Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         com.velvet.app.playback.CrossfadeStyle.entries.forEach { st ->
                             val active = cfStyle == st
                             Surface(
                                 shape = CircleShape,
-                                color = if (active) velvetColors.accent else velvetColors.raised,
+                                color = if (active) velvetColors.accent.copy(alpha = 0.18f) else Color.Transparent,
                                 border = androidx.compose.foundation.BorderStroke(
                                     1.dp,
-                                    if (active) velvetColors.accent else velvetColors.glassBorder,
+                                    if (active) velvetColors.accent.copy(alpha = 0.7f) else velvetColors.glassBorder,
                                 ),
                                 onClick = { library.setCrossfade(cfSeconds, st.id) },
                             ) {
                                 Text(
                                     text = st.label,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) velvetColors.onAccent else velvetColors.text,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) velvetColors.accentText else velvetColors.muted,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                 )
                             }
                         }
