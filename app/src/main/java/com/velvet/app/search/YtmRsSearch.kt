@@ -126,6 +126,14 @@ object YtmRsSearch {
     private val PLAY_COUNT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*([KMB])?\s*(plays?|views?)""", RegexOption.IGNORE_CASE)
     private val DATE_TEXT_REGEX = Regex("""^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}$|^\d{4}$""", RegexOption.IGNORE_CASE)
 
+    private inline fun <T> safeCall(fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        fallback
+    }
+
     /** 7-way parallel search matching ytm-rs `Backend::search`. */
     suspend fun searchAll(query: String): YtmRsSearchResults = coroutineScope {
         val clean = query.trim()
@@ -133,13 +141,13 @@ object YtmRsSearch {
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
 
-        val leadDef = async(Dispatchers.IO) { runCatching { searchLead(clean, gl, hl) }.getOrDefault(YtmRsLead()) }
-        val songsDef = async(Dispatchers.IO) { runCatching { searchTrackPage(clean, YtmRsFilter.SONGS, gl, hl) }.getOrDefault(YtmRsTrackPage()) }
-        val videosDef = async(Dispatchers.IO) { runCatching { searchTrackPage(clean, YtmRsFilter.VIDEOS, gl, hl) }.getOrDefault(YtmRsTrackPage()) }
-        val albumsDef = async(Dispatchers.IO) { runCatching { searchCards(clean, YtmRsFilter.ALBUMS, gl, hl) }.getOrDefault(emptyList()) }
-        val artistsDef = async(Dispatchers.IO) { runCatching { searchCards(clean, YtmRsFilter.ARTISTS, gl, hl) }.getOrDefault(emptyList()) }
-        val playlistsDef = async(Dispatchers.IO) { runCatching { searchCards(clean, YtmRsFilter.PLAYLISTS, gl, hl) }.getOrDefault(emptyList()) }
-        val communityDef = async(Dispatchers.IO) { runCatching { searchCards(clean, YtmRsFilter.COMMUNITY, gl, hl) }.getOrDefault(emptyList()) }
+        val leadDef = async(Dispatchers.IO) { safeCall(YtmRsLead()) { searchLead(clean, gl, hl) } }
+        val songsDef = async(Dispatchers.IO) { safeCall(YtmRsTrackPage()) { searchTrackPage(clean, YtmRsFilter.SONGS, gl, hl) } }
+        val videosDef = async(Dispatchers.IO) { safeCall(YtmRsTrackPage()) { searchTrackPage(clean, YtmRsFilter.VIDEOS, gl, hl) } }
+        val albumsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.ALBUMS, gl, hl) } }
+        val artistsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.ARTISTS, gl, hl) } }
+        val playlistsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.PLAYLISTS, gl, hl) } }
+        val communityDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.COMMUNITY, gl, hl) } }
 
         val lead = leadDef.await()
         val songs = songsDef.await()

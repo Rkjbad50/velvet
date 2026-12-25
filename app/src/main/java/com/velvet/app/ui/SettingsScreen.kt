@@ -324,16 +324,94 @@ fun SettingsScreen(onBack: () -> Unit) {
                 icon = Icons.Default.PlayArrow,
                 onChange = library::setAutoplay,
             )
-            val gaplessPrefs = remember(context) { context.getSharedPreferences("velvet_audio_prefs", android.content.Context.MODE_PRIVATE) }
-            var gaplessEnabled by remember { mutableStateOf(gaplessPrefs.getBoolean("gapless_playback", true)) }
             ToggleRow(
                 title = "Gapless playback",
                 subtitle = "Seamless transitions with upcoming track preload",
-                checked = gaplessEnabled,
+                checked = data.gaplessPlayback,
                 icon = Icons.Default.PlayArrow,
-            ) { on ->
-                gaplessEnabled = on
-                gaplessPrefs.edit().putBoolean("gapless_playback", on).apply()
+                onChange = library::setGaplessPlayback,
+            )
+            // Crossfade (ytm-rs dual-deck curve: Smooth / Linear / Bass Swap) in a distinct bordered card
+            val cfSeconds = data.eq.crossfadeSeconds
+            val cfStyle = com.velvet.app.playback.CrossfadeStyle.fromId(data.eq.crossfadeStyle)
+            val cfActive = cfSeconds > 0
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (cfActive) velvetColors.accent.copy(alpha = 0.08f) else velvetColors.surface)
+                    .border(
+                        width = 1.dp,
+                        color = if (cfActive) velvetColors.accent.copy(alpha = 0.55f) else velvetColors.glassBorder,
+                        shape = RoundedCornerShape(18.dp),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Crossfade",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = velvetColors.text,
+                        )
+                        Text(
+                            if (cfSeconds <= 0) "Off · Plays full track" else "${cfSeconds}s · ${cfStyle.label} transition",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = velvetColors.muted,
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (cfActive) velvetColors.accent.copy(alpha = 0.16f) else velvetColors.raised,
+                    ) {
+                        Text(
+                            if (cfSeconds <= 0) "Off" else "${cfSeconds}s",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (cfActive) velvetColors.accentText else velvetColors.muted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                androidx.compose.material3.Slider(
+                    value = cfSeconds.toFloat(),
+                    onValueChange = { v -> library.setCrossfade(v.toInt()) },
+                    valueRange = 0f..12f,
+                    steps = 11,
+                )
+                if (cfActive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.velvet.app.playback.CrossfadeStyle.entries.forEach { st ->
+                            val active = cfStyle == st
+                            Surface(
+                                shape = CircleShape,
+                                color = if (active) velvetColors.accent else velvetColors.raised,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (active) velvetColors.accent else velvetColors.glassBorder,
+                                ),
+                                onClick = { library.setCrossfade(cfSeconds, st.id) },
+                            ) {
+                                Text(
+                                    text = st.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) velvetColors.onAccent else velvetColors.text,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             ToggleRow(
                 title = "Mix languages",
@@ -364,7 +442,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
             ActionRow(
                 title = "Equalizer & ULT Bass",
-                subtitle = "Bass boost, 5-band EQ and 3D sound",
+                subtitle = "Bass boost, 10-band EQ and 3D sound",
                 readout = if (data.eq.enabled) "Active" else "Off",
                 icon = Icons.Default.Build,
             ) { nav.open(Route.Equalizer) }

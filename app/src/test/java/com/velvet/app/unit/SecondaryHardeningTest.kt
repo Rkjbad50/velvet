@@ -37,7 +37,7 @@ class SecondaryHardeningTest {
 
             val res1 = store.load()
             assertTrue(res1 is LoadResult.Loaded)
-            assertTrue("First sync should create .bak", store.syncBackupIfChanged())
+            assertTrue("First load should ensure .bak exists", store.backupFileExistsForTest() || store.syncBackupIfChanged())
 
             val res2 = store.load()
             assertTrue(res2 is LoadResult.Loaded)

@@ -51,7 +51,9 @@ object YouTubeMusicInnertube {
         radioPageCache.clear()
         searchSongsCache.clear()
         searchAllCache.clear()
-        DiagnosticsLogger.i("ALGO-DEBUG", "InnertubeCache cleared session radio/search caches")
+        nextFetchStats.clear()
+        com.velvet.app.search.YtmRsBrowse.clearCaches()
+        DiagnosticsLogger.i("ALGO-DEBUG", "InnertubeCache cleared session radio/search/browse caches")
     }
     private const val WEB_REMIX_CLIENT_VERSION_FALLBACK = "1.20241120.01.00"
     private const val WEB_SESSION_TTL_MS = 24 * 60 * 60 * 1000L
@@ -408,7 +410,7 @@ object YouTubeMusicInnertube {
         val updatedAtMs: Long = System.currentTimeMillis(),
     )
 
-    private val nextFetchStats = java.util.concurrent.ConcurrentHashMap<String, NextRadioFetchStats>()
+    private val nextFetchStats = BoundedCache<String, NextRadioFetchStats>(80)
     private val radioPagers = BoundedCache<String, YtRadioPager>(64)
 
     fun peekNextStats(videoId: String): NextRadioFetchStats? = nextFetchStats[videoId]

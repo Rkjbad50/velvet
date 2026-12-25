@@ -515,7 +515,7 @@ private val SURVEY_GENRES = listOf(
     SurveyGenreOption("Rock", "Alt-rock, guitars & anthems", setOf("English", "Hindi", "Bengali"), Color(0xFFEF4444)),
 )
 
-private val resolvedArtistCache = ConcurrentHashMap<String, ArtistRef>()
+private val resolvedArtistCache = com.velvet.app.data.BoundedCache<String, ArtistRef>(120)
 
 private fun filterVerifiedArtistMatches(
     expectedName: String,
@@ -567,7 +567,13 @@ fun OnboardingSurveyScreen(
         }
     }
 
-    val avatarMap = remember { mutableStateMapOf<String, ArtistRef>().apply { putAll(resolvedArtistCache) } }
+    val avatarMap = remember {
+        mutableStateMapOf<String, ArtistRef>().apply {
+            resolvedArtistCache.snapshotKeys().forEach { key ->
+                resolvedArtistCache[key]?.let { put(key, it) }
+            }
+        }
+    }
     var artistQuery by remember { mutableStateOf("") }
     var selectedEra by remember { mutableStateOf(SurveyArtistEra.ALL) }
     var artistSearchResults by remember { mutableStateOf<List<ArtistRef>>(emptyList()) }

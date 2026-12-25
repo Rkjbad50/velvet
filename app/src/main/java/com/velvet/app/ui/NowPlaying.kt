@@ -187,9 +187,11 @@ internal fun rememberPosition(intervalMs: Long = 140): Long {
     var position by remember(songId) { mutableLongStateOf(PlayerConnection.positionMs()) }
     LaunchedEffect(controller, songId, isPlaying, intervalMs, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            position = PlayerConnection.positionMs()
+            if (!isPlaying) return@repeatOnLifecycle
             while (isActive) {
+                delay(intervalMs)
                 position = PlayerConnection.positionMs()
-                delay(if (isPlaying) intervalMs else maxOf(intervalMs, 240L))
             }
         }
     }
@@ -233,18 +235,32 @@ private fun NowPlayingArtworkCard(
     val shape = remember(artworkCorner) { RoundedCornerShape(artworkCorner) }
     val elevation by androidx.compose.animation.core.animateDpAsState(
         targetValue = when {
-            isPlaying && isDark -> 28.dp
-            isPlaying -> 20.dp
-            isDark -> 10.dp
-            else -> 8.dp
+            isPlaying && isDark -> 32.dp
+            isPlaying -> 24.dp
+            isDark -> 14.dp
+            else -> 10.dp
         },
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
         label = "npArtElevation",
     )
-    val sleeveEdgeColor = if (isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.06f)
+    val rimBrush = remember(isDark, artColor) {
+        if (isDark) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.26f),
+                    artColor.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.07f),
+                ),
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.70f),
+                    artColor.copy(alpha = 0.16f),
+                    Color.Black.copy(alpha = 0.09f),
+                ),
+            )
+        }
     }
     Box(
         modifier = modifier
@@ -252,11 +268,11 @@ private fun NowPlayingArtworkCard(
             .shadow(
                 elevation = elevation,
                 shape = shape,
-                ambientColor = if (isDark) Color.Black.copy(alpha = 0.55f) else artColor.copy(alpha = 0.28f),
-                spotColor = if (isDark) artColor.copy(alpha = if (isPlaying) 0.52f else 0.26f) else Color.Black.copy(alpha = if (isPlaying) 0.30f else 0.16f),
+                ambientColor = if (isDark) artColor.copy(alpha = if (isPlaying) 0.42f else 0.18f) else artColor.copy(alpha = 0.34f),
+                spotColor = if (isDark) artColor.copy(alpha = if (isPlaying) 0.68f else 0.32f) else artColor.copy(alpha = if (isPlaying) 0.42f else 0.20f),
             )
             .clip(shape)
-            .border(0.5.dp, sleeveEdgeColor, shape),
+            .background(if (isDark) Color(0xFF14151A) else Color(0xFFECEDF2)),
         contentAlignment = Alignment.Center,
     ) {
         Artwork(
@@ -265,6 +281,12 @@ private fun NowPlayingArtworkCard(
             corner = artworkCorner,
             crossfade = false,
             memoryCacheKey = "np_art_${cardSong.id}",
+        )
+        // Tactile top-lit sleeve rim (subtle luxury sheen along corners & edges)
+        Box(
+            Modifier
+                .matchParentSize()
+                .border(0.75.dp, rimBrush, shape),
         )
     }
 }
@@ -763,49 +785,55 @@ fun NowPlayingScreen(
             val isDark = velvetColors.surface.luminance() < 0.5f
             val artColor = rememberArtColor(song.thumb, fallback = accent)
             val isPlaying = PlayerConnection.isPlaying
-            // Cached ambient cover art gradient + radial bloom (zero per-frame Brush or List allocations)
+            // Multi-layered responsive ambient color bleed (scales cleanly on wide phones, small DPI & tablets)
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawWithCache {
-                        val baseAlpha = if (isDark) 0.36f else 0.20f
-                        val verticalColors = if (isDark) {
-                            listOf(
-                                artColor.copy(alpha = (baseAlpha * 1.15f).coerceIn(0.12f, 0.55f)),
-                                artColor.copy(alpha = (baseAlpha * 0.65f).coerceIn(0.06f, 0.35f)),
-                                artColor.copy(alpha = (baseAlpha * 0.25f).coerceIn(0.02f, 0.15f)),
-                                Color.Transparent,
-                                Color.Transparent,
-                            )
-                        } else {
-                            listOf(
-                                artColor.copy(alpha = (baseAlpha * 0.85f).coerceIn(0.06f, 0.26f)),
-                                artColor.copy(alpha = (baseAlpha * 0.40f).coerceIn(0.03f, 0.14f)),
-                                Color.Transparent,
-                                Color.Transparent,
-                            )
-                        }
+                        val baseAlpha = if (isDark) 0.44f else 0.24f
                         val verticalBrush = Brush.verticalGradient(
-                            colors = verticalColors,
+                            colors = if (isDark) {
+                                listOf(
+                                    artColor.copy(alpha = (baseAlpha * 1.18f).coerceIn(0.16f, 0.58f)),
+                                    artColor.copy(alpha = (baseAlpha * 0.74f).coerceIn(0.10f, 0.40f)),
+                                    artColor.copy(alpha = (baseAlpha * 0.36f).coerceIn(0.05f, 0.22f)),
+                                    artColor.copy(alpha = (baseAlpha * 0.14f).coerceIn(0.02f, 0.10f)),
+                                    Color.Black.copy(alpha = 0.32f),
+                                )
+                            } else {
+                                listOf(
+                                    artColor.copy(alpha = (baseAlpha * 1.00f).coerceIn(0.08f, 0.30f)),
+                                    artColor.copy(alpha = (baseAlpha * 0.58f).coerceIn(0.05f, 0.18f)),
+                                    artColor.copy(alpha = (baseAlpha * 0.22f).coerceIn(0.02f, 0.10f)),
+                                    Color.Transparent,
+                                )
+                            },
                             startY = 0f,
-                            endY = 1600f,
+                            endY = size.height.coerceAtLeast(1f),
                         )
-                        val bloomHeight = minOf(size.height, 480.dp.toPx())
-                        val radialBrush = Brush.radialGradient(
+                        val primaryBloomCenter = Offset(size.width * 0.5f, size.height * 0.36f)
+                        val primaryBloomRadius = maxOf(size.width, size.height * 0.62f) * 0.85f
+                        val primaryBloom = Brush.radialGradient(
                             colors = listOf(
-                                artColor.copy(alpha = (baseAlpha * 0.90f).coerceIn(0.08f, 0.45f)),
-                                artColor.copy(alpha = (baseAlpha * 0.35f).coerceIn(0.03f, 0.20f)),
+                                artColor.copy(alpha = (baseAlpha * 1.05f).coerceIn(0.12f, 0.50f)),
+                                artColor.copy(alpha = (baseAlpha * 0.42f).coerceIn(0.04f, 0.24f)),
                                 Color.Transparent,
                             ),
-                            center = Offset(size.width * 0.5f, bloomHeight * 0.5f),
-                            radius = 700f,
+                            center = primaryBloomCenter,
+                            radius = primaryBloomRadius.coerceAtLeast(1f),
+                        )
+                        val lowerEdgeGlow = Brush.radialGradient(
+                            colors = listOf(
+                                artColor.copy(alpha = if (isDark) 0.20f else 0.12f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.78f),
+                            radius = (size.width * 0.95f).coerceAtLeast(1f),
                         )
                         onDrawBehind {
                             drawRect(brush = verticalBrush)
-                            drawRect(
-                                brush = radialBrush,
-                                size = Size(size.width, bloomHeight),
-                            )
+                            drawRect(brush = primaryBloom)
+                            drawRect(brush = lowerEdgeGlow)
                         }
                     },
             )
@@ -855,7 +883,7 @@ fun NowPlayingScreen(
                         },
                     )
                     .systemBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding),
+                    .padding(start = 10.dp, end = 10.dp, bottom = bottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -863,7 +891,7 @@ fun NowPlayingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(start = 10.dp, end = 10.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Left slot mirrors the right action cluster (92.dp) so center text never overlaps icons
@@ -1024,12 +1052,14 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val artworkSize = minOf(maxWidth - 8.dp, maxHeight - 8.dp, 368.dp)
+                    // Responsive cover art: ~95% of display width on phones (and scales cleanly on wide phones, small-DPI & tablets)
+                    val targetWidth = (maxWidth + 20.dp) * 0.95f
+                    val artworkSize = minOf(targetWidth, maxWidth, maxHeight - 8.dp, 560.dp)
                     if (artworkSize > 16.dp) {
-                        val artworkCorner = 20.dp
+                        val artworkCorner = (artworkSize * 0.062f).coerceIn(18.dp, 30.dp)
                         val artPlayScale by animateFloatAsState(
-                            targetValue = if (isPlaying) 1f else 0.86f,
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+                            targetValue = if (isPlaying) 1f else 0.92f,
+                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 260f),
                             label = "npArtPlayScale",
                         )
                         val density = LocalDensity.current
@@ -1254,7 +1284,7 @@ fun NowPlayingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -1312,30 +1342,36 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(gap))
 
                 // Dynamic Seekbar & Timers (decoupled composable so live ticks never recompose full player)
-                SeekbarTimelineSection(
-                    song = song,
-                    quality = quality,
-                    hiRes = hiRes,
-                    accent = accent,
-                    seekbarStyle = "WIDE",
-                )
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                    SeekbarTimelineSection(
+                        song = song,
+                        quality = quality,
+                        hiRes = hiRes,
+                        accent = accent,
+                        seekbarStyle = "WIDE",
+                    )
+                }
 
                 Spacer(Modifier.height(gap))
 
                 // Playback Controls Dock (Clicky, Spring-Responsive & Accent Themed)
-                ModernControlDock(accent = accent)
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                    ModernControlDock(accent = accent)
+                }
 
                 Spacer(Modifier.height(gap))
 
                 // Bottom 3 Action Cards (ULT Bass, Queue, Sleep Timer)
-                PlayerBottomCards(
-                    ultra = ultra,
-                    sleep = sleep,
-                    accent = accent,
-                    onUltraToggle = { VelvetApp.library.updateEq { it.copy(ultra = !it.ultra) } },
-                    onQueue = { showQueue = true },
-                    onSleep = { showSleep = true },
-                )
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                    PlayerBottomCards(
+                        ultra = ultra,
+                        sleep = sleep,
+                        accent = accent,
+                        onUltraToggle = { VelvetApp.library.updateEq { it.copy(ultra = !it.ultra) } },
+                        onQueue = { showQueue = true },
+                        onSleep = { showSleep = true },
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -1886,10 +1922,13 @@ private fun DockButton(icon: ImageVector, label: String, iconSize: Int = 24, tin
 private fun sleepLabel(state: SleepTimer.State): String = when (state) {
     is SleepTimer.State.At -> {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(state) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(1000)
+        val lifecycleOwner = LocalLifecycleOwner.current
+        LaunchedEffect(state, lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    now = System.currentTimeMillis()
+                    delay(1000)
+                }
             }
         }
         "Sleep " + formatDuration(((state.endsAtMs - now) / 1000).coerceAtLeast(0))

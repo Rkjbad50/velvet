@@ -379,9 +379,7 @@ object PlayerConnection {
             }
         }
         enrichActiveAndUpcomingArtworkIfNeeded()
-        if (!restoringPlaybackState && current != null) {
-            checkpointScheduler.scheduleDebounced()
-        }
+        // Debounced UI-side queue writes skipped here because PlaybackService checkpoints on transition/pause/periodic.
     }
 
     fun updateResolvedTrackArtwork(
@@ -540,7 +538,7 @@ object PlayerConnection {
         VelvetApp.runwayControllerOrNull()?.startPeriodicTick(isPlayingProvider = { isPlaying }) {
             requestRunwayRefill(RunwayTrigger.PERIODIC_TICK)
         }
-        checkpointScheduler.startPeriodic { isPlaying }
+        // PlaybackService owns periodic checkpointing; PlayerConnection only flushes explicitly on disconnect/persistState().
         if (current == null) {
             val savedShuffle = persistedShuffleEnum()
             shuffleMode = savedShuffle
@@ -556,6 +554,8 @@ object PlayerConnection {
         started = false
         reconnectJob?.cancel()
         reconnectJob = null
+        smartShuffleJob?.cancel()
+        smartShuffleJob = null
         nextTapCoalescer.cancel()
         VelvetApp.runwayControllerOrNull()?.stopPeriodicTick()
         checkpointScheduler.flushNow()
@@ -760,6 +760,40 @@ object PlayerConnection {
                 isNaturalTrackEnd = (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO),
             )
         }
+    }
+
+    /**
+     * Called by [PlaybackService] immediately after a zero-glitch Dual-Deck Crossfade promotes
+     * the already-playing incoming deck to `MediaSession.player`.
+     * Updates [queueManager] and UI state WITHOUT calling [syncToExoPlayer], preventing
+     * `setMediaItems`/`seekTo(0)` from interrupting or restarting the crossfaded track.
+     */
+    fun onCrossfadePromoted(nextSong: Song) {
+        val prevCurrent = queueManager.current ?: current
+        if (prevCurrent?.id == nextSong.id) return
+        if (prevCurrent != null) {
+            recordCurrentPlaybackEnd(endReason = com.velvet.app.data.ListenEndReason.COMPLETED)
+        }
+        QueuePlayerSync.reconcileIfChanged(
+            queueManager = queueManager,
+            playerSong = nextSong,
+            source = "crossfade_promote",
+            pendingExpectedSongId = null,
+            pendingExpectedUntilMs = 0L,
+            nowMs = monoNowMs(),
+            force = true,
+            recordExpectedSingleStepMismatch = false,
+        )
+        pendingExpectedExoSongId = null
+        pendingExpectedExoUntilMs = 0L
+        trackStartedAt = System.currentTimeMillis()
+        lastRecordedEventSongId = null
+        syncQueueState(resetPositionOnTrackChange = false)
+        com.velvet.app.diagnostics.DiagnosticsLogger.i(
+            "AUTOPLAY-BUG",
+            "onCrossfadePromoted song=${nextSong.id} upNext=${queueManager.upNext.size} autoplay=${VelvetApp.library.data.value.autoplay} radio=$isRadioActive",
+        )
+        requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
     }
 
     /**
@@ -1239,12 +1273,15 @@ object PlayerConnection {
      * Loads algorithmic smart recommendations that match the genre, tempo, era, and style
      * of the currently playing playlist, strictly restricted to user-created playlists only.
      */
+    private var smartShuffleJob: kotlinx.coroutines.Job? = null
+
     fun loadSmartShuffleRecommendations() {
         if (!isUserPlaylistActive) return
         val currentSong = current ?: return
         val seeds = (listOf(currentSong) + queueManager.sourceList.shuffled().take(3)).distinctBy { it.id }
 
-        CoroutineScope(Dispatchers.IO).launch {
+        smartShuffleJob?.cancel()
+        smartShuffleJob = runwayBgScope.launch {
             try {
                 val snapshot = (
                     queueManager.sourceList +

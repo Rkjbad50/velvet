@@ -285,12 +285,15 @@ object DiagnosticsLogger {
             "${it.groupValues[1]}=[REDACTED_COOKIE]"
         }
 
-        // 2. Redact accounts, bearer tokens, passwords
+        // 2. Redact accounts, bearer tokens, passwords & YouTube session identifiers
         text = text.replace(bearerRegex) {
             "${it.groupValues[1]}[REDACTED_AUTH]"
         }
         text = text.replace(tokenParamRegex) {
             "${it.groupValues[1]}=[REDACTED_AUTH]"
+        }
+        text = text.replace(Regex("""(?i)(visitor_data|po_token|x-goog-visitor-id)\s*[:=]\s*[^\s&;,]+""")) {
+            "${it.groupValues[1]}=[REDACTED_SESSION]"
         }
 
         // 3. Redact signed URLs (googlevideo, or URLs with signature / expire) to host + videoId only

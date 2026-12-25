@@ -304,15 +304,16 @@ internal fun QueueSheet(
     var previewUserQueue by remember { mutableStateOf(queueState.userQueue) }
     var previewUpNext by remember { mutableStateOf(queueState.upNext) }
 
-    LaunchedEffect(queueState.userQueue, queueState.upNext, draggingQid) {
-        if (draggingQid == null) {
+    LaunchedEffect(queueState.userQueue, queueState.upNext, draggingQid, dropSettlingQid) {
+        if (draggingQid == null && dropSettlingQid == null) {
             previewUserQueue = queueState.userQueue
             previewUpNext = queueState.upNext
         }
     }
 
-    val displayUserQueue = if (draggingQid != null && dragIsUserQueue) previewUserQueue else queueState.userQueue
-    val displayUpNext = if (draggingQid != null && !dragIsUserQueue) previewUpNext else queueState.upNext
+    val holdPreview = draggingQid != null || dropSettlingQid != null
+    val displayUserQueue = if (holdPreview && dragIsUserQueue) previewUserQueue else queueState.userQueue
+    val displayUpNext = if (holdPreview && !dragIsUserQueue) previewUpNext else queueState.upNext
 
     LaunchedEffect(displayUserQueue, displayUpNext, isQueueLocked) {
         if (isQueueLocked) {
@@ -1861,11 +1862,11 @@ private fun QueueRowBody(
         if (showCheckbox) {
             val checkboxModifier = if (onToggleSelect != null) {
                 Modifier
-                    .size(38.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Checkbox, onClick = onToggleSelect)
             } else {
-                Modifier.size(38.dp)
+                Modifier.size(48.dp)
             }
             Box(modifier = checkboxModifier, contentAlignment = Alignment.Center) {
                 if (isSelected) {
@@ -1934,11 +1935,11 @@ private fun QueueRowBody(
 
         val menuModifier = if (onMenuClick != null) {
             Modifier
-                .size(36.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .clickable(enabled = !isDraggingVisual, onClick = onMenuClick)
+                .clickable(enabled = !isDraggingVisual, role = Role.Button, onClick = onMenuClick)
         } else {
-            Modifier.size(36.dp)
+            Modifier.size(48.dp)
         }
         Box(modifier = menuModifier, contentAlignment = Alignment.Center) {
             Icon(
@@ -2165,7 +2166,7 @@ private fun SpotifyQueueBottomBar(
                             Text(
                                 text = "Remove",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
+                                color = readableOnAccent(velvetColors.danger),
                             )
                         }
                     }

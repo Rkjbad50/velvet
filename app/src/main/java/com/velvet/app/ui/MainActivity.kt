@@ -148,10 +148,16 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    private var lastShareHandledAtMs: Long = 0L
+
     /** "Share → VELVET" from the YouTube app plays that video's audio. */
     private fun handleShare(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val id = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(YouTube::videoIdFromText) ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastShareHandledAtMs < 800L) return
+        val raw = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.length <= 2048 } ?: return
+        val id = YouTube.videoIdFromText(raw) ?: return
+        lastShareHandledAtMs = now
         lifecycleScope.launch {
             val song = withContext(Dispatchers.IO) {
                 runCatching { YouTube.songFrom(YouTube.streamInfo(id)) }.getOrNull()

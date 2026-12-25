@@ -150,8 +150,7 @@ object PlaylistCoverManager {
             square.recycle()
 
             fileName
-        } catch (oom: OutOfMemoryError) {
-            System.gc()
+        } catch (_: OutOfMemoryError) {
             null
         } catch (e: Exception) {
             null

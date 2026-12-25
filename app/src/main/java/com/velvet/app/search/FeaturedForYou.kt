@@ -189,7 +189,7 @@ object FeaturedForYou {
                 while (cursors[bIdx] < bucket.size) {
                     val item = bucket[cursors[bIdx]++]
                     val urlKey = normalizeUrlKey(item.url)
-                    val titleKey = "${item.title.trim().lowercase(Locale.ROOT)}|${item.subtitle.trim().lowercase(Locale.ROOT)}"
+                    val titleKey = normalizeAlbumTitleKey(item.title, item.subtitle)
                     if (urlKey.isBlank() || urlKey in seenUrls || titleKey in seenTitles) continue
                     seenUrls.add(urlKey)
                     seenTitles.add(titleKey)
@@ -203,8 +203,28 @@ object FeaturedForYou {
         return out
     }
 
-    private fun normalizeUrlKey(raw: String): String =
-        raw.trim().substringAfter("/browse/").substringBefore('?').removePrefix("VL").lowercase(Locale.ROOT)
+    private fun normalizeUrlKey(raw: String): String {
+        val trimmed = raw.trim()
+        val listParam = Regex("""[?&]list=([^&#]+)""").find(trimmed)?.groupValues?.getOrNull(1)
+        if (!listParam.isNullOrBlank()) return listParam.removePrefix("VL").lowercase(Locale.ROOT)
+        return trimmed.substringAfter("/browse/").substringBefore('?').substringBefore('#')
+            .removePrefix("VL").lowercase(Locale.ROOT)
+    }
+
+    private fun normalizeAlbumTitleKey(title: String, subtitle: String): String {
+        val cleanTitle = title.trim().lowercase(Locale.ROOT)
+        val cleanArtist = subtitle.split("•", "·")
+            .map { it.trim() }
+            .firstOrNull { token ->
+                val low = token.lowercase(Locale.ROOT)
+                low.isNotEmpty() &&
+                    low != "album" && low != "ep" && low != "single" && low != "playlist" &&
+                    !low.all { it.isDigit() }
+            }
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+        return "$cleanTitle|$cleanArtist"
+    }
 
     private fun YtmRsCard.toAlbumRefOrNull(): AlbumRef? = when (val t = target) {
         is YtmRsTarget.AlbumTarget -> t.album.copy(isAlbum = true)
@@ -239,21 +259,29 @@ object FeaturedForYou {
 
         coroutineScope {
             val officialDef = async {
-                runCatching {
+                try {
                     YtmRsBrowse.newReleasesAlbums(glOverride = gl, forceRefresh = forceRefresh)
                         .mapNotNull { it.toAlbumRefOrNull() }
                         .filter { isAlbumAllowedForLanguages(it, normalizedLangIds) }
                         .take(8)
-                }.getOrDefault(emptyList())
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
             }
             val queryDefs = queries.map { q ->
                 async {
-                    runCatching {
+                    try {
                         YtmRsSearch.searchCards(q, YtmRsFilter.ALBUMS, gl = gl, hl = hl)
                             .mapNotNull { it.toAlbumRefOrNull() }
                             .filter { isAlbumAllowedForLanguages(it, normalizedLangIds) }
                             .take(6)
-                    }.getOrDefault(emptyList())
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
                 }
             }
 

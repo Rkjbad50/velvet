@@ -176,7 +176,7 @@ internal fun resolveSearchBodyMode(
 class SearchViewModel : ViewModel() {
 
     private companion object {
-        private val tileArtCache = ConcurrentHashMap<String, String>()
+        private val tileArtCache = com.velvet.app.data.BoundedCache<String, String>(64)
     }
 
     val languageState: StateFlow<SearchLanguageState> = VelvetApp.library.data
@@ -206,7 +206,7 @@ class SearchViewModel : ViewModel() {
 
     private val _collectionCollageThumbs = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val collectionCollageThumbs: StateFlow<Map<String, List<String>>> = _collectionCollageThumbs.asStateFlow()
-    private val collageRequested = ConcurrentHashMap.newKeySet<String>()
+    private val collageRequested = com.velvet.app.data.BoundedCache<String, Boolean>(120)
 
     var query by mutableStateOf("")
         private set
@@ -304,7 +304,11 @@ class SearchViewModel : ViewModel() {
 
     fun ensureCollectionCollages(collections: List<YtmCollection>) {
         val missing = collections
-            .filter { it.thumb.isNullOrBlank() && collageRequested.add(it.browseId) }
+            .filter {
+                it.thumb.isNullOrBlank() &&
+                    if (collageRequested.containsKey(it.browseId)) false
+                    else { collageRequested[it.browseId] = true; true }
+            }
             .take(12)
         if (missing.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -592,7 +596,6 @@ fun SearchScreen(vm: SearchViewModel) {
             keyboardController?.hide()
             focus.clearFocus()
             isSearchFocused = false
-            vm.resetToHome()
         }
     }
 
@@ -676,9 +679,9 @@ fun SearchScreen(vm: SearchViewModel) {
                 )
             },
             leadingIcon = {
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     if (isSearchActive) {
-                        IconButton(onClick = { exitSearch() }, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = { exitSearch() }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = velvetColors.text)
                         }
                     } else {
@@ -893,7 +896,7 @@ private fun YtmRsSuggestionsView(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
                 )
-                IconButton(onClick = { onFillTerm(term) }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { onFillTerm(term) }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Fill query",

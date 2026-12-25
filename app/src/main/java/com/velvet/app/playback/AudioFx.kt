@@ -107,6 +107,16 @@ object AudioFx {
     }
 
     /**
+     * Releases effects only if [sessionId] is still the active attached session, preventing a slow
+     * `onDestroy()` from tearing down effects already attached to a recreated PlaybackService.
+     */
+    @Synchronized
+    fun releaseIfSession(sessionId: Int) {
+        if (sessionId > 0 && attachedSessionId != sessionId) return
+        release()
+    }
+
+    /**
      * Resolves the single authoritative audio effect target profile for [settings].
      * When [EqSettings.ultra] is active, ULT Bass always takes strict precedence over any manual
      * preset, sliders, or effect values so switching modes never blends two profiles.

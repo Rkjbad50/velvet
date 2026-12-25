@@ -262,11 +262,12 @@ object AppUpdater {
 
     /**
      * Verifies [file]'s SHA-256 against [expectedSha256].
-     * If expected is provided and does not match: deletes [file] and throws [Sha256MismatchException].
+     * Fails closed when no checksum is published or when the hash does not match (deletes [file]).
      */
     fun verifySha256(file: File, expectedSha256: String?): Boolean {
         if (expectedSha256.isNullOrBlank()) {
-            return true // No published checksum to verify against
+            file.delete()
+            throw Sha256MismatchException("Missing published SHA-256 checksum. Refusing unverified update file.")
         }
         val actual = computeSha256(file)
         if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {

@@ -73,7 +73,7 @@ object StreamResolver {
     private val relatedCache = BoundedCache<String, List<Song>>(100)
     private val nextContinuationTokens = BoundedCache<String, String>(120)
     private val prefetchInFlight = Collections.synchronizedSet(mutableSetOf<String>())
-    private val prefetchStatusById = ConcurrentHashMap<String, StreamPrefetchEntry>()
+    private val prefetchStatusById = BoundedCache<String, StreamPrefetchEntry>(80)
     private val upcomingTargetIds = AtomicReference<List<String>>(emptyList())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

@@ -141,9 +141,9 @@ internal object ReleaseCheck {
 
     // 1-hour cache
     private const val CACHE_DURATION_MS = 60 * 60 * 1000L // 1 hour
-    private var cachedUpdateInfo: UpdateInfo? = null
-    private var lastCheckTimestamp: Long = 0L
-    private var lastIncludedPrereleases: Boolean = false
+    @Volatile private var cachedUpdateInfo: UpdateInfo? = null
+    @Volatile private var lastCheckTimestamp: Long = 0L
+    @Volatile private var lastIncludedPrereleases: Boolean = false
 
     /**
      * Evaluates whether an application update is available.
@@ -341,18 +341,23 @@ internal object ReleaseCheck {
         // 3. Fetch update.json metadata if published with release
         var updatePayload: UpdatePayload? = null
         val updateJsonAsset = targetRelease?.assets?.firstOrNull { it.name.equals("update.json", ignoreCase = true) }
-        if (updateJsonAsset != null && !rateLimited && !offline) {
+        val updateJsonUrl = updateJsonAsset?.browserDownloadUrl?.trim().orEmpty()
+        val isAllowedUpdateHost = updateJsonUrl.startsWith("https://github.com/") ||
+            updateJsonUrl.startsWith("https://objects.githubusercontent.com/")
+        if (updateJsonAsset != null && isAllowedUpdateHost && !rateLimited && !offline) {
             try {
                 val req = Request.Builder()
-                    .url(updateJsonAsset.browserDownloadUrl)
+                    .url(updateJsonUrl)
                     .header("Accept", "application/json")
                     .build()
                 val call = http.newCall(req)
                 call.timeout().timeout(5, TimeUnit.SECONDS)
                 call.execute().use { resp ->
                     if (resp.isSuccessful) {
-                        val text = resp.body?.string().orEmpty()
-                        updatePayload = json.decodeFromString<UpdatePayload>(text)
+                        val bytes = resp.body.byteStream().use { it.readNBytes(64 * 1024 + 1) }
+                        if (bytes.size <= 64 * 1024) {
+                            updatePayload = json.decodeFromString<UpdatePayload>(bytes.decodeToString())
+                        }
                     }
                 }
             } catch (_: Exception) {

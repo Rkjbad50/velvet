@@ -138,9 +138,10 @@ class ImportBackupTest {
         assertEquals("RETRO_WAVE", merged.seekbarStyle)
         assertFalse(merged.showPulseWave)
         assertEquals("NEON", merged.pulseVisualizerStyle)
-        assertTrue(merged.developerOptionsUnlocked)
+        // Privileged/beta flags must not be overwritten by imported backup files
+        assertFalse(merged.developerOptionsUnlocked)
         assertFalse(merged.selfHealingEnabled)
-        assertTrue(merged.includePrereleases)
+        assertFalse(merged.includePrereleases)
         assertFalse(merged.autoUpdateCheck)
         assertFalse(merged.skipNearDuplicatesInShuffle)
         assertTrue(merged.queueDragReorderEnabled)

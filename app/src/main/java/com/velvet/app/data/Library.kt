@@ -30,10 +30,14 @@ data class EqSettings(
     val enabled: Boolean = false,
     val preset: String = "Flat",
     val bands: List<Int> = emptyList(),
+    val bandsTen: List<Int> = emptyList(),
     val bass: Int = 0,
     val virtualizer: Int = 0,
     val loudness: Int = 0,
     val ultra: Boolean = false,
+    val uhqMode: String = "OFF",
+    val crossfadeSeconds: Int = 0,
+    val crossfadeStyle: String = "SMOOTH",
 )
 
 /**
@@ -54,6 +58,7 @@ data class LibraryData(
     val contextRecents: List<RecentItem> = emptyList(),
     val searches: List<String> = emptyList(),
     val autoplay: Boolean = true,
+    val gaplessPlayback: Boolean = true,
     val dataSaver: Boolean = false,
     /** Look lyrics up on LRCLIB automatically (sends title and artist to lrclib.net). */
     val autoLyrics: Boolean = true,
@@ -144,6 +149,8 @@ class LibraryStore(private val dir: File) {
     }
 
     /** Copies library.json to .bak only when length or lastModified differs. Returns true if copied. */
+    fun backupFileExistsForTest(): Boolean = backup.exists()
+
     fun syncBackupIfChanged(): Boolean {
         if (!file.exists()) return false
         val same = backup.exists() &&
@@ -322,6 +329,7 @@ class Library(dir: File) {
 
     @Volatile
     private var pendingUrgentSave: Boolean = false
+    private val urgentSaveSignals = Channel<Unit>(Channel.CONFLATED)
 
     init {
         com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.setDeviceMap(_data.value.artistLanguageMap)
@@ -332,9 +340,20 @@ class Library(dir: File) {
         // one writer: rapid changes (EQ sliders, likes) collapse into a single write of the latest state
         scope.launch {
             for (signal in saveSignals) {
-                val coalesceMs = if (pendingUrgentSave) SAVE_COALESCE_MS else SAVE_COALESCE_NON_CRITICAL_MS
-                pendingUrgentSave = false
-                delay(coalesceMs)
+                if (pendingUrgentSave) {
+                    pendingUrgentSave = false
+                    delay(SAVE_COALESCE_MS)
+                } else {
+                    // Allow a later urgent mutation to cut short the 5s non-critical coalesce window
+                    val escalated = kotlinx.coroutines.withTimeoutOrNull(SAVE_COALESCE_NON_CRITICAL_MS) {
+                        urgentSaveSignals.receive()
+                        true
+                    } ?: false
+                    if (escalated) {
+                        pendingUrgentSave = false
+                        delay(SAVE_COALESCE_MS)
+                    }
+                }
                 writeWithRetry()
             }
         }
@@ -666,6 +685,14 @@ class Library(dir: File) {
 
     fun setAutoplay(enabled: Boolean) = update { it.copy(autoplay = enabled) }
 
+    fun setGaplessPlayback(enabled: Boolean) = update { it.copy(gaplessPlayback = enabled) }
+
+    fun setCrossfade(seconds: Int, style: String? = null) = update { current ->
+        val clamped = seconds.coerceIn(0, 12)
+        val nextStyle = style?.takeIf { it.isNotBlank() } ?: current.eq.crossfadeStyle
+        current.copy(eq = current.eq.copy(crossfadeSeconds = clamped, crossfadeStyle = nextStyle))
+    }
+
     fun setQueueDragReorderEnabled(enabled: Boolean) = update { it.copy(queueDragReorderEnabled = enabled) }
 
     fun setDarkTheme(dark: Boolean) = update { it.copy(isDarkTheme = dark) }
@@ -690,9 +717,25 @@ class Library(dir: File) {
     }
 
     fun updateArtistLanguageMap(profiles: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile>) {
-        if (profiles == _data.value.artistLanguageMap) return
+        if (sameArtistLanguageSemantics(profiles, _data.value.artistLanguageMap)) return
         com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.setDeviceMap(profiles)
-        update { it.copy(artistLanguageMap = profiles) }
+        update(urgent = false) { it.copy(artistLanguageMap = profiles) }
+    }
+
+    private fun sameArtistLanguageSemantics(
+        a: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile>,
+        b: Map<String, com.velvet.app.recommendation.vibe.ArtistLanguageProfile>,
+    ): Boolean {
+        if (a.size != b.size) return false
+        for ((k, pa) in a) {
+            val pb = b[k] ?: return false
+            if (pa.sampleCount != pb.sampleCount ||
+                pa.languageWeights != pb.languageWeights ||
+                pa.genreWeights != pb.genreWeights ||
+                pa.eraBuckets != pb.eraBuckets
+            ) return false
+        }
+        return true
     }
 
     fun completeOnboarding(
@@ -808,7 +851,10 @@ class Library(dir: File) {
     private fun update(urgent: Boolean = true, change: (LibraryData) -> LibraryData) {
         val next = _data.updateAndGet(change)
         com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.setDeviceMap(next.artistLanguageMap)
-        if (urgent) pendingUrgentSave = true
+        if (urgent) {
+            pendingUrgentSave = true
+            urgentSaveSignals.trySend(Unit)
+        }
         saveSignals.trySend(Unit)
     }
 

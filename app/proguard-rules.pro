@@ -1,8 +1,8 @@
 # R8 rules. Most are NewPipe's (https://github.com/TeamNewPipe/NewPipe/blob/dev/app/proguard-rules.pro):
 # the extractor runs YouTube's player JavaScript through Rhino, which works by reflection.
 
-# readable stack traces from user reports are worth more than the few KB obfuscation saves
--dontobfuscate
+# R8 obfuscation enabled for smaller APKs and stronger Play Protect posture.
+# Archive app/build/outputs/mapping/release/mapping.txt with releases to deobfuscate stack traces.
 
 ## NewPipeExtractor
 -keep class org.schabi.newpipe.extractor.** { *; }

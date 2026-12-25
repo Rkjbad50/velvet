@@ -25,29 +25,32 @@ fun FrozenOnExit(
 ) {
     val layer = rememberGraphicsLayer()
     var isFrozen by remember { mutableStateOf(false) }
+    var hasRecorded by remember { mutableStateOf(false) }
 
     LaunchedEffect(frozen) {
         if (frozen) {
             awaitFrame()
-            isFrozen = true
+            if (hasRecorded) isFrozen = true
         } else {
             isFrozen = false
+            hasRecorded = false
         }
     }
 
     Box(
         modifier = modifier.drawWithContent {
-            if (isFrozen) {
+            if (isFrozen && hasRecorded) {
                 drawLayer(layer)
             } else if (frozen) {
                 // Record offscreen snapshot only once when route starts exiting, never on interactive frames
                 layer.record { this@drawWithContent.drawContent() }
+                hasRecorded = true
                 drawLayer(layer)
             } else {
                 drawContent()
             }
         },
     ) {
-        if (!isFrozen) content()
+        if (!isFrozen || !hasRecorded) content()
     }
 }

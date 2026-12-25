@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -97,11 +98,15 @@ fun EqualizerScreen(onBack: () -> Unit) {
     val eq = data.eq
     val accent = velvetColors.accent
 
-    val visualBands = remember(eq.preset, bands?.centersHz?.size) {
+    val visualBands = remember(eq.preset, eq.bandsTen, eq.bands, bands?.centersHz?.size) {
         mutableStateListOf<Int>().apply {
-            addAll(mapHardwareToTenBands(eq.bands))
+            addAll(
+                if (eq.bandsTen.size == 10) eq.bandsTen
+                else mapHardwareToTenBands(eq.bands),
+            )
         }
     }
+    var lastEqCommitMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
 
     Column(
         Modifier
@@ -142,6 +147,60 @@ fun EqualizerScreen(onBack: () -> Unit) {
                 )
             }
             ConsoleMeter(if (eq.ultra) 1f else 0f, Modifier.fillMaxWidth())
+        }
+
+        // 1b. Simple 1-toggle UHQ Upscaler (32-bit float headroom & subtle studio richness)
+        val uhqEnabled = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.uhqMode) !=
+            com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF
+        val currentSongId = PlayerConnection.current?.id
+        val currentQuality = remember(currentSongId) {
+            currentSongId?.let { com.velvet.app.data.StreamResolver.peek(it)?.quality }
+        }
+        Column(
+            Modifier
+                .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    if (uhqEnabled) {
+                        Brush.linearGradient(listOf(accent.copy(alpha = 0.22f), velvetColors.surface))
+                    } else {
+                        Brush.linearGradient(listOf(velvetColors.surface, velvetColors.surface))
+                    },
+                )
+                .border(
+                    1.dp,
+                    if (uhqEnabled) accent.copy(alpha = 0.55f) else velvetColors.glassBorder,
+                    RoundedCornerShape(20.dp),
+                )
+                .toggleable(value = uhqEnabled, role = Role.Switch) { on ->
+                    library.updateEq {
+                        it.copy(uhqMode = if (on) com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR.id else com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF.id)
+                    }
+                }
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("UHQ Upscaler", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
+                    Text(
+                        when {
+                            uhqEnabled && !currentQuality.isNullOrBlank() ->
+                                "$currentQuality · 32-bit float richness"
+                            uhqEnabled -> "32-bit float output & subtle studio richness"
+                            else -> "Off · Standard raw playback"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = velvetColors.muted,
+                    )
+                }
+                Switch(
+                    checked = uhqEnabled,
+                    onCheckedChange = null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = velvetColors.onAccent),
+                )
+            }
         }
 
         // 2. Modern 10-Band Equalizer Console
@@ -196,7 +255,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                                 val mapped10 = mapHardwareToTenBands(hwCurve)
                                 visualBands.clear()
                                 visualBands.addAll(mapped10)
-                                library.updateEq { it.copy(preset = name, enabled = true, bands = hwCurve) }
+                                library.updateEq { it.copy(preset = name, enabled = true, bands = hwCurve, bandsTen = mapped10) }
                             }
                             .semantics { selected = active }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -216,7 +275,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                             visualBands.clear()
                             visualBands.addAll(zeros)
                             val hwZeros = List(info?.centersHz?.size ?: 5) { 0 }
-                            library.updateEq { it.copy(preset = "Flat", bands = hwZeros) }
+                            library.updateEq { it.copy(preset = "Flat", bands = hwZeros, bandsTen = zeros) }
                         },
                     ) {
                         Text("Reset", color = velvetColors.accentText)
@@ -250,8 +309,19 @@ fun EqualizerScreen(onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         onChange = { nextMb ->
                             if (idx < visualBands.size) visualBands[idx] = nextMb
-                            val hwLevels = mapTenBandsToHardware(visualBands.toList(), hwCount)
-                            library.updateEq { it.copy(preset = "Custom", bands = hwLevels) }
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastEqCommitMs >= 100L) {
+                                lastEqCommitMs = now
+                                val snapshotTen = visualBands.toList()
+                                val hwLevels = mapTenBandsToHardware(snapshotTen, hwCount)
+                                library.updateEq { it.copy(preset = "Custom", bands = hwLevels, bandsTen = snapshotTen) }
+                            }
+                        },
+                        onChangeFinished = {
+                            val snapshotTen = visualBands.toList()
+                            val hwLevels = mapTenBandsToHardware(snapshotTen, hwCount)
+                            lastEqCommitMs = android.os.SystemClock.uptimeMillis()
+                            library.updateEq { it.copy(preset = "Custom", bands = hwLevels, bandsTen = snapshotTen) }
                         },
                     )
                 }
@@ -299,6 +369,7 @@ private fun VerticalEqFader(
     accent: Color,
     modifier: Modifier = Modifier,
     onChange: (Int) -> Unit,
+    onChangeFinished: () -> Unit = {},
 ) {
     val span = (maxMb - minMb).coerceAtLeast(1).toFloat()
     val targetFrac = ((valueMb - minMb) / span).coerceIn(0f, 1f)
@@ -307,7 +378,7 @@ private fun VerticalEqFader(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 340f),
         label = "eqFader_$label",
     )
-    var trackHeightPx = remember { 1f }
+    var trackHeightPx by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
 
     Column(
         modifier = modifier.fillMaxHeight(),
@@ -328,7 +399,10 @@ private fun VerticalEqFader(
                 .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, minMb, maxMb) {
                     if (!enabled) return@pointerInput
-                    detectVerticalDragGestures { change, _ ->
+                    detectVerticalDragGestures(
+                        onDragEnd = { onChangeFinished() },
+                        onDragCancel = { onChangeFinished() },
+                    ) { change, _ ->
                         change.consume()
                         val frac = (1f - (change.position.y / trackHeightPx)).coerceIn(0f, 1f)
                         val next = (minMb + frac * span).roundToInt().coerceIn(minMb, maxMb)

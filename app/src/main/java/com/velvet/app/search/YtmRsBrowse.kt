@@ -5,6 +5,7 @@ import com.grack.nanojson.JsonObject
 import com.velvet.app.data.AlbumRef
 import com.velvet.app.data.AppDisplayLocale
 import com.velvet.app.data.ArtistRef
+import com.velvet.app.data.BoundedCache
 import com.velvet.app.data.Song
 import com.velvet.app.data.YouTubeMusicInnertube
 import com.velvet.app.data.isValidVideoId
@@ -73,11 +74,19 @@ object YtmRsBrowse {
     private val DURATION_REGEX = Regex("""^\d+:\d{2}(:\d{2})?$""")
     private val DATE_TEXT_REGEX = Regex("""^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}$|^\d{4}$""", RegexOption.IGNORE_CASE)
 
-    private val moodsCache = ConcurrentHashMap<String, List<YtmRsMoodGroup>>()
-    private val moodPageCache = ConcurrentHashMap<String, YtmRsMoodPage>()
-    private val artistCache = ConcurrentHashMap<String, YtmRsArtistPage>()
-    private val homeCache = ConcurrentHashMap<String, YtmRsHomePage>()
-    private val newReleasesCache = ConcurrentHashMap<String, List<YtmRsCard>>()
+    private val moodsCache = BoundedCache<String, List<YtmRsMoodGroup>>(8)
+    private val moodPageCache = BoundedCache<String, YtmRsMoodPage>(40)
+    private val artistCache = BoundedCache<String, YtmRsArtistPage>(48)
+    private val homeCache = BoundedCache<String, YtmRsHomePage>(8)
+    private val newReleasesCache = BoundedCache<String, List<YtmRsCard>>(16)
+
+    fun clearCaches() {
+        moodsCache.clear()
+        moodPageCache.clear()
+        artistCache.clear()
+        homeCache.clear()
+        newReleasesCache.clear()
+    }
 
     /**
      * Direct Kotlin port of ytm-rs `new_albums()` (`src/ytm.rs:1910`):
@@ -163,6 +172,7 @@ object YtmRsBrowse {
     ): List<Song> = withContext(Dispatchers.IO) {
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
+        if (mixPlaylistId.isNullOrBlank() && !isValidVideoId(videoId)) return@withContext emptyList()
         val pid = mixPlaylistId?.takeIf { it.isNotBlank() } ?: "RDAMVM$videoId"
         val params = if (!mixPlaylistId.isNullOrBlank()) "wAEB" else "wAEB8gECeAE%3D"
 

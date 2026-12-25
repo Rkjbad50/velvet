@@ -78,6 +78,17 @@ class PlaybackService : MediaSessionService() {
     private var failuresInARow = 0
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
     private val healingLadder = PlaybackHealingLadder()
+    private var uhqUpscaler = UhqUpscalerProcessor()
+    private lateinit var crossfadeMediaSourceFactory: DefaultMediaSourceFactory
+    private var crossfadeDeck: ExoPlayer? = null
+    private var crossfadeDeckUhq: UhqUpscalerProcessor? = null
+    private var stagedNextMediaId: String? = null
+    private var crossfadeMonitorJob: Job? = null
+    private var crossfadeActive: Boolean = false
+    @Volatile private var crossfadeSeconds: Int = 0
+    @Volatile private var crossfadeStyle: CrossfadeStyle = CrossfadeStyle.SMOOTH
+    @Volatile private var gaplessEnabled: Boolean = true
+    private var gaplessPauseJob: Job? = null
     private var transientRetryJob: Job? = null
     private var playbackGeneration: Long = 0L
     private var lastCustomLayoutSongId: String? = null
@@ -110,27 +121,11 @@ class PlaybackService : MediaSessionService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val routed = DefaultDataSource.Factory(this, cached)
         val resolving = ResolvingDataSource.Factory(routed) { spec -> resolve(spec) }
+        crossfadeMediaSourceFactory = DefaultMediaSourceFactory(resolving)
 
-        exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolving))
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            // Audio-first buffer tuned to survive Camera CPU/network spikes without stutter
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(30_000, 90_000, 2_500, 5_000)
-                    .setTargetBufferBytes(8 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
-            )
-            .build()
+        val (initialDeck, initialUhq) = buildDeckPlayer(handleAudioFocus = true)
+        uhqUpscaler = initialUhq
+        exo = initialDeck
         exo.addListener(listener)
         if (SleepTimer.state.value is SleepTimer.State.EndOfSong) {
             exo.pauseAtEndOfMediaItems = true
@@ -139,7 +134,20 @@ class PlaybackService : MediaSessionService() {
         onAudioSession(exo.audioSessionId)
         scope.launch {
             VelvetApp.library.data.map { it.eq }.distinctUntilChanged().collect { eq ->
+                val targetUhq = UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
+                uhqUpscaler.mode = targetUhq
+                crossfadeDeckUhq?.mode = targetUhq
+                crossfadeSeconds = eq.crossfadeSeconds.coerceIn(0, 12)
+                crossfadeStyle = CrossfadeStyle.fromId(eq.crossfadeStyle)
+                if (crossfadeSeconds == 0) cancelCrossfade()
+                else startCrossfadeMonitor()
                 audioFxScope.launch { AudioFx.apply(eq) }
+            }
+        }
+        scope.launch {
+            VelvetApp.library.data.map { it.gaplessPlayback }.distinctUntilChanged().collect { enabled ->
+                gaplessEnabled = enabled
+                if (enabled) prefetchUpcoming()
             }
         }
         scope.launch {
@@ -148,7 +156,10 @@ class PlaybackService : MediaSessionService() {
             }
         }
         // the cache before rendition-keyed entries; its keys can't be trusted any more
-        scope.launch(Dispatchers.IO) { File(cacheDir, "media").deleteRecursively() }
+        scope.launch(Dispatchers.IO) {
+            val legacyMedia = File(cacheDir, "media")
+            if (legacyMedia.exists()) legacyMedia.deleteRecursively()
+        }
 
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -179,9 +190,15 @@ class PlaybackService : MediaSessionService() {
         persistCurrentState()
         transientRetryJob?.cancel()
         transientRetryJob = null
+        gaplessPauseJob?.cancel()
+        gaplessPauseJob = null
+        cancelCrossfade()
+        crossfadeMonitorJob?.cancel()
+        crossfadeMonitorJob = null
+        val destroyedSessionId = announcedSessionId
         scope.cancel()
         audioFxScope.cancel()
-        CoroutineScope(Dispatchers.IO).launch { runCatching { AudioFx.release() } }
+        CoroutineScope(Dispatchers.IO).launch { runCatching { AudioFx.releaseIfSession(destroyedSessionId) } }
         SleepTimer.cancel()
         announce(announcedSessionId, open = false)
         player = null
@@ -268,14 +285,251 @@ class PlaybackService : MediaSessionService() {
         } catch (e: Exception) {
             throw IOException("Couldn't load stream for $id", e)
         }
+        // Keep UHQ Upscaler source-aware using the resolved stream bitrate
+        Regex("""(\d+)\s*K""", RegexOption.IGNORE_CASE)
+            .find(stream.quality)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?.let { uhqUpscaler.sourceBitrateKbps = it }
         // Same request shape NewPipe's player uses for googlevideo URLs
+        val sep = if ('?' in stream.url) "&" else "?"
         return spec.buildUpon()
-            .setUri(stream.url + "&rn=" + requestNumber.incrementAndGet())
+            .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())
             .setHttpMethod(DataSpec.HTTP_METHOD_POST)
             .setHttpBody(POST_BODY)
             .setHttpRequestHeaders(spec.httpRequestHeaders + stream.headers)
             .setKey("$CACHE_KEY_VERSION:$id:${stream.rendition}")
             .build()
+    }
+
+    private fun buildDeckPlayer(handleAudioFocus: Boolean): Pair<ExoPlayer, UhqUpscalerProcessor> {
+        val deckUhq = UhqUpscalerProcessor().apply {
+            mode = UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
+            sourceBitrateKbps = uhqUpscaler.sourceBitrateKbps
+        }
+        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): androidx.media3.exoplayer.audio.AudioSink {
+                return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput || deckUhq.mode != UhqUpscalerProcessor.Mode.OFF)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(deckUhq))
+                    .build()
+            }
+        }
+        val p = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(crossfadeMediaSourceFactory)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                handleAudioFocus,
+            )
+            .setHandleAudioBecomingNoisy(handleAudioFocus)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30_000, 90_000, 2_500, 5_000)
+                    .setTargetBufferBytes(8 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
+            )
+            .build()
+        return p to deckUhq
+    }
+
+    private fun cancelCrossfade() {
+        crossfadeActive = false
+        stagedNextMediaId = null
+        runCatching { crossfadeDeck?.release() }
+        crossfadeDeck = null
+        crossfadeDeckUhq = null
+        if (::exo.isInitialized) exo.volume = 1f
+    }
+
+    private fun preStageNextDeck(nextItem: MediaItem) {
+        val nextId = nextItem.mediaId
+        if (stagedNextMediaId == nextId && crossfadeDeck != null) return
+        runCatching { crossfadeDeck?.release() }
+        val (deck, deckUhq) = runCatching { buildDeckPlayer(handleAudioFocus = false) }.getOrNull() ?: return
+        deck.volume = 0f
+        deck.setMediaItem(nextItem)
+        deck.prepare()
+        deck.playWhenReady = false
+        crossfadeDeck = deck
+        crossfadeDeckUhq = deckUhq
+        stagedNextMediaId = nextId
+    }
+
+    private fun startCrossfadeMonitor() {
+        if (crossfadeMonitorJob?.isActive == true) return
+        crossfadeMonitorJob = scope.launch {
+            while (isActive && crossfadeSeconds > 0) {
+                delay(200L)
+                if (!::exo.isInitialized || crossfadeActive) continue
+                if (!exo.isPlaying || !exo.hasNextMediaItem()) continue
+                if (exo.repeatMode == Player.REPEAT_MODE_ONE) continue
+                if (SleepTimer.state.value is SleepTimer.State.EndOfSong) continue
+                val dur = exo.duration
+                if (dur <= 0L) continue
+                val fadeMs = crossfadeSeconds * 1000L
+                val stageWindowMs = fadeMs + 6_000L
+                val remaining = dur - exo.currentPosition
+                val nextIndex = exo.nextMediaItemIndex
+                val nextItem = if (nextIndex != C.INDEX_UNSET) exo.getMediaItemAt(nextIndex) else null
+                if (nextItem == null) continue
+
+                // Pre-stage incoming deck ~6s before fade window (ytm-rs rule) so fade starts with 0ms buffer lag
+                if (remaining in (fadeMs + 1L)..stageWindowMs) {
+                    preStageNextDeck(nextItem)
+                } else if (remaining in 400L..fadeMs) {
+                    runCrossfadeRoleSwap(nextIndex, nextItem, minOf(fadeMs, remaining - 150L))
+                }
+            }
+        }
+    }
+
+    /**
+     * TRUE ZERO-GLITCH DUAL-DECK ROLE SWAP (Spotify / ytm-rs architecture):
+     * - Incoming deck starts at 0:00 and plays continuously WITHOUT ANY seek, flush, or pause.
+     * - At t = 1.0, the incoming deck is promoted to `exo` / `MediaSession.player` untouched.
+     * - History & remaining queue items are spliced around it via `addMediaItems` (100% gapless).
+     */
+    private suspend fun runCrossfadeRoleSwap(nextIndex: Int, nextItem: MediaItem, fadeMs: Long) {
+        val style = crossfadeStyle
+        val startId = exo.currentMediaItem?.mediaId
+        val nextId = nextItem.mediaId
+
+        val (deck, deckUhq) = if (crossfadeDeck != null && stagedNextMediaId == nextId) {
+            crossfadeDeck!! to (crossfadeDeckUhq ?: UhqUpscalerProcessor())
+        } else {
+            runCatching { crossfadeDeck?.release() }
+            val created = runCatching { buildDeckPlayer(handleAudioFocus = false) }.getOrNull() ?: return
+            created.first.volume = 0f
+            created.first.setMediaItem(nextItem)
+            created.first.prepare()
+            created
+        }
+
+        if (deck.mediaItemCount == 0) {
+            DiagnosticsLogger.w("CROSSFADE", "Aborting promotion: deck has 0 mediaItems nextId=$nextId")
+            runCatching { deck.release() }
+            return
+        }
+
+        crossfadeActive = true
+        crossfadeDeck = deck
+        crossfadeDeckUhq = deckUhq
+        stagedNextMediaId = nextId
+
+        var promoted = false
+        try {
+            deck.volume = 0f
+            deck.play()
+
+            // Wait briefly only if the pre-staged deck still isn't ready
+            val prepStart = android.os.SystemClock.elapsedRealtime()
+            while (kotlin.coroutines.coroutineContext.isActive && crossfadeActive &&
+                deck.playbackState == Player.STATE_BUFFERING &&
+                android.os.SystemClock.elapsedRealtime() - prepStart < 1_500L
+            ) {
+                if (!exo.isPlaying || exo.currentMediaItem?.mediaId != startId) {
+                    cancelCrossfade()
+                    return
+                }
+                delay(20L)
+            }
+
+            // 60Hz silky-smooth fade loop
+            val startMs = android.os.SystemClock.elapsedRealtime()
+            val safeFadeMs = fadeMs.coerceAtLeast(400L)
+            while (kotlin.coroutines.coroutineContext.isActive && crossfadeActive) {
+                if (!exo.isPlaying || exo.currentMediaItem?.mediaId != startId) {
+                    cancelCrossfade()
+                    return
+                }
+                val t = ((android.os.SystemClock.elapsedRealtime() - startMs).toFloat() / safeFadeMs).coerceIn(0f, 1f)
+                val g = CrossfadeCurve.gains(t, style)
+                exo.volume = g.outgoing
+                deck.volume = g.incoming
+                if (t >= 1f) break
+                val durA = exo.duration
+                if (durA > 0L && (durA - exo.currentPosition) <= 180L) break
+                delay(16L)
+            }
+
+            if (!crossfadeActive || exo.currentMediaItem?.mediaId != startId) {
+                cancelCrossfade()
+                return
+            }
+
+            // Snapshot queue around `nextIndex` from outgoing deck before role swap
+            val oldDeck = exo
+            val itemCount = oldDeck.mediaItemCount
+            val beforeItems = (0 until nextIndex).map { oldDeck.getMediaItemAt(it) }
+            val afterItems = ((nextIndex + 1) until itemCount).map { oldDeck.getMediaItemAt(it) }
+            val prevRepeatMode = oldDeck.repeatMode
+            val prevShuffle = oldDeck.shuffleModeEnabled
+
+            // Zero-glitch promotion: `deck` NEVER pauses, seeks, or flushes!
+            deck.volume = 1f
+            deck.repeatMode = prevRepeatMode
+            deck.shuffleModeEnabled = prevShuffle
+            deck.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true,
+            )
+            if (beforeItems.isNotEmpty()) deck.addMediaItems(0, beforeItems)
+            if (afterItems.isNotEmpty()) deck.addMediaItems(afterItems)
+            DiagnosticsLogger.i(
+                "CROSSFADE",
+                "Promoting deck startId=$startId -> nextId=$nextId before=${beforeItems.size} after=${afterItems.size} deckTotal=${deck.mediaItemCount}",
+            )
+
+            // Inform PlayerConnection FIRST so when MediaSession swaps players,
+            // reconcileFromPlayer() sees `prevQueueCurrentId == nextSong.id` and NEVER calls syncToExoPlayer/seekTo(0)!
+            val newSong = nextItem.toSong()
+            PlayerConnection.onCrossfadePromoted(newSong)
+
+            oldDeck.removeListener(listener)
+            uhqUpscaler = deckUhq
+            exo = deck
+            player = deck
+            deck.addListener(listener)
+            session?.setPlayer(deck)
+            onAudioSession(deck.audioSessionId)
+            promoted = true
+
+            // Keep state, history, recents & prefetch cleanly in sync
+            VelvetApp.library.addRecent(newSong)
+            VelvetApp.sessionHistory.record(newSong)
+            trimPlayedHistory()
+            if (gaplessEnabled) prefetchUpcoming()
+            if (crossfadeSeconds > 0) startCrossfadeMonitor()
+            updateLikeButton()
+            serviceCheckpointScheduler.scheduleDebounced()
+
+            // Release old outgoing deck cleanly after promoting `deck`
+            oldDeck.pause()
+            oldDeck.release()
+        } finally {
+            if (!promoted) {
+                runCatching { deck.release() }
+                if (::exo.isInitialized) exo.volume = 1f
+            }
+            crossfadeDeck = null
+            crossfadeDeckUhq = null
+            stagedNextMediaId = null
+            crossfadeActive = false
+        }
     }
 
     private fun updateLikeButton(force: Boolean = false) {
@@ -419,14 +673,27 @@ class PlaybackService : MediaSessionService() {
             VelvetApp.library.addRecent(newSong)
             VelvetApp.sessionHistory.record(newSong)
             trimPlayedHistory()
-            prefetchUpcoming()
-            exo.volume = 1.0f
+            if (gaplessEnabled) {
+                prefetchUpcoming()
+            } else if (
+                crossfadeSeconds == 0 &&
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                SleepTimer.state.value !is SleepTimer.State.EndOfSong &&
+                exo.isPlaying
+            ) {
+                gaplessPauseJob?.cancel()
+                exo.pause()
+                gaplessPauseJob = scope.launch {
+                    delay(250L)
+                    if (::exo.isInitialized && !gaplessEnabled) exo.play()
+                }
+            }
             updateLikeButton()
             serviceCheckpointScheduler.scheduleDebounced()
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            prefetchUpcoming()
+            if (gaplessEnabled) prefetchUpcoming()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -440,7 +707,9 @@ class PlaybackService : MediaSessionService() {
                 exo.currentMediaItem?.mediaId?.let { id ->
                     healingLadder.onPlaybackSuccess(id)
                 }
+                if (crossfadeSeconds > 0) startCrossfadeMonitor()
             } else {
+                if (crossfadeActive) cancelCrossfade()
                 serviceCheckpointScheduler.flushNow()
             }
         }
@@ -562,6 +831,7 @@ class PlaybackService : MediaSessionService() {
             }
             is HealingDecision.InvalidateAndReResolve -> {
                 StreamResolver.invalidate(decision.videoId)
+                evictCacheForVideo(decision.videoId)
                 reloadQueue(exo, resume = true)
             }
             is HealingDecision.TryNextCandidate -> {
@@ -680,15 +950,32 @@ class PlaybackService : MediaSessionService() {
             reloadQueue(p, resume = p.playWhenReady)
         }
 
-        /** Clears stream resolver in-memory cache and ExoPlayer cache for current playback. */
+        /** Evicts cached chunks for a single videoId so corrupt stream fragments can be re-fetched cleanly. */
+        fun evictCacheForVideo(videoId: String) {
+            if (videoId.isBlank()) return
+            val cacheRef = sharedCache ?: return
+            val prefix = "$CACHE_KEY_VERSION:$videoId:"
+            cacheExecutor.execute {
+                runCatching {
+                    cacheRef.keys.toList()
+                        .filter { it.startsWith(prefix) }
+                        .forEach { cacheRef.removeResource(it) }
+                }
+            }
+        }
+
+        /** Clears stream resolver in-memory cache and ExoPlayer cache, sparing the actively playing track. */
         fun clearStreamCache() {
             StreamResolver.clearCache()
             val cacheRef = sharedCache ?: return
+            val activePrefix = player?.currentMediaItem?.mediaId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "$CACHE_KEY_VERSION:$it:" }
             cacheExecutor.execute {
                 runCatching {
-                    cacheRef.keys.toList().forEach { key ->
-                        cacheRef.removeResource(key)
-                    }
+                    cacheRef.keys.toList()
+                        .filter { activePrefix == null || !it.startsWith(activePrefix) }
+                        .forEach { key -> cacheRef.removeResource(key) }
                 }
             }
         }

@@ -15,7 +15,7 @@ class NewPipeExtractorCompatibilityTest {
 
     @Test
     fun buildConfigTargetsNewPipeExtractor0271() {
-        assertEquals("v0.27.1", BuildConfig.NEWPIPE_VERSION)
+        assertEquals("v0.27.2", BuildConfig.NEWPIPE_VERSION)
     }
 
     @Test

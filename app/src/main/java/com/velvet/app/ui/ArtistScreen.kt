@@ -220,28 +220,8 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                             ),
                         )
                         .statusBarsPadding()
-                        .padding(bottom = 12.dp),
+                        .padding(top = 12.dp, bottom = 12.dp),
                 ) {
-                    // Floating back button
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 16.dp, top = 12.dp)
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(velvetColors.surface.copy(alpha = 0.72f))
-                            .border(1.dp, velvetColors.glassBorder, CircleShape)
-                            .clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = velvetColors.text,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-
                     // Crisp uniform portrait + typography (never stretched!)
                     Column(
                         modifier = Modifier
@@ -358,38 +338,41 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                             val seed = topSongs.firstOrNull() ?: return@Surface
                             radioLoading = true
                             scope.launch {
-                                val allowedArtists = buildSet {
-                                    add(displayName.lowercase(Locale.ROOT).trim())
-                                    page?.similar?.forEach { add(it.title.lowercase(Locale.ROOT).trim()) }
-                                    topSongs.forEach { add(it.artist.lowercase(Locale.ROOT).trim()) }
-                                }.filter { it.isNotBlank() }.toSet()
+                                try {
+                                    val allowedArtists = buildSet {
+                                        add(displayName.lowercase(Locale.ROOT).trim())
+                                        page?.similar?.forEach { add(it.title.lowercase(Locale.ROOT).trim()) }
+                                        topSongs.forEach { add(it.artist.lowercase(Locale.ROOT).trim()) }
+                                    }.filter { it.isNotBlank() }.toSet()
 
-                                val fetched = runCatching {
-                                    YtmRsBrowse.radio(videoId = seed.id, mixPlaylistId = page?.mixPlaylistId, limit = 30)
-                                }.getOrDefault(emptyList())
+                                    val fetched = runCatching {
+                                        YtmRsBrowse.radio(videoId = seed.id, mixPlaylistId = page?.mixPlaylistId, limit = 30)
+                                    }.getOrDefault(emptyList())
 
-                                // Keep Artist Radio strictly anchored to the artist + YouTube's related artists
-                                // so off-artist trending songs (e.g. Rito Riba in Pawan Singh radio) never hijack it.
-                                val anchored = fetched.filter { song ->
-                                    val a = song.artist.lowercase(Locale.ROOT)
-                                    allowedArtists.any { allowed -> allowed.length >= 3 && (a.contains(allowed) || allowed.contains(a)) }
-                                }
-                                val finalQueue = when {
-                                    anchored.size >= 5 -> anchored
-                                    topSongs.size >= 5 -> (topSongs.shuffled() + anchored).distinctBy { it.id }
-                                    fetched.isNotEmpty() -> fetched
-                                    else -> topSongs
-                                }
-                                radioLoading = false
-                                if (finalQueue.isNotEmpty()) {
-                                    PlayerConnection.play(
-                                        finalQueue,
-                                        0,
-                                        playlistId = "radio:$sessionId",
-                                        context = playbackContext.copy(subtitle = "$displayName Radio"),
-                                    )
-                                } else {
-                                    PlayerConnection.playSimilarSongs(seed)
+                                    // Keep Artist Radio strictly anchored to the artist + YouTube's related artists
+                                    // so off-artist trending songs (e.g. Rito Riba in Pawan Singh radio) never hijack it.
+                                    val anchored = fetched.filter { song ->
+                                        val a = song.artist.lowercase(Locale.ROOT)
+                                        allowedArtists.any { allowed -> allowed.length >= 3 && (a.contains(allowed) || allowed.contains(a)) }
+                                    }
+                                    val finalQueue = when {
+                                        anchored.size >= 5 -> anchored
+                                        topSongs.size >= 5 -> (topSongs.shuffled() + anchored).distinctBy { it.id }
+                                        fetched.isNotEmpty() -> fetched
+                                        else -> topSongs
+                                    }
+                                    if (finalQueue.isNotEmpty()) {
+                                        PlayerConnection.play(
+                                            finalQueue,
+                                            0,
+                                            playlistId = "radio:$sessionId",
+                                            context = playbackContext.copy(subtitle = "$displayName Radio"),
+                                        )
+                                    } else {
+                                        PlayerConnection.playSimilarSongs(seed)
+                                    }
+                                } finally {
+                                    radioLoading = false
                                 }
                             }
                         },
@@ -617,6 +600,26 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+        // Pinned floating Back button stays accessible while scrolling artist page
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 16.dp, top = 12.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(velvetColors.surface.copy(alpha = 0.78f))
+                .border(1.dp, velvetColors.glassBorder, CircleShape)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = velvetColors.text,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }

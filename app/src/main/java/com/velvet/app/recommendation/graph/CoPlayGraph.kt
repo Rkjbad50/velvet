@@ -94,9 +94,8 @@ class CoPlayGraph(
     /**
      * Learns from a real user transition.
      *
-     * A skip or a track abandoned early is weak *positive* evidence, not negative evidence: the
-     * pair still appeared together in the session, it just did not work. We do not model negative
-     * edges because with phone-scale data they mostly encode "the user was in a hurry".
+     * Skipped tracks never add positive co-play edges so repeated autoplay misfires cannot
+     * reinforce themselves in future radio expansions.
      */
     fun recordPlayback(
         fromId: String,
@@ -105,12 +104,8 @@ class CoPlayGraph(
         skipped: Boolean = false,
         atMillis: Long = System.currentTimeMillis(),
     ) {
-        if (fromId.isBlank() || toId.isBlank() || fromId == toId) return
-        val strength = when {
-            skipped -> 0.15
-            completionRatio >= 0.5 -> 1.0
-            else -> 0.4
-        }
+        if (skipped || fromId.isBlank() || toId.isBlank() || fromId == toId) return
+        val strength = if (completionRatio >= 0.5) 1.0 else 0.4
         synchronized(lock) {
             maybeDecay(atMillis)
             addEdge(fromId, toId, strength)

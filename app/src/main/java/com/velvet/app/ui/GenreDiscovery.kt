@@ -194,13 +194,14 @@ class GenreViewModel : ViewModel() {
 
     private companion object {
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
-        private val hubCache = ConcurrentHashMap<String, GenreHubContent>()
+        private val hubCache = com.velvet.app.data.BoundedCache<String, GenreHubContent>(32)
     }
 
     private val _uiState = MutableStateFlow(GenreUiState())
     val uiState: StateFlow<GenreUiState> = _uiState.asStateFlow()
 
     private var loadedName: String? = null
+    private var loadJob: kotlinx.coroutines.Job? = null
 
     fun load(name: String, force: Boolean = false) {
         val clean = name.trim()
@@ -233,7 +234,8 @@ class GenreViewModel : ViewModel() {
             content = cached,
         )
 
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             try {
                 val (searchRes, moodShelves) = coroutineScope {
                     val searchJob = async {
@@ -313,12 +315,12 @@ private fun formatGenrePlays(count: Long): String = when {
 @Composable
 fun GenreScreen(name: String, onBack: () -> Unit) {
     val vm: GenreViewModel = viewModel(key = "genre-ytmrs-$name")
-    LaunchedEffect(name) { vm.load(name) }
+    val libData by VelvetApp.library.data.collectAsStateWithLifecycle()
+    val musicLanguages = libData.musicLanguages
+    LaunchedEffect(name, musicLanguages) { vm.load(name, force = false) }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val nav = LocalNav.current
-    val langState = LanguageLocaleConfig.fromSelectedLanguages(
-        runCatching { VelvetApp.library.data.value.musicLanguages }.getOrDefault(emptyList()),
-    )
+    val langState = LanguageLocaleConfig.fromSelectedLanguages(musicLanguages)
     val spec = state.spec ?: GenreRotationStrategy.resolveSpec(name, langState)
     val content = state.content
     val primaryColor = Color(spec.primaryColorArgb)

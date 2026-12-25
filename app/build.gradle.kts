@@ -25,7 +25,7 @@ val gitCommit = runCatching {
     providers.exec {
         commandLine("git", "rev-parse", "--short", "HEAD")
     }.standardOutput.asText.get().trim()
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "f897992"
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
 val buildTime = runCatching {
     providers.exec {
         commandLine("git", "show", "-s", "--format=%cI", "HEAD")
@@ -53,7 +53,7 @@ android {
         minSdk = minSdkVer
         targetSdk = targetSdkVer
         versionCode = buildNumber
-        versionName = "1.5"
+        versionName = "1.5.2"
         buildConfigField("int", "UPSTREAM_BUILD_NUMBER", upstreamBuildNumber.toString())
         buildConfigField("String", "RELEASES_URL", "\"${releaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")

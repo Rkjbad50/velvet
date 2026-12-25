@@ -283,6 +283,13 @@ class RunwayController(
                         snap.userQueueSongs.forEach { add(it.id) }
                         snap.historySongs.forEach { add(it.id) }
                     }
+                    val excludedCanonicalIds = buildSet {
+                        add(com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(anchor).canonicalRecordingId)
+                        snap.currentSong?.let { add(com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId) }
+                        snap.upcomingSongs.forEach { add(com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId) }
+                        snap.userQueueSongs.forEach { add(com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId) }
+                        snap.historySongs.forEach { add(com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId) }
+                    }
                     val rawYtm = runCatching { directYtmRadioProvider.invoke(anchor) }.getOrDefault(emptyList())
                     val latestSnapAfterFirst = snapshotProvider()
                     val anchorChangedAfterFirst =
@@ -293,8 +300,13 @@ class RunwayController(
                         return@launch
                     }
                     var directSongs = rawYtm
-                        .filter { it.id !in excludedIds && !dismissedFilter(it) }
+                        .filter {
+                            it.id !in excludedIds &&
+                                com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId !in excludedCanonicalIds &&
+                                !dismissedFilter(it)
+                        }
                         .distinctBy { it.id }
+                        .distinctBy { com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId }
                         .take(RunwayPolicy.MAX_BATCH)
                     // Up to 2 chain hops when YouTube Music returns a tiny radio for obscure/video tracks
                     val triedSeeds = mutableSetOf(anchor.id)
@@ -308,8 +320,13 @@ class RunwayController(
                         triedSeeds.add(chainSeed.id)
                         val rawChained = runCatching { directYtmRadioProvider.invoke(chainSeed) }.getOrDefault(emptyList())
                         val combined = (directSongs + rawChained)
-                            .filter { it.id !in excludedIds && !dismissedFilter(it) }
+                            .filter {
+                                it.id !in excludedIds &&
+                                    com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId !in excludedCanonicalIds &&
+                                    !dismissedFilter(it)
+                            }
                             .distinctBy { it.id }
+                            .distinctBy { com.velvet.app.recommendation.identity.RecordingIdentityResolver.resolve(it).canonicalRecordingId }
                             .take(RunwayPolicy.MAX_BATCH)
                         if (combined.size > directSongs.size) {
                             directSongs = combined

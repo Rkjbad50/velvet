@@ -354,7 +354,8 @@ fun PlaylistCover(
             }
         }
         CoverMode.TRACK_ART -> {
-            val trackThumb = songs.find { it.id == coverRef }?.thumb ?: coverRef
+            val trackThumb = songs.find { it.id == coverRef }?.thumb
+                ?: coverRef?.takeIf { it.startsWith("http") || it.startsWith("file://") || it.startsWith("/") }
             if (!trackThumb.isNullOrBlank()) {
                 Artwork(trackThumb, size, corner = corner, placeholder = AppIcons.QueueMusic)
                 return
@@ -384,7 +385,7 @@ fun PlaylistCover(
         }
     }
 
-    val thumbs = songs.mapNotNull { it.thumb }.distinct().take(4)
+    val thumbs = songs.mapNotNull { it.thumb?.takeIf(String::isNotBlank) }.distinct().take(4)
     if (thumbs.isEmpty()) {
         Box(
             modifier = Modifier

@@ -31,15 +31,24 @@ object SessionThemeClassifier {
         "jaan", "arzoo", "khwab", "bewafa", "tanha", "nazar", "sawan",
     )
 
+    private val devotionalRegex = buildWordBoundaryRegex(devotional)
+    private val partyRegex = buildWordBoundaryRegex(party)
+    private val romanticRegex = buildWordBoundaryRegex(romantic)
+
     private val contemporaryMarkers = listOf("from \"", "from “", "(from", "trending", "2024", "2025", "2026")
+
+    private fun buildWordBoundaryRegex(terms: List<String>): Regex {
+        val pattern = terms.joinToString("|") { Regex.escape(it) }
+        return Regex("""(?i)\b(?:$pattern)\b""")
+    }
 
     fun classify(title: String, artist: String, album: String?): SessionTheme {
         val haystack = "${title.lowercase()} ${artist.lowercase()} ${album.orEmpty().lowercase()}"
         // Devotional is checked first and is exclusive: a bhajan with the word "dil" in its title is
-        // still a bhajan.
-        if (devotional.any { haystack.contains(it) }) return SessionTheme.DEVOTIONAL
-        if (party.any { haystack.contains(it) }) return SessionTheme.PARTY_ITEM
-        if (romantic.any { haystack.contains(it) }) {
+        // still a bhajan. Word boundaries prevent substring false positives ("from"/"come"/"drama").
+        if (devotionalRegex.containsMatchIn(haystack)) return SessionTheme.DEVOTIONAL
+        if (partyRegex.containsMatchIn(haystack)) return SessionTheme.PARTY_ITEM
+        if (romanticRegex.containsMatchIn(haystack)) {
             return if (contemporaryMarkers.any { haystack.contains(it) }) {
                 SessionTheme.CONTEMPORARY_FILM
             } else {

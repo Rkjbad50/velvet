@@ -71,7 +71,8 @@ class Navigator(initial: NavState = NavState()) {
 
     private fun isUtilityRoute(route: Route): Boolean =
         route is Route.Settings || route is Route.Equalizer || route is Route.Import ||
-            route is Route.History || route is Route.Developer || route is Route.QueueHealth
+            route is Route.History || route is Route.Developer || route is Route.QueueHealth ||
+            route is Route.AccentColor || route is Route.ListeningLanguages || route is Route.ChartRegion
 
     fun open(route: Route, origin: NavOrigin? = null) {
         nowPlayingOpen = false

@@ -90,7 +90,7 @@ class GraphAndFusionTest {
         val playedGain = graph.weight("seed", "played") - playedBefore
         val skippedGain = graph.weight("seed", "skipped") - skippedBefore
         assertTrue(playedGain > skippedGain)
-        assertTrue(skippedGain > 0.0)
+        assertEquals(0.0, skippedGain, 0.0001)
     }
 
     @Test

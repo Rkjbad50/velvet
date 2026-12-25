@@ -102,14 +102,14 @@ fun mergeLibraries(current: LibraryData, incoming: LibraryData): LibraryData {
         seekbarStyle = incoming.seekbarStyle,
         showPulseWave = incoming.showPulseWave,
         pulseVisualizerStyle = incoming.pulseVisualizerStyle,
-        developerOptionsUnlocked = incoming.developerOptionsUnlocked,
+        developerOptionsUnlocked = current.developerOptionsUnlocked,
         selfHealingEnabled = incoming.selfHealingEnabled,
-        includePrereleases = incoming.includePrereleases,
+        includePrereleases = current.includePrereleases,
         autoUpdateCheck = incoming.autoUpdateCheck,
         skipNearDuplicatesInShuffle = incoming.skipNearDuplicatesInShuffle,
         queueDragReorderEnabled = incoming.queueDragReorderEnabled,
         playedGroupIds = (current.playedGroupIds + incoming.playedGroupIds).distinct().take(200),
-        listenEvents = (current.listenEvents + incoming.listenEvents).distinct().sortedBy { it.startedAt }.takeLast(20_000),
+        listenEvents = (current.listenEvents + incoming.listenEvents).distinct().sortedBy { it.startedAt }.takeLast(3_000),
         musicLanguages = incoming.musicLanguages.ifEmpty { current.musicLanguages },
         onboardingCompleted = current.onboardingCompleted || incoming.onboardingCompleted,
         preferredArtists = union(current.preferredArtists, incoming.preferredArtists) { it.lowercase() },
@@ -186,10 +186,22 @@ class Backups(private val context: Context, private val library: Library) {
         } ?: throw IOException("Couldn't open that file")
     }
 
-    /** Reads a backup file and merges it into the library. Returns how many playlists it had. */
+    /** Reads a backup file (bounded to 25 MB) and merges it into the library. Returns how many playlists it had. */
     fun restoreFrom(uri: Uri): Int {
-        val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
-            ?: throw IOException("Couldn't open that file")
+        val maxBytes = 25 * 1024 * 1024
+        val text = context.contentResolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArray(8192)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) throw IOException("Backup file is too large (max 25 MB)")
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        } ?: throw IOException("Couldn't open that file")
         val incoming = BackupCodec.decode(text)
         library.restore(incoming)
         val merged = library.data.value

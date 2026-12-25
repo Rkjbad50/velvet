@@ -44,9 +44,11 @@ object SceneRegistry {
         "b praak", "ammy virk",
     )
 
+    // Only artists whose catalog is overwhelmingly devotional stay here; multi-genre Bollywood
+    // playback singers (e.g. Hariharan, Shankar Mahadevan, Jubin Nautiyal, Suresh Wadkar) are
+    // classified at the track level via DEVOTIONAL_TITLE_REGEX / TrackFeatureRecord.
     private val devotionalArtists = setOf(
-        "hariharan", "anuradha paudwal", "lakhbir singh lakkha", "gulshan kumar",
-        "shankar mahadevan", "suresh wadkar", "jubin nautiyal",
+        "anuradha paudwal", "lakhbir singh lakkha", "gulshan kumar",
     )
 
     private val DEVOTIONAL_TITLE_REGEX = Regex(

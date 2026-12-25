@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -46,6 +47,8 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
     lateinit var backups: Backups
         private set
     lateinit var http: OkHttpClient
+        private set
+    lateinit var httpImages: OkHttpClient
         private set
 
     val sessionHistory = com.velvet.app.playback.SessionHistory(200)
@@ -332,16 +335,25 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
         com.velvet.app.playback.CoverArtCache.attachDirectory(filesDir)
         com.velvet.app.playback.PlaybackService.warmUpCacheAsync(this)
 
+        val sharedPool = okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES)
         http = OkHttpClient.Builder()
+            .connectionPool(sharedPool)
             .dispatcher(okhttp3.Dispatcher().apply {
-                maxRequests = 16
-                maxRequestsPerHost = 6
+                maxRequests = 32
+                maxRequestsPerHost = 10
             })
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .callTimeout(45, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .build()
+        httpImages = http.newBuilder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 24
+                maxRequestsPerHost = 8
+            })
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
         library = Library(filesDir)
         // Interface/display metadata follows the device system locale. Music listening languages
@@ -380,16 +392,15 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
             library.data.map { it.dataSaver }.distinctUntilChanged().collect { StreamResolver.dataSaver = it }
         }
         var lastLangLearningDigest = ""
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
         CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)).launch {
-            library.data.collect { data ->
+            library.data.debounce(500L).collect { data ->
                 libraryIndex.updateIncremental(data)
                 val langDigest = "${data.liked.size}:${data.playlists.sumOf { it.resolvedSongs.size }}:${data.listenEvents.size}"
                 if (langDigest != lastLangLearningDigest) {
                     lastLangLearningDigest = langDigest
                     val updatedMap = com.velvet.app.recommendation.vibe.ArtistLanguageMap.learnFromLibrary(data)
-                    if (updatedMap != data.artistLanguageMap) {
-                        library.updateArtistLanguageMap(updatedMap)
-                    }
+                    library.updateArtistLanguageMap(updatedMap)
                 }
             }
         }
@@ -437,7 +448,7 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
     // Artwork URLs never change, so keep images cached aggressively in memory and on disk
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
         .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = { http }))
+            add(OkHttpNetworkFetcherFactory(callFactory = { httpImages }))
         }
         .crossfade(150)
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
@@ -447,13 +458,22 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { library.flushBlocking() }
+                runCatching { saveCoPlayGraph() }
+            }
+        }
+        if (level >= TRIM_MEMORY_BACKGROUND || level >= TRIM_MEMORY_RUNNING_LOW) {
             runCatching {
                 SingletonImageLoader.get(this).memoryCache?.clear()
             }
+            runCatching {
+                com.velvet.app.data.YouTubeMusicInnertube.clearSessionCaches()
+            }
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "PERF-DEBUG",
-                "onTrimMemory level=$level cleared Coil memory cache",
+                "onTrimMemory level=$level flushed state & cleared Coil + InnerTube/YtmRsBrowse caches",
             )
         }
     }

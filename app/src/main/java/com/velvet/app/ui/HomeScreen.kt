@@ -968,10 +968,10 @@ private data class CachedHomeSnapshot(
 private val feedJson = Json { ignoreUnknownKeys = true }
 private val songList = ListSerializer(Song.serializer())
 private val albumList = ListSerializer(AlbumRef.serializer())
-private val feedMaxAge = TimeUnit.MINUTES.toMillis(30)
-private val personalizedFeedMaxAge = TimeUnit.MINUTES.toMillis(45)
-private val moreForYouCacheMs = TimeUnit.MINUTES.toMillis(4)
-private val featuredForYouCacheMs = TimeUnit.MINUTES.toMillis(6)
+private val feedMaxAge = TimeUnit.MINUTES.toMillis(60)
+private val personalizedFeedMaxAge = TimeUnit.MINUTES.toMillis(60)
+private val moreForYouCacheMs = TimeUnit.MINUTES.toMillis(60)
+private val featuredForYouCacheMs = TimeUnit.MINUTES.toMillis(60)
 private val moreForYouRetryThrottleMs = 30_000L
 
 /** A tile in the top shortcuts grid. */
@@ -1003,34 +1003,21 @@ fun HomeScreen(vm: HomeViewModel) {
         vm.loadChart(chartCountry)
     }
     LaunchedEffect(recent, preferredArtists, preferredGenres, surveySeeds) {
-        vm.loadFor(recent, forceSurveyRefresh = surveySeeds.isNotEmpty() || preferredArtists.isNotEmpty() || preferredGenres.isNotEmpty())
+        vm.loadFor(recent, forceSurveyRefresh = false)
     }
     LaunchedEffect(languages, preferredArtists, preferredGenres, data.onboardingCompleted) {
         vm.refreshForTaste(data)
     }
-    val moreForYouHabitKey = remember(recent, data.artists) {
-        (recent.take(5).map { it.artist } + data.artists.map { it.name })
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString("|")
-    }
-    LaunchedEffect(moreForYouHabitKey, languages, preferredArtists, preferredGenres) {
+    // Only Speed Dial & Because You Listened refresh frequently on every play.
+    // More for you & Featured for you stay calm and only refresh on language/region/genre changes or 60m TTL / pull-to-refresh.
+    LaunchedEffect(languages, preferredArtists, preferredGenres) {
         vm.loadMoreForYou(
             languages = languages,
             artists = preferredArtists,
             genres = preferredGenres,
         )
     }
-    val featuredForYouActivityKey = remember(recent, data.liked, data.artists) {
-        com.velvet.app.search.FeaturedForYou.rankActiveArtists(
-            recent = recent,
-            liked = data.liked,
-            followedArtists = data.artists,
-            preferredArtists = preferredArtists,
-        ).joinToString("|")
-    }
-    LaunchedEffect(chartCountry, languages, featuredForYouActivityKey, preferredArtists, preferredGenres) {
+    LaunchedEffect(chartCountry, languages, preferredArtists, preferredGenres) {
         vm.loadFeaturedForYou(
             country = chartCountry,
             languages = languages,
@@ -1039,6 +1026,7 @@ fun HomeScreen(vm: HomeViewModel) {
             followedArtists = data.artists,
             preferredArtists = preferredArtists,
             preferredGenres = preferredGenres,
+            excludeUrls = moreForYou.mapTo(mutableSetOf()) { it.url },
         )
     }
     LaunchedEffect(recent, data.liked, playlistSongs, eventCount, quickPicks, trending, surveySeeds, languages, preferredArtists, preferredGenres) {
@@ -1178,6 +1166,9 @@ fun HomeScreen(vm: HomeViewModel) {
     var officialShelves by remember(data.country, data.musicLanguages) {
         mutableStateOf<List<com.velvet.app.search.YtmRsShelf>>(emptyList())
     }
+    var moreYtMusicCards by remember(data.country, data.musicLanguages) {
+        mutableStateOf<List<com.velvet.app.search.YtmRsCard>>(emptyList())
+    }
     LaunchedEffect(Unit) {
         hasAppUpdate = runCatching {
             withContext(Dispatchers.IO) {
@@ -1192,11 +1183,17 @@ fun HomeScreen(vm: HomeViewModel) {
         }.getOrDefault(false)
     }
     LaunchedEffect(data.country, data.musicLanguages) {
-        officialShelves = runCatching {
+        val allShelves = runCatching {
             com.velvet.app.search.YtmRsBrowse.home()?.shelves.orEmpty()
                 .filter { it.title.isNotBlank() && it.cards.isNotEmpty() }
-                .take(3)
         }.getOrDefault(emptyList())
+        officialShelves = allShelves.take(3)
+        // Extra YT Music official playlists/albums tailored to the user's chosen language & region
+        moreYtMusicCards = allShelves
+            .drop(3)
+            .flatMap { it.cards }
+            .distinctBy { it.stableKey }
+            .take(16)
     }
 
     Box(
@@ -1362,6 +1359,35 @@ fun HomeScreen(vm: HomeViewModel) {
                             }
                         }
                         AlbumCard(album) { nav.open(Route.Album(album)) }
+                    }
+                }
+            }
+        }
+
+        // 2c. More from YT Music (additional region & language-based official playlists)
+        if (moreYtMusicCards.isNotEmpty()) {
+            item(key = "home-more-from-ytm-header") {
+                BrowseSection("More from YT Music")
+            }
+            item(key = "home-more-from-ytm-rail") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(moreYtMusicCards, key = { "more_ytm_${it.stableKey}" }) { card ->
+                        when (val t = card.target) {
+                            is com.velvet.app.search.YtmRsTarget.AlbumTarget ->
+                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
+                            is com.velvet.app.search.YtmRsTarget.PlaylistTarget ->
+                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
+                            is com.velvet.app.search.YtmRsTarget.ArtistTarget ->
+                                ArtistCircle(t.artist, 116.dp) { nav.open(Route.Artist(t.artist)) }
+                            is com.velvet.app.search.YtmRsTarget.SongTarget ->
+                                AlbumCard(
+                                    AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
+                                ) { PlayerConnection.playSimilarSongs(t.song) }
+                        }
                     }
                 }
             }

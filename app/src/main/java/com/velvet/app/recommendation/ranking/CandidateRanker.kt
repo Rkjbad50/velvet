@@ -611,9 +611,11 @@ class DefaultCandidateRanker(
                 com.velvet.app.recommendation.vibe.ArtistLanguageMap.allArtistKeys(cand.song.artist)
             }
             val sessionArtistPen = candArtistKeys.maxOfOrNull { ak ->
+                val skipCount = req.sessionSkippedArtistCounts[ak] ?: 0
+                val skipPenalty = if (skipCount >= 2) ((skipCount - 1) * 0.18).coerceAtMost(0.45) else 0.0
                 maxOf(
                     profile.fatigue.sessionArtistSkipPenalties[ak] ?: 0.0,
-                    ((req.sessionSkippedArtistCounts[ak] ?: 0) * 0.18).coerceAtMost(0.45),
+                    skipPenalty,
                 )
             } ?: 0.0
             if (sessionArtistPen > 0.0) {
@@ -623,9 +625,11 @@ class DefaultCandidateRanker(
                 ?.filterValues { it >= 0.45 }
                 ?.keys
                 ?.maxOfOrNull { g ->
+                    val skipCount = req.sessionSkippedGenreCounts[g] ?: 0
+                    val skipPenalty = if (skipCount >= 2) ((skipCount - 1) * 0.14).coerceAtMost(0.35) else 0.0
                     maxOf(
                         profile.fatigue.sessionGenreSkipPenalties[g] ?: 0.0,
-                        ((req.sessionSkippedGenreCounts[g] ?: 0) * 0.14).coerceAtMost(0.35),
+                        skipPenalty,
                     )
                 } ?: 0.0
             if (sessionGenrePen > 0.0) {
