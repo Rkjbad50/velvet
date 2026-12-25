@@ -77,6 +77,58 @@ object YtmRsBrowse {
     private val moodPageCache = ConcurrentHashMap<String, YtmRsMoodPage>()
     private val artistCache = ConcurrentHashMap<String, YtmRsArtistPage>()
     private val homeCache = ConcurrentHashMap<String, YtmRsHomePage>()
+    private val newReleasesCache = ConcurrentHashMap<String, List<YtmRsCard>>()
+
+    /**
+     * Direct Kotlin port of ytm-rs `new_albums()` (`src/ytm.rs:1910`):
+     * fetches `FEmusic_new_releases_albums` scoped to the user's chosen region (`glOverride`).
+     */
+    suspend fun newReleasesAlbums(
+        glOverride: String? = null,
+        forceRefresh: Boolean = false,
+    ): List<YtmRsCard> = withContext(Dispatchers.IO) {
+        val gl = glOverride?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.length == 2 } ?: AppDisplayLocale.gl()
+        val hl = AppDisplayLocale.hl()
+        val key = "$gl|$hl"
+        if (!forceRefresh) newReleasesCache[key]?.let { if (it.isNotEmpty()) return@withContext it }
+
+        val root = YouTubeMusicInnertube.callWebRemixJson(
+            endpoint = "browse",
+            bodyBuilder = { put("browseId", "FEmusic_new_releases_albums") },
+            glOverride = gl,
+            hlOverride = hl,
+        ) ?: return@withContext newReleasesCache[key].orEmpty()
+        val parsed = parseNewReleases(root)
+        if (parsed.isNotEmpty()) newReleasesCache[key] = parsed
+        parsed
+    }
+
+    internal fun parseNewReleases(v: JsonObject): List<YtmRsCard> {
+        val sections = v.getObject("contents")
+            .getObject("singleColumnBrowseResultsRenderer")
+            .getArray("tabs")
+            ?.getObject(0)
+            ?.getObject("tabRenderer")
+            ?.getObject("content")
+            ?.getObject("sectionListRenderer")
+            ?.getArray("contents")
+            ?: return emptyList()
+
+        val cards = mutableListOf<YtmRsCard>()
+        for (i in 0 until sections.size) {
+            val sec = sections.getObject(i) ?: continue
+            val grid = sec.getObject("gridRenderer")
+            if (grid.isNotEmpty()) {
+                cards.addAll(parseTwoRowCards(grid.getArray("items")))
+                continue
+            }
+            val carousel = sec.getObject("musicCarouselShelfRenderer")
+            if (carousel.isNotEmpty()) {
+                cards.addAll(parseTwoRowCards(carousel.getArray("contents")))
+            }
+        }
+        return cards.distinctBy { it.stableKey }
+    }
 
     /**
      * Official YouTube Music Home shelves (`FEmusic_home`), ported from ytm-rs `home()`.

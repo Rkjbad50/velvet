@@ -246,7 +246,7 @@ object YtmRsSearch {
         return parseTrackPage(root)
     }
 
-    private fun searchCards(query: String, filter: YtmRsFilter, gl: String, hl: String): List<YtmRsCard> {
+    internal fun searchCards(query: String, filter: YtmRsFilter, gl: String, hl: String): List<YtmRsCard> {
         val root = YouTubeMusicInnertube.callWebRemixJson(
             endpoint = "search",
             bodyBuilder = {

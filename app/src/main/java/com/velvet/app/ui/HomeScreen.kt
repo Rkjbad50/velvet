@@ -138,6 +138,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var moreForYou by mutableStateOf<List<AlbumRef>>(emptyList())
         private set
+    var featuredForYou by mutableStateOf<List<AlbumRef>>(emptyList())
+        private set
     var mixSeeds by mutableStateOf<List<Song>>(emptyList())
         private set
     var speedDial by mutableStateOf<List<Song>>(emptyList())
@@ -167,12 +169,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var lastMoreAttemptAtMs: Long = 0L
     private var moreForYouNeedsRetry: Boolean = false
     private var moreForYouSpin: Int = 0
+    private var loadedFeaturedSignature: String? = null
+    private var lastFeaturedLoadedAtMs: Long = 0L
+    private var attemptedFeaturedSignature: String? = null
+    private var lastFeaturedAttemptAtMs: Long = 0L
+    private var featuredSpin: Int = 0
     private var lastDerivedKey: String? = null
     private var lastPersonalizedFetchedAtMs: Long = 0L
     private var quickPicksJob: Job? = null
     private var becauseJob: Job? = null
     private var trendingJob: Job? = null
     private var moreForYouJob: Job? = null
+    private var featuredForYouJob: Job? = null
     private var derivedJob: Job? = null
     private val feedPrefs by lazy {
         application.getSharedPreferences("home_feed", Context.MODE_PRIVATE)
@@ -226,6 +234,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         runCatching { feedJson.decodeFromString(songList, encoded) }.getOrNull()
                     }.orEmpty()
                 } else emptyList()
+                val ffyAlbums = (snapshot["featured_for_you_albums"] as? String)?.let { encoded ->
+                    runCatching { feedJson.decodeFromString(albumList, encoded) }.getOrNull()
+                }.orEmpty()
+                val ffySig = snapshot["featured_for_you_sig"] as? String
+                val ffyAt = snapshot["featured_for_you_at"] as? Long ?: 0L
                 val pFetchedAt = snapshot["personalized_fetched_at"] as? Long ?: 0L
                 CachedHomeSnapshot(
                     trending = songs,
@@ -235,6 +248,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     jumpBackIn = jbi,
                     becauseTitle = bylTitle,
                     becauseSongs = bylSongs,
+                    featuredForYou = ffyAlbums,
+                    featuredForYouSig = ffySig,
+                    featuredForYouAt = ffyAt,
                     fetchedAt = snapshot["fetched_at"] as? Long ?: 0L,
                     personalizedFetchedAt = pFetchedAt,
                     sameTrendingCache = sameTrendingCache,
@@ -258,6 +274,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             if (!cachedBundle.becauseTitle.isNullOrBlank() && cachedBundle.becauseSongs.isNotEmpty()) {
                 becauseYouListenedTitle = cachedBundle.becauseTitle
                 becauseYouListenedTracks = cachedBundle.becauseSongs
+            }
+            if (cachedBundle.featuredForYou.isNotEmpty()) {
+                featuredForYou = cachedBundle.featuredForYou
+                loadedFeaturedSignature = cachedBundle.featuredForYouSig
+                lastFeaturedLoadedAtMs = cachedBundle.featuredForYouAt
             }
             if (sameTrendingCache && cached.size >= 12) {
                 loadedTasteKey = expectedTasteKey
@@ -308,6 +329,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             languages = libSnapshot.musicLanguages,
             artists = libSnapshot.preferredArtists,
             genres = libSnapshot.preferredGenres,
+            forceRefresh = loadedTasteKey != expectedKey,
+        )
+        loadFeaturedForYou(
+            country = libSnapshot.country,
+            languages = libSnapshot.musicLanguages,
+            recent = libSnapshot.recent,
+            liked = libSnapshot.liked,
+            followedArtists = libSnapshot.artists,
+            preferredArtists = libSnapshot.preferredArtists,
+            preferredGenres = libSnapshot.preferredGenres,
             forceRefresh = loadedTasteKey != expectedKey,
         )
     }
@@ -505,6 +536,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         loadChart(chartCountry)
         refreshForTaste(libSnapshot = libSnapshot, forceRefresh = true)
         loadFor(libSnapshot.recent, forceSurveyRefresh = true, bypassCache = true)
+        loadFeaturedForYou(
+            country = libSnapshot.country,
+            languages = libSnapshot.musicLanguages,
+            recent = libSnapshot.recent,
+            liked = libSnapshot.liked,
+            followedArtists = libSnapshot.artists,
+            preferredArtists = libSnapshot.preferredArtists,
+            preferredGenres = libSnapshot.preferredGenres,
+            forceRefresh = true,
+        )
         updateDerivedShelves(
             recent = libSnapshot.recent,
             liked = libSnapshot.liked,
@@ -717,6 +758,82 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Dynamic "Featured for you" albums driven by chosen language, region, and listening activity (ytm-rs). */
+    fun loadFeaturedForYou(
+        country: String,
+        languages: List<String>,
+        recent: List<Song>,
+        liked: List<Song>,
+        followedArtists: List<ArtistRef>,
+        preferredArtists: List<String>,
+        preferredGenres: List<String>,
+        excludeUrls: Set<String> = emptySet(),
+        forceRefresh: Boolean = false,
+    ) {
+        val activeArtists = com.velvet.app.search.FeaturedForYou.rankActiveArtists(
+            recent = recent,
+            liked = liked,
+            followedArtists = followedArtists,
+            preferredArtists = preferredArtists,
+        )
+        val signature = com.velvet.app.search.FeaturedForYou.signature(
+            region = country,
+            languages = languages,
+            activeArtists = activeArtists,
+            genres = preferredGenres,
+        )
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && signature == loadedFeaturedSignature &&
+            featuredForYou.isNotEmpty() && (now - lastFeaturedLoadedAtMs) in 0 until featuredForYouCacheMs
+        ) {
+            return
+        }
+        if (!forceRefresh && signature == attemptedFeaturedSignature &&
+            (now - lastFeaturedAttemptAtMs) in 0 until moreForYouRetryThrottleMs
+        ) {
+            return
+        }
+        attemptedFeaturedSignature = signature
+        lastFeaturedAttemptAtMs = now
+        val spin = featuredSpin + 1
+        val seed = (now / TimeUnit.MINUTES.toMillis(3)) + spin * 17L
+        val langIsoIds = languages.mapNotNullTo(mutableSetOf(), ::mapLanguageToIso)
+
+        featuredForYouJob?.cancel()
+        featuredForYouJob = viewModelScope.launch {
+            val loaded = com.velvet.app.search.FeaturedForYou.load(
+                regionCode = country,
+                languages = languages,
+                languageIsoIds = langIsoIds,
+                recent = recent,
+                liked = liked,
+                followedArtists = followedArtists,
+                preferredArtists = preferredArtists,
+                preferredGenres = preferredGenres,
+                excludeUrls = excludeUrls,
+                seed = seed,
+                forceRefresh = forceRefresh,
+                limit = 16,
+            )
+            if (loaded.isNotEmpty()) {
+                val updatedAt = System.currentTimeMillis()
+                featuredForYou = loaded
+                loadedFeaturedSignature = signature
+                lastFeaturedLoadedAtMs = updatedAt
+                featuredSpin = spin
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        feedPrefs.edit()
+                            .putString("featured_for_you_albums", feedJson.encodeToString(albumList, loaded))
+                            .putString("featured_for_you_sig", signature)
+                            .putLong("featured_for_you_at", updatedAt)
+                            .apply()
+                    }
+                }
+            }
+        }
+    }
+
     /** Compute Speed Dial (all 9 cells atomically) and Made For You mix seeds dynamically from listening habits & history. */
     fun updateDerivedShelves(
         recent: List<Song>,
@@ -840,6 +957,9 @@ private data class CachedHomeSnapshot(
     val jumpBackIn: List<Song>,
     val becauseTitle: String?,
     val becauseSongs: List<Song>,
+    val featuredForYou: List<AlbumRef>,
+    val featuredForYouSig: String?,
+    val featuredForYouAt: Long,
     val fetchedAt: Long,
     val personalizedFetchedAt: Long,
     val sameTrendingCache: Boolean,
@@ -847,9 +967,11 @@ private data class CachedHomeSnapshot(
 
 private val feedJson = Json { ignoreUnknownKeys = true }
 private val songList = ListSerializer(Song.serializer())
+private val albumList = ListSerializer(AlbumRef.serializer())
 private val feedMaxAge = TimeUnit.MINUTES.toMillis(30)
 private val personalizedFeedMaxAge = TimeUnit.MINUTES.toMillis(45)
 private val moreForYouCacheMs = TimeUnit.MINUTES.toMillis(4)
+private val featuredForYouCacheMs = TimeUnit.MINUTES.toMillis(6)
 private val moreForYouRetryThrottleMs = 30_000L
 
 /** A tile in the top shortcuts grid. */
@@ -866,6 +988,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val regionTrending = vm.trendingState
     val chartCountry = remember(data.country) { ChartCountries.normalize(data.country) }
     val moreForYou = vm.moreForYou
+    val featuredForYou = vm.featuredForYou
     val languages = data.musicLanguages
     val openMenu = LocalSongMenu.current
 
@@ -897,6 +1020,25 @@ fun HomeScreen(vm: HomeViewModel) {
             languages = languages,
             artists = preferredArtists,
             genres = preferredGenres,
+        )
+    }
+    val featuredForYouActivityKey = remember(recent, data.liked, data.artists) {
+        com.velvet.app.search.FeaturedForYou.rankActiveArtists(
+            recent = recent,
+            liked = data.liked,
+            followedArtists = data.artists,
+            preferredArtists = preferredArtists,
+        ).joinToString("|")
+    }
+    LaunchedEffect(chartCountry, languages, featuredForYouActivityKey, preferredArtists, preferredGenres) {
+        vm.loadFeaturedForYou(
+            country = chartCountry,
+            languages = languages,
+            recent = recent,
+            liked = data.liked,
+            followedArtists = data.artists,
+            preferredArtists = preferredArtists,
+            preferredGenres = preferredGenres,
         )
     }
     LaunchedEffect(recent, data.liked, playlistSongs, eventCount, quickPicks, trending, surveySeeds, languages, preferredArtists, preferredGenres) {
@@ -1190,6 +1332,36 @@ fun HomeScreen(vm: HomeViewModel) {
                                     AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
                                 ) { PlayerConnection.playSimilarSongs(t.song) }
                         }
+                    }
+                }
+            }
+        }
+
+        // 2c. Featured for you (dynamic albums based on chosen language, region & listening activity)
+        if (featuredForYou.isNotEmpty()) {
+            item(key = "home-featured-for-you-header") {
+                BrowseSection("Featured for you")
+            }
+            item(key = "home-featured-for-you-rail") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    itemsIndexed(featuredForYou, key = { _, album -> "ffy_${album.url}" }) { index, album ->
+                        LaunchedEffect(homeVisitRequestId, album.url, index) {
+                            withContext(Dispatchers.Default) {
+                                VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
+                                    homeVisitRequestId = homeVisitRequestId,
+                                    shelfId = "featured_for_you",
+                                    surface = RecommendationSurface.HOME_PLAYLIST_RAIL,
+                                    mode = RecommendationMode.HOME_PLAYLISTS,
+                                    position = index,
+                                    itemId = album.url,
+                                )
+                            }
+                        }
+                        AlbumCard(album) { nav.open(Route.Album(album)) }
                     }
                 }
             }
