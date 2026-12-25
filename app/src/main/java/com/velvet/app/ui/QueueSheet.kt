@@ -226,8 +226,8 @@ internal fun QueueSheet(
             sheetHeight.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 780f,
+                    dampingRatio = 0.84f,
+                    stiffness = 460f,
                 ),
             )
             sheetJob = null
@@ -475,7 +475,7 @@ internal fun QueueSheet(
                 dropSettlingAnim.snapTo(1f)
                 dropSettlingAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 1f, stiffness = 460f),
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 310f),
                 )
                 if (dropSettlingQid == activeQid) dropSettlingQid = null
                 dropSettlingJob = null

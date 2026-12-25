@@ -30,6 +30,7 @@ sealed interface Route {
     @Serializable data class Album(val album: AlbumRef) : Route
     @Serializable data class Artist(val artist: ArtistRef) : Route
     @Serializable data class Genre(val name: String) : Route
+    @Serializable data class Mood(val title: String, val params: String) : Route
 }
 
 /** What [Navigator] saves across rotation and process recreation. */
@@ -52,6 +53,8 @@ class Navigator(initial: NavState = NavState()) {
     var tab by mutableIntStateOf(initial.tab.coerceIn(0, TAB_COUNT - 1))
         private set
     var nowPlayingOpen by mutableStateOf(initial.nowPlayingOpen)
+    var searchFocusNonce by mutableIntStateOf(0)
+        private set
     var originProvider: (() -> NavOrigin?)? = null
     private var uidCounter = 0L
     private val stacks = List(TAB_COUNT) { i ->
@@ -83,8 +86,11 @@ class Navigator(initial: NavState = NavState()) {
     fun selectTab(i: Int) {
         // Modal / utility routes (Settings, Equalizer, Import, History, Developer, QueueHealth) should never stick as persistent tab destinations
         stacks.forEach { it.removeAll { e -> isUtilityRoute(e.route) } }
-        // tapping the current tab again pops back to its root
-        if (i == tab) stacks[i].clear() else tab = i
+        // tapping the current tab again pops back to its root; on Search, focuses the search bar
+        if (i == tab) {
+            stacks[i].clear()
+            if (i == 1) searchFocusNonce++
+        } else tab = i
     }
 
     fun back() {

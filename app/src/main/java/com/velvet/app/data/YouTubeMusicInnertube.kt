@@ -258,6 +258,22 @@ object YouTubeMusicInnertube {
         data class TransportError(val cause: Throwable) : HttpOutcome
     }
 
+    /** Shared WEB_REMIX caller used by [com.velvet.app.search.YtmRsSearch] (ytm-rs port). */
+    internal fun callWebRemixJson(
+        endpoint: String,
+        bodyBuilder: JsonObject.() -> Unit,
+        glOverride: String? = null,
+        hlOverride: String? = null,
+        recordSearchStatus: Boolean = false,
+    ): JsonObject? {
+        val url = "$YTM_ORIGIN/youtubei/v1/$endpoint?prettyPrint=false"
+        val payload = JsonObject().apply {
+            put("context", webRemixContext(glOverride = glOverride, hlOverride = hlOverride))
+            bodyBuilder()
+        }
+        return postJson(url, payload, recordSearchStatus = recordSearchStatus)
+    }
+
     private fun postJson(
         url: String,
         payload: JsonObject,

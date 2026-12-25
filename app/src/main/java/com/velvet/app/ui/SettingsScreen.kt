@@ -324,6 +324,17 @@ fun SettingsScreen(onBack: () -> Unit) {
                 icon = Icons.Default.PlayArrow,
                 onChange = library::setAutoplay,
             )
+            val gaplessPrefs = remember(context) { context.getSharedPreferences("velvet_audio_prefs", android.content.Context.MODE_PRIVATE) }
+            var gaplessEnabled by remember { mutableStateOf(gaplessPrefs.getBoolean("gapless_playback", true)) }
+            ToggleRow(
+                title = "Gapless playback",
+                subtitle = "Seamless transitions with upcoming track preload",
+                checked = gaplessEnabled,
+                icon = Icons.Default.PlayArrow,
+            ) { on ->
+                gaplessEnabled = on
+                gaplessPrefs.edit().putBoolean("gapless_playback", on).apply()
+            }
             ToggleRow(
                 title = "Mix languages",
                 subtitle = "Let Autoplay cross languages",

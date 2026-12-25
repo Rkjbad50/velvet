@@ -2,7 +2,11 @@ package com.velvet.app.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -11,37 +15,79 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velvet.app.VelvetApp
 import com.velvet.app.playback.AudioFx
-import java.text.NumberFormat
+import kotlin.math.roundToInt
+
+private val ISO_10_BAND_LABELS = listOf("31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
+
+/** Interpolates 10 visual ISO bands down (or up) to the device's native hardware Equalizer band count. */
+private fun mapTenBandsToHardware(tenBandsMb: List<Int>, hwCount: Int): List<Int> {
+    if (hwCount <= 0) return emptyList()
+    if (tenBandsMb.size == hwCount) return tenBandsMb
+    return List(hwCount) { i ->
+        val pos = if (hwCount == 1) 0f else (i.toFloat() / (hwCount - 1)) * (tenBandsMb.size - 1)
+        val lo = pos.toInt().coerceIn(0, tenBandsMb.lastIndex)
+        val hi = (lo + 1).coerceIn(0, tenBandsMb.lastIndex)
+        val frac = pos - lo
+        (tenBandsMb[lo] * (1f - frac) + tenBandsMb[hi] * frac).roundToInt()
+    }
+}
+
+/** Projects hardware bands into 10 visual ISO positions for initial display. */
+private fun mapHardwareToTenBands(hwBandsMb: List<Int>): List<Int> {
+    if (hwBandsMb.isEmpty()) return List(10) { 0 }
+    if (hwBandsMb.size == 10) return hwBandsMb
+    return List(10) { i ->
+        val pos = (i.toFloat() / 9f) * (hwBandsMb.size - 1)
+        val lo = pos.toInt().coerceIn(0, hwBandsMb.lastIndex)
+        val hi = (lo + 1).coerceIn(0, hwBandsMb.lastIndex)
+        val frac = pos - lo
+        (hwBandsMb[lo] * (1f - frac) + hwBandsMb[hi] * frac).roundToInt()
+    }
+}
 
 @Composable
 fun EqualizerScreen(onBack: () -> Unit) {
@@ -49,112 +95,180 @@ fun EqualizerScreen(onBack: () -> Unit) {
     val data by library.data.collectAsStateWithLifecycle()
     val bands by AudioFx.bands.collectAsStateWithLifecycle()
     val eq = data.eq
-    val frequencyFormat = remember { NumberFormat.getNumberInstance() }
+    val accent = velvetColors.accent
+
+    val visualBands = remember(eq.preset, bands?.centersHz?.size) {
+        mutableStateListOf<Int>().apply {
+            addAll(mapHardwareToTenBands(eq.bands))
+        }
+    }
 
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .background(velvetColors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 28.dp),
     ) {
-        SettingsHeading("Sound", onBack)
+        SettingsHeading("Sound & EQ", onBack)
 
-        // ULT Bass: one tap for the boosted sound, overriding the manual settings below
+        // 1. ULT Bass hero toggle card
         Column(
             Modifier
-                .padding(20.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
                 .fillMaxWidth()
-                .panel(RoundedCornerShape(18.dp), fill = velvetColors.raised)
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    if (eq.ultra) {
+                        Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), velvetColors.surface))
+                    } else {
+                        Brush.linearGradient(listOf(velvetColors.surface, velvetColors.surface))
+                    },
+                )
+                .border(1.dp, if (eq.ultra) accent.copy(alpha = 0.65f) else velvetColors.glassBorder, RoundedCornerShape(20.dp))
                 .toggleable(value = eq.ultra, role = Role.Switch) { on -> library.updateEq { it.copy(ultra = on) } }
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("ULT Bass", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("ULT Bass", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
+                    Text("Deep sub-bass, clear vocals & wider stage", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
+                }
                 Switch(
                     checked = eq.ultra,
                     onCheckedChange = null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = velvetColors.accent, checkedThumbColor = velvetColors.onAccent),
+                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = velvetColors.onAccent),
                 )
             }
-            Text(
-                "A preset with deeper bass, brighter vocals and a wider soundstage.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = velvetColors.muted,
-            )
             ConsoleMeter(if (eq.ultra) 1f else 0f, Modifier.fillMaxWidth())
         }
 
+        // 2. Modern 10-Band Equalizer Console
         val manualEnabled = !eq.ultra
         Column(
             Modifier
                 .padding(horizontal = 20.dp)
                 .fillMaxWidth()
-                .panel(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(velvetColors.surface)
+                .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(20.dp))
                 .padding(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Equalizer", style = MaterialTheme.typography.titleLarge)
-                    if (!manualEnabled) {
-                        Text("Turn off ULT Bass to adjust the EQ.", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
-                    }
+                    Text("10-Band Equalizer", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
+                    Text(
+                        if (!manualEnabled) "Turn off ULT Bass to adjust manually"
+                        else if (bands == null) "Play a song once to calibrate hardware DSP"
+                        else "ISO 31 Hz – 16 kHz · ${eq.preset}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = velvetColors.muted,
+                    )
                 }
                 Switch(
                     checked = eq.enabled,
                     enabled = manualEnabled,
                     onCheckedChange = { on -> library.updateEq { it.copy(enabled = on) } },
-                    colors = SwitchDefaults.colors(checkedTrackColor = velvetColors.accent, checkedThumbColor = velvetColors.onAccent),
+                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = velvetColors.onAccent),
                 )
             }
 
+            // Presets row + Reset
             val info = bands
-            if (info == null) {
-                Text(
-                    "Play a song once to load your phone's equalizer.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = velvetColors.muted,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            } else {
-                Row(
-                    Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AudioFx.presets.forEach { name ->
-                        ConsoleKey(name, Modifier.semantics { selected = eq.preset == name }, primary = eq.preset == name, enabled = manualEnabled) {
-                            library.updateEq { it.copy(preset = name, enabled = true, bands = AudioFx.curve(name, info)) }
-                        }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AudioFx.presets.forEach { name ->
+                    val active = eq.preset == name
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (active) accent else velvetColors.raised)
+                            .border(1.dp, if (active) accent else velvetColors.glassBorder, CircleShape)
+                            .clickable(enabled = manualEnabled && info != null) {
+                                val hwCurve = info?.let { AudioFx.curve(name, it) }.orEmpty()
+                                val mapped10 = mapHardwareToTenBands(hwCurve)
+                                visualBands.clear()
+                                visualBands.addAll(mapped10)
+                                library.updateEq { it.copy(preset = name, enabled = true, bands = hwCurve) }
+                            }
+                            .semantics { selected = active }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) velvetColors.onAccent else velvetColors.text,
+                        )
                     }
                 }
-                info.centersHz.forEachIndexed { i, hz ->
-                    val level = eq.bands.getOrElse(i) { 0 }
-                    SliderRow(
-                        label = if (hz >= 1000) "${frequencyFormat.format(hz / 1000.0)} kHz" else "$hz Hz",
-                        value = level.toFloat(),
-                        range = info.minMb.toFloat()..info.maxMb.toFloat(),
-                        valueText = "%+.1f dB".format(level / 100f),
-                        enabled = manualEnabled && eq.enabled,
-                    ) { v ->
-                        library.updateEq { s ->
-                            val levels = List(info.centersHz.size) { j -> s.bands.getOrElse(j) { 0 } }.toMutableList()
-                            levels[i] = v.toInt()
-                            s.copy(bands = levels, preset = "Custom")
-                        }
+                if (manualEnabled && eq.enabled) {
+                    TextButton(
+                        onClick = {
+                            val zeros = List(10) { 0 }
+                            visualBands.clear()
+                            visualBands.addAll(zeros)
+                            val hwZeros = List(info?.centersHz?.size ?: 5) { 0 }
+                            library.updateEq { it.copy(preset = "Flat", bands = hwZeros) }
+                        },
+                    ) {
+                        Text("Reset", color = velvetColors.accentText)
                     }
+                }
+            }
+
+            val minMb = info?.minMb ?: -1500
+            val maxMb = info?.maxMb ?: 1500
+            val hwCount = info?.centersHz?.size ?: 5
+            val fadersEnabled = manualEnabled && eq.enabled && info != null
+
+            // Vertical 10-band ISO faders
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .padding(top = 6.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ISO_10_BAND_LABELS.forEachIndexed { idx, freq ->
+                    val level = visualBands.getOrElse(idx) { 0 }
+                    VerticalEqFader(
+                        label = freq,
+                        valueMb = level,
+                        minMb = minMb,
+                        maxMb = maxMb,
+                        enabled = fadersEnabled,
+                        accent = accent,
+                        modifier = Modifier.weight(1f),
+                        onChange = { nextMb ->
+                            if (idx < visualBands.size) visualBands[idx] = nextMb
+                            val hwLevels = mapTenBandsToHardware(visualBands.toList(), hwCount)
+                            library.updateEq { it.copy(preset = "Custom", bands = hwLevels) }
+                        },
+                    )
                 }
             }
         }
 
+        // 3. Effects card
         Column(
             Modifier
                 .padding(20.dp)
                 .fillMaxWidth()
-                .panel(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(velvetColors.surface)
+                .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(20.dp))
                 .padding(16.dp),
         ) {
-            Text("Effects", style = MaterialTheme.typography.titleLarge)
+            Text("Audio Effects", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
             val on = manualEnabled && eq.enabled
             SliderRow("Bass boost", eq.bass.toFloat(), 0f..1000f, "${eq.bass / 10}%", on) { v ->
                 library.updateEq { it.copy(bass = v.toInt()) }
@@ -167,10 +281,85 @@ fun EqualizerScreen(onBack: () -> Unit) {
             }
         }
         Text(
-            "Effects apply to VELVET. Availability varies by device.",
+            "Effects apply to VELVET playback. Hardware support varies by device.",
             style = MaterialTheme.typography.bodySmall,
             color = velvetColors.muted,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun VerticalEqFader(
+    label: String,
+    valueMb: Int,
+    minMb: Int,
+    maxMb: Int,
+    enabled: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onChange: (Int) -> Unit,
+) {
+    val span = (maxMb - minMb).coerceAtLeast(1).toFloat()
+    val targetFrac = ((valueMb - minMb) / span).coerceIn(0f, 1f)
+    val smoothFrac by animateFloatAsState(
+        targetValue = targetFrac,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 340f),
+        label = "eqFader_$label",
+    )
+    var trackHeightPx = remember { 1f }
+
+    Column(
+        modifier = modifier.fillMaxHeight(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = if (valueMb == 0) "0" else "%+.0f".format(valueMb / 100f),
+            fontSize = 9.sp,
+            color = if (enabled && valueMb != 0) velvetColors.accentText else velvetColors.muted,
+            maxLines = 1,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .width(26.dp)
+                .padding(vertical = 6.dp)
+                .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+                .pointerInput(enabled, minMb, maxMb) {
+                    if (!enabled) return@pointerInput
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                        val frac = (1f - (change.position.y / trackHeightPx)).coerceIn(0f, 1f)
+                        val next = (minMb + frac * span).roundToInt().coerceIn(minMb, maxMb)
+                        onChange(next)
+                    }
+                },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            // Unfilled rail
+            Box(
+                Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(velvetColors.track.copy(alpha = 0.35f)),
+            )
+            // Filled active bar
+            Box(
+                Modifier
+                    .width(5.dp)
+                    .fillMaxHeight(smoothFrac.coerceAtLeast(0.03f))
+                    .clip(CircleShape)
+                    .background(if (enabled) accent else velvetColors.track),
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) velvetColors.text else velvetColors.muted,
+            maxLines = 1,
         )
     }
 }

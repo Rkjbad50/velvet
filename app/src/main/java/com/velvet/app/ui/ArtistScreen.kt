@@ -1,6 +1,7 @@
 package com.velvet.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,67 +9,130 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.velvet.app.VelvetApp
+import com.velvet.app.data.AlbumRef
 import com.velvet.app.data.ArtistRef
 import com.velvet.app.data.PlaybackContext
 import com.velvet.app.data.RecentType
 import com.velvet.app.data.Song
 import com.velvet.app.data.YouTube
 import com.velvet.app.data.formatCount
+import com.velvet.app.search.YtmRsArtistPage
+import com.velvet.app.search.YtmRsBrowse
+import com.velvet.app.search.YtmRsCard
+import com.velvet.app.search.YtmRsShelf
+import com.velvet.app.search.YtmRsTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class ArtistViewModel : ViewModel() {
-    var page by mutableStateOf<YouTube.ArtistPage?>(null)
+    var page by mutableStateOf<YtmRsArtistPage?>(null)
         private set
     var error by mutableStateOf<String?>(null)
+        private set
+    var loading by mutableStateOf(true)
         private set
     private var loadedUrl: String? = null
 
     fun load(artist: ArtistRef, force: Boolean = false) {
-        if (!force && loadedUrl == artist.url) return
+        if (!force && loadedUrl == artist.url && (page != null || error == null)) return
         loadedUrl = artist.url
         error = null
+        loading = true
         viewModelScope.launch {
             try {
-                page = YouTube.artistPage(artist.url, artist.name)
+                // Primary: exact ytm-rs InnerTube WEB_REMIX artist page
+                val ytm = runCatching { YtmRsBrowse.artist(artist.url, forceRefresh = force) }.getOrNull()
+                if (ytm != null) {
+                    page = ytm
+                } else {
+                    // Graceful fallback to NewPipe channel page
+                    val np = YouTube.artistPage(artist.url, artist.name)
+                    page = YtmRsArtistPage(
+                        id = artist.url,
+                        name = np.artist.name.ifBlank { artist.name },
+                        banner = np.banner ?: np.artist.thumb ?: artist.thumb,
+                        subscribers = np.artist.subscribers.takeIf { it > 0 }?.let { "${formatCount(it)} subscribers" },
+                        monthlyAudience = null,
+                        description = null,
+                        mixPlaylistId = null,
+                        topSongs = np.popular,
+                        topPlaylistId = null,
+                        releaseShelves = if (np.albums.isNotEmpty()) {
+                            listOf(
+                                YtmRsShelf(
+                                    title = "Albums & Singles",
+                                    cards = np.albums.map {
+                                        YtmRsCard(it.title, it.subtitle, it.thumb, round = false, target = YtmRsTarget.AlbumTarget(it))
+                                    },
+                                ),
+                            )
+                        } else emptyList(),
+                        videos = np.videos.map {
+                            YtmRsCard(it.title, it.artist, it.thumb, round = false, target = YtmRsTarget.SongTarget(it))
+                        },
+                        playlists = emptyList(),
+                        similar = np.related.map {
+                            YtmRsCard(it.name, "Artist", it.thumb, round = true, target = YtmRsTarget.ArtistTarget(it))
+                        },
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = e.message ?: "Couldn't load artist"
+            } finally {
+                loading = false
             }
         }
     }
@@ -81,342 +145,478 @@ internal fun artistReleaseCount(expanded: Boolean): Int = if (expanded) Int.MAX_
 internal fun artistFeaturingSongs(page: YouTube.ArtistPage): List<Song> =
     page.popular.filter { it.artistCredits.size > 1 }.take(8)
 
+private fun formatArtistPlays(count: Long): String = when {
+    count >= 1_000_000_000L -> String.format(Locale.US, "%.1fB plays", count / 1_000_000_000.0).replace(".0B", "B")
+    count >= 1_000_000L -> String.format(Locale.US, "%.1fM plays", count / 1_000_000.0).replace(".0M", "M")
+    count >= 1_000L -> String.format(Locale.US, "%.0fK plays", count / 1_000.0)
+    else -> ""
+}
+
+/**
+ * Artist page redesigned from scratch after grapedjuice/ytm-rs:
+ * - Cinematic hero banner with smooth multi-stop scrim, bold artist name, subscribers & monthly audience
+ * - Clean action row: Play, Shuffle, Radio, Follow heart
+ * - Top songs with crisp 2-line play counts + Show all
+ * - Live Albums / Singles & EPs, Videos, Featured Playlists, Fans Might Also Like, and About bio
+ */
 @Composable
 fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
-    val vm: ArtistViewModel = viewModel(key = "artist-" + artist.url)
+    val vm: ArtistViewModel = viewModel(key = "artist-ytmrs-" + artist.url)
     LaunchedEffect(artist.url) { vm.load(artist) }
+
     val nav = LocalNav.current
     val library = VelvetApp.library
     val data by library.data.collectAsStateWithLifecycle()
     val page = vm.page
-    val info = page?.artist ?: artist
+    val displayName = page?.name?.ifBlank { artist.name } ?: artist.name
+    val bannerUrl = page?.banner ?: artist.thumb
     val following = data.artists.any { it.url == artist.url }
-    val tint = rememberArtColor(info.thumb)
-    var popularExpanded by remember(artist.url) { mutableStateOf(false) }
-    var releasesExpanded by remember(artist.url) { mutableStateOf(false) }
+    val accent = velvetColors.accent
+    val artColor = rememberArtColor(bannerUrl, fallback = accent)
+    val scope = rememberCoroutineScope()
+    var radioLoading by remember(artist.url) { mutableStateOf(false) }
+    var aboutExpanded by remember(artist.url) { mutableStateOf(false) }
 
-    val popular = page?.popular.orEmpty()
-    val playbackContext = PlaybackContext(
-        id = artist.url,
-        type = RecentType.ARTIST,
-        title = info.name,
-        subtitle = "Artist",
-        artworkUrl = info.thumb,
-    )
-    val artistSessionId = "artist:${artist.url}"
-    val isPlayingArtist = PlayerConnection.isPlaylistSessionPlaying(artistSessionId)
-    val isShuffledArtist = PlayerConnection.isPlaylistSessionActive(artistSessionId) && PlayerConnection.shuffle
+    val topSongs = page?.topSongs.orEmpty()
+    val playbackContext = remember(artist.url, displayName, bannerUrl) {
+        PlaybackContext(
+            id = artist.url,
+            type = RecentType.ARTIST,
+            title = displayName,
+            subtitle = "Artist",
+            artworkUrl = bannerUrl,
+        )
+    }
+    val sessionId = "artist:${artist.url}"
 
-    BackPage(onBack) {
-        item(key = "artist_hero") {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(340.dp),
-            ) {
-                page?.banner?.let { banner ->
-                    AsyncImage(
-                        model = banner,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
+    fun openCard(card: YtmRsCard) {
+        when (val t = card.target) {
+            is YtmRsTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
+            is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(velvetColors.background),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().clipToBounds(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            // 1. Modern Uniform Artist Hero (zero stretching/pixelation on any aspect ratio)
+            item(key = "artist_hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to artColor.copy(alpha = 0.42f),
+                                0.55f to artColor.copy(alpha = 0.16f),
+                                1.0f to velvetColors.background,
+                            ),
+                        )
+                        .statusBarsPadding()
+                        .padding(bottom = 12.dp),
+                ) {
+                    // Floating back button
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 16.dp, top = 12.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(velvetColors.surface.copy(alpha = 0.72f))
+                            .border(1.dp, velvetColors.glassBorder, CircleShape)
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = velvetColors.text,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    // Crisp uniform portrait + typography (never stretched!)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp),
-                    )
-                }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, velvetColors.background))),
-                )
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .size(320.dp)
-                        .background(Brush.radialGradient(listOf(tint.copy(alpha = 0.16f), Color.Transparent))),
-                )
-                Column(
-                    Modifier.align(Alignment.BottomCenter),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .size(176.dp)
-                            .clip(CircleShape)
-                            .background(velvetColors.accent)
-                            .padding(4.dp),
+                            .padding(top = 24.dp, start = 24.dp, end = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Artwork(info.thumb, 168.dp, corner = 84.dp, placeholder = Icons.Default.Person)
-                    }
-                    Text(
-                        info.name,
-                        style = MaterialTheme.typography.displaySmall,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                    if (info.subscribers > 0) {
-                        Text(
-                            "${formatCount(info.subscribers)} listeners",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = velvetColors.muted,
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "artist_actions") {
-            Row(
-                Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilterPill(if (following) "Following" else "Follow", selected = following) {
-                    library.toggleFollow(info)
-                }
-                Spacer(Modifier.weight(1f))
-                ShuffleActionButton(
-                    isShuffled = isShuffledArtist,
-                    enabled = popular.isNotEmpty(),
-                    size = 48.dp,
-                    onClick = { PlayerConnection.shufflePlayOrToggle(artistSessionId, popular, playbackContext) },
-                )
-                PlayCircle(
-                    enabled = popular.isNotEmpty(),
-                    icon = if (isPlayingArtist) AppIcons.Pause else AppIcons.Play,
-                ) {
-                    PlayerConnection.playOrResumePlaylist(artistSessionId, popular, playbackContext)
-                }
-            }
-        }
-
-        when {
-            page == null && vm.error != null -> {
-                item(key = "artist_error") { ErrorBox(vm.error ?: "") { vm.load(artist, force = true) } }
-            }
-            page == null -> item(key = "artist_loading") { LoadingBox() }
-            else -> {
-                val newTrack = page.popular.firstOrNull()
-                if (newTrack != null) {
-                    item(key = "artist_new_track_header") {
-                        SectionTitle("Listen to the new track")
-                    }
-                    item(key = "artist_new_track") {
-                        ArtistFeatureCard(
-                            title = "Latest from ${info.name}",
-                            subtitle = newTrack.title,
-                            artwork = newTrack.thumb,
-                            modifier = Modifier.clickable {
-                                PlayerConnection.play(page.popular, 0, playlistId = artistSessionId, context = playbackContext)
-                            },
-                        )
-                    }
-                }
-
-                if (page.popular.isNotEmpty()) {
-                    val shown = page.popular.take(artistPopularCount(popularExpanded))
-                    item(key = "artist_popular_header") {
-                        SectionTitle(
-                            "Popular",
-                            action = if (popularExpanded) "See less" else "See all",
-                            onAction = { popularExpanded = !popularExpanded },
-                        )
-                    }
-                    itemsIndexed(shown, key = { _, s -> "p-" + s.id }) { i, song ->
-                        SongRow(
-                            song,
-                            onClick = {
-                                PlayerConnection.play(shown, i, playlistId = artistSessionId, context = playbackContext)
-                            },
-                            trackNumber = i + 1,
-                        )
-                    }
-                }
-
-                val pickAlbum = page.albums.firstOrNull()
-                if (pickAlbum != null) {
-                    item(key = "artist_pick_header") { SectionTitle("Artist Pick") }
-                    item(key = "artist_pick") {
-                        ArtistFeatureCard(
-                            title = "Posted by ${info.name}",
-                            subtitle = pickAlbum.title,
-                            artwork = pickAlbum.thumb,
-                            badge = "Single",
-                            modifier = Modifier.clickable { nav.open(Route.Album(pickAlbum)) },
-                        )
-                    }
-                }
-
-                if (page.albums.isNotEmpty()) {
-                    item(key = "artist_releases_header") {
-                        SectionTitle(
-                            "Popular releases",
-                            action = if (releasesExpanded) "See less" else "See discography",
-                            onAction = { releasesExpanded = !releasesExpanded },
-                        )
-                    }
-                    item(key = "artist_releases_row") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        Box(
+                            modifier = Modifier
+                                .size(164.dp)
+                                .shadow(20.dp, CircleShape, spotColor = artColor.copy(alpha = 0.55f))
+                                .clip(CircleShape)
+                                .background(velvetColors.surface)
+                                .border(2.5.dp, artColor.copy(alpha = 0.72f), CircleShape),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            items(
-                                page.albums.take(artistReleaseCount(releasesExpanded)),
-                                key = { it.url },
-                            ) { album ->
-                                AlbumCard(album, 150.dp) { nav.open(Route.Album(album)) }
-                            }
+                            Artwork(
+                                url = bannerUrl,
+                                size = 164.dp,
+                                corner = 82.dp,
+                                placeholder = Icons.Default.Person,
+                            )
                         }
-                    }
-                }
-
-                val featuring = artistFeaturingSongs(page)
-                if (featuring.isNotEmpty()) {
-                    item(key = "artist_featuring_header") {
-                        SectionTitle("Featuring ${info.name}")
-                    }
-                    item(key = "artist_featuring_row") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            itemsIndexed(featuring, key = { _, s -> "feat-" + s.id }) { index, song ->
-                                ArtistMiniSongCard(song) {
-                                    PlayerConnection.play(featuring, index, playlistId = artistSessionId, context = playbackContext)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 30.sp,
+                                lineHeight = 34.sp,
+                            ),
+                            color = velvetColors.text,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val metrics = remember(page?.subscribers, page?.monthlyAudience) {
+                            listOfNotNull(page?.subscribers, page?.monthlyAudience)
+                        }
+                        if (metrics.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                metrics.forEach { label ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(velvetColors.surface.copy(alpha = 0.85f))
+                                            .border(0.8.dp, velvetColors.glassBorder, CircleShape)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = velvetColors.muted,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                val radioTracks = page.popular.take(20)
-                if (radioTracks.isNotEmpty()) {
-                    item(key = "artist_radio_header") { SectionTitle("RADIO") }
-                    item(key = "artist_radio") {
-                        ArtistRadioCard(
-                            artistName = info.name,
-                            onClick = {
-                                PlayerConnection.playOrResumePlaylist(
-                                    "artist-radio:${artist.url}",
-                                    radioTracks,
-                                    playbackContext,
-                                )
+            // 2. Action Pill Row: Play • Shuffle • Radio • Follow
+            item(key = "artist_actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accent,
+                        enabled = topSongs.isNotEmpty(),
+                        onClick = { PlayerConnection.play(topSongs, 0, playlistId = sessionId, context = playbackContext) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null, tint = velvetColors.onAccent, modifier = Modifier.size(20.dp))
+                            Text("Play", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = velvetColors.onAccent)
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = velvetColors.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+                        enabled = topSongs.isNotEmpty(),
+                        onClick = { PlayerConnection.shufflePlayOrToggle(sessionId, topSongs, playbackContext) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(AppIcons.Shuffle, null, tint = velvetColors.text, modifier = Modifier.size(16.dp))
+                            Text("Shuffle", style = MaterialTheme.typography.labelLarge, color = velvetColors.text)
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = velvetColors.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+                        enabled = topSongs.isNotEmpty() && !radioLoading,
+                        onClick = {
+                            val seed = topSongs.firstOrNull() ?: return@Surface
+                            radioLoading = true
+                            scope.launch {
+                                val allowedArtists = buildSet {
+                                    add(displayName.lowercase(Locale.ROOT).trim())
+                                    page?.similar?.forEach { add(it.title.lowercase(Locale.ROOT).trim()) }
+                                    topSongs.forEach { add(it.artist.lowercase(Locale.ROOT).trim()) }
+                                }.filter { it.isNotBlank() }.toSet()
+
+                                val fetched = runCatching {
+                                    YtmRsBrowse.radio(videoId = seed.id, mixPlaylistId = page?.mixPlaylistId, limit = 30)
+                                }.getOrDefault(emptyList())
+
+                                // Keep Artist Radio strictly anchored to the artist + YouTube's related artists
+                                // so off-artist trending songs (e.g. Rito Riba in Pawan Singh radio) never hijack it.
+                                val anchored = fetched.filter { song ->
+                                    val a = song.artist.lowercase(Locale.ROOT)
+                                    allowedArtists.any { allowed -> allowed.length >= 3 && (a.contains(allowed) || allowed.contains(a)) }
+                                }
+                                val finalQueue = when {
+                                    anchored.size >= 5 -> anchored
+                                    topSongs.size >= 5 -> (topSongs.shuffled() + anchored).distinctBy { it.id }
+                                    fetched.isNotEmpty() -> fetched
+                                    else -> topSongs
+                                }
+                                radioLoading = false
+                                if (finalQueue.isNotEmpty()) {
+                                    PlayerConnection.play(
+                                        finalQueue,
+                                        0,
+                                        playlistId = "radio:$sessionId",
+                                        context = playbackContext.copy(subtitle = "$displayName Radio"),
+                                    )
+                                } else {
+                                    PlayerConnection.playSimilarSongs(seed)
+                                }
+                            }
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(AppIcons.Sparkles, null, tint = accent, modifier = Modifier.size(16.dp))
+                            Text(if (radioLoading) "Loading…" else "Radio", style = MaterialTheme.typography.labelLarge, color = velvetColors.text)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(if (following) accent.copy(alpha = 0.16f) else velvetColors.surface)
+                            .border(1.dp, if (following) accent else velvetColors.glassBorder, CircleShape)
+                            .clickable {
+                                library.toggleFollow(artist.copy(name = displayName, thumb = bannerUrl))
                             },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (following) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (following) "Unfollow" else "Follow",
+                            tint = if (following) accent else velvetColors.text,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
+            }
 
-                if (page.related.isNotEmpty()) {
-                    item(key = "artist_fans_header") { SectionTitle("Fans also like") }
-                    item(key = "artist_fans_row") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            items(page.related, key = { "fan-" + it.url }) { related ->
-                                ArtistCircle(artist = related) { nav.open(Route.Artist(related)) }
+            when {
+                vm.loading && page == null -> item(key = "artist_loading") { LoadingBox() }
+                vm.error != null && page == null -> item(key = "artist_err") {
+                    ErrorBox(vm.error ?: "Couldn't load artist") { vm.load(artist, force = true) }
+                }
+                page != null -> {
+                    // 3. Top songs
+                    if (topSongs.isNotEmpty()) {
+                        item(key = "artist_top_hdr") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Top songs", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
+                                page.topPlaylistId?.let { pid ->
+                                    TextButton(
+                                        onClick = {
+                                            nav.open(
+                                                Route.Album(
+                                                    AlbumRef(
+                                                        url = "https://music.youtube.com/browse/VL$pid",
+                                                        title = "$displayName — Top songs",
+                                                        subtitle = displayName,
+                                                        thumb = bannerUrl,
+                                                        isAlbum = false,
+                                                    ),
+                                                ),
+                                            )
+                                        },
+                                    ) {
+                                        Text("Show all", color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                        itemsIndexed(topSongs.take(5), key = { idx, s -> "at_${s.id}_$idx" }) { idx, song ->
+                            val plays = remember(song.viewCount) {
+                                if (song.viewCount > 0) formatArtistPlays(song.viewCount) else ""
+                            }
+                            val shown = remember(song, plays) {
+                                if (plays.isNotBlank() && song.artist.isNotBlank()) song.copy(artist = "${song.artist} • $plays") else song
+                            }
+                            SongRow(
+                                song = shown,
+                                sourceHint = null,
+                                artistSubtitleClickable = false,
+                                onClick = { PlayerConnection.play(topSongs, idx, playlistId = sessionId, context = playbackContext) },
+                            )
+                        }
+                    }
+
+                    // 4. Albums / Singles & EPs shelves
+                    page.releaseShelves.forEachIndexed { sIdx, shelf ->
+                        item(key = "rel_hdr_$sIdx") {
+                            Text(
+                                text = shelf.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = velvetColors.text,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+                            )
+                        }
+                        item(key = "rel_row_$sIdx") {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(shelf.cards, key = { "rel_${sIdx}_${it.stableKey}" }) { card ->
+                                    val album = (card.target as? YtmRsTarget.AlbumTarget)?.album ?: return@items
+                                    AlbumCard(album = album, size = 150.dp) { openCard(card) }
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Videos
+                    if (page.videos.isNotEmpty()) {
+                        item(key = "vid_hdr") {
+                            Text(
+                                text = "Videos",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = velvetColors.text,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+                            )
+                        }
+                        item(key = "vid_row") {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(page.videos, key = { "av_${it.stableKey}" }) { card ->
+                                    val song = (card.target as? YtmRsTarget.SongTarget)?.song ?: return@items
+                                    AlbumCard(
+                                        album = AlbumRef(url = song.id, title = song.title, subtitle = card.subtitle, thumb = song.thumb, isAlbum = false),
+                                        size = 160.dp,
+                                    ) { PlayerConnection.playSimilarSongs(song) }
+                                }
+                            }
+                        }
+                    }
+
+                    // 6. Playlists / Featured on
+                    if (page.playlists.isNotEmpty()) {
+                        item(key = "pl_hdr") {
+                            Text(
+                                text = "Featured on",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = velvetColors.text,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+                            )
+                        }
+                        item(key = "pl_row") {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(page.playlists, key = { "ap_${it.stableKey}" }) { card ->
+                                    val pl = (card.target as? YtmRsTarget.PlaylistTarget)?.playlist ?: return@items
+                                    AlbumCard(album = pl, size = 150.dp) { openCard(card) }
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Fans might also like
+                    if (page.similar.isNotEmpty()) {
+                        item(key = "sim_hdr") {
+                            Text(
+                                text = "Fans might also like",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = velvetColors.text,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+                            )
+                        }
+                        item(key = "sim_row") {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                items(page.similar, key = { "as_${it.stableKey}" }) { card ->
+                                    val rel = (card.target as? YtmRsTarget.ArtistTarget)?.artist ?: return@items
+                                    ArtistCircle(artist = rel) { openCard(card) }
+                                }
+                            }
+                        }
+                    }
+
+                    // 8. About bio card
+                    val bio = page.description
+                    if (!bio.isNullOrBlank()) {
+                        item(key = "about_hdr") {
+                            Text(
+                                text = "About",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = velvetColors.text,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 8.dp),
+                            )
+                        }
+                        item(key = "about_body") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = velvetColors.surface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .clickable { aboutExpanded = !aboutExpanded },
+                            ) {
+                                Text(
+                                    text = bio,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = velvetColors.muted,
+                                    maxLines = if (aboutExpanded) Int.MAX_VALUE else 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(16.dp),
+                                )
                             }
                         }
                     }
                 }
-
-                if (popular.isEmpty() && page.albums.isEmpty() && page.videos.isEmpty() && page.related.isEmpty()) {
-                    item(key = "artist_empty") {
-                        EmptyHint("YouTube didn't return anything for this artist.")
-                    }
-                }
-
-                item(key = "artist_end") { Spacer(Modifier.height(32.dp)) }
             }
         }
-    }
-}
-
-@Composable
-private fun ArtistFeatureCard(
-    title: String,
-    subtitle: String,
-    artwork: String?,
-    modifier: Modifier = Modifier,
-    badge: String? = null,
-) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(velvetColors.surface)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Artwork(artwork, 72.dp, corner = 10.dp)
-        Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = velvetColors.accentText)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = velvetColors.text,
-                maxLines = 2,
-            )
-            if (badge != null) {
-                Text(badge, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArtistMiniSongCard(song: Song, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .width(140.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Artwork(song.thumb, 140.dp, corner = 12.dp)
-        Text(
-            song.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = velvetColors.text,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Text(
-            song.artist,
-            style = MaterialTheme.typography.bodySmall,
-            color = velvetColors.muted,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun ArtistRadioCard(artistName: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(velvetColors.accent.copy(alpha = 0.32f), velvetColors.surface),
-                ),
-            )
-            .clickable(onClick = onClick)
-            .padding(18.dp),
-    ) {
-        Text("RADIO", style = MaterialTheme.typography.labelLarge, color = velvetColors.accentText)
-        Text(
-            "THIS IS ${artistName.uppercase()}",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            color = velvetColors.text,
-        )
-        Text(
-            "The essential tracks, all in one playlist.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = velvetColors.muted,
-        )
     }
 }

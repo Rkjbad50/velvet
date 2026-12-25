@@ -664,6 +664,7 @@ private fun RenderDetailRoute(route: Route, nav: Navigator) {
         is Route.Album -> AlbumScreen(route.album, onBack = nav::back)
         is Route.Artist -> ArtistScreen(route.artist, onBack = nav::back)
         is Route.Genre -> GenreScreen(route.name, onBack = nav::back)
+        is Route.Mood -> MoodCategoryScreen(title = route.title, params = route.params, onBack = nav::back)
     }
 }
 

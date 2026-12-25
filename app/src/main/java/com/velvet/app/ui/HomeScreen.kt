@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1031,6 +1032,31 @@ fun HomeScreen(vm: HomeViewModel) {
         }
     }
 
+    var hasAppUpdate by remember { mutableStateOf(false) }
+    var officialShelves by remember(data.country, data.musicLanguages) {
+        mutableStateOf<List<com.velvet.app.search.YtmRsShelf>>(emptyList())
+    }
+    LaunchedEffect(Unit) {
+        hasAppUpdate = runCatching {
+            withContext(Dispatchers.IO) {
+                com.velvet.app.data.ReleaseCheck.checkUpdate(
+                    http = VelvetApp.http,
+                    installedVersionCode = com.velvet.app.BuildConfig.VERSION_CODE,
+                    currentVersionName = com.velvet.app.BuildConfig.VERSION_NAME,
+                    includePrereleases = false,
+                    forceRefresh = false,
+                ).hasAppUpdate
+            }
+        }.getOrDefault(false)
+    }
+    LaunchedEffect(data.country, data.musicLanguages) {
+        officialShelves = runCatching {
+            com.velvet.app.search.YtmRsBrowse.home()?.shelves.orEmpty()
+                .filter { it.title.isNotBlank() && it.cards.isNotEmpty() }
+                .take(3)
+        }.getOrDefault(emptyList())
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1068,7 +1094,20 @@ fun HomeScreen(vm: HomeViewModel) {
                 // History clock icon button immediately to the left of Settings opens played songs history
                 PanelIconButton(AppIcons.History, "Listening history") { nav.open(Route.History) }
                 Spacer(Modifier.width(8.dp))
-                PanelIconButton(Icons.Default.Settings, "Settings") { nav.open(Route.Settings) }
+                Box(contentAlignment = Alignment.TopEnd) {
+                    PanelIconButton(Icons.Default.Settings, if (hasAppUpdate) "Settings (Update available)" else "Settings") {
+                        nav.open(Route.Settings)
+                    }
+                    if (hasAppUpdate) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444)),
+                        )
+                    }
+                }
             }
         }
 
@@ -1124,6 +1163,35 @@ fun HomeScreen(vm: HomeViewModel) {
         if (speedDialSongs.isNotEmpty()) {
             item(key = "speed-dial") {
                 SpeedDialSection(speedDialSongs, homeVisitRequestId)
+            }
+        }
+
+        // 2b. Official YouTube Music featured & recommended shelves (flat top-level items = ZERO scroll jitter)
+        officialShelves.forEachIndexed { sIdx, shelf ->
+            item(key = "ytm_home_hdr_${sIdx}_${shelf.title}") {
+                BrowseSection(shelf.title)
+            }
+            item(key = "ytm_home_row_${sIdx}_${shelf.title}") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(shelf.cards, key = { "ytm_home_${sIdx}_${it.stableKey}" }) { card ->
+                        when (val t = card.target) {
+                            is com.velvet.app.search.YtmRsTarget.AlbumTarget ->
+                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
+                            is com.velvet.app.search.YtmRsTarget.PlaylistTarget ->
+                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
+                            is com.velvet.app.search.YtmRsTarget.ArtistTarget ->
+                                ArtistCircle(t.artist, 116.dp) { nav.open(Route.Artist(t.artist)) }
+                            is com.velvet.app.search.YtmRsTarget.SongTarget ->
+                                AlbumCard(
+                                    AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
+                                ) { PlayerConnection.playSimilarSongs(t.song) }
+                        }
+                    }
+                }
             }
         }
 

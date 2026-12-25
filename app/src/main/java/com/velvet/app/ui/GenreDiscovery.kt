@@ -1,14 +1,8 @@
 package com.velvet.app.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,20 +14,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,49 +38,38 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.AlbumRef
-import com.velvet.app.data.AppDisplayLocale
-import com.velvet.app.data.BrowseItem
 import com.velvet.app.data.GenreTileSpec
 import com.velvet.app.data.LanguageLocaleConfig
-import com.velvet.app.data.SearchLanguageFilter
+import com.velvet.app.data.PlaybackContext
+import com.velvet.app.data.RecentType
 import com.velvet.app.data.SearchLanguageState
 import com.velvet.app.data.Song
-import com.velvet.app.data.YouTube
-import com.velvet.app.data.YouTubeMusicInnertube
-import com.velvet.app.data.isOriginalMusicAudio
-import com.velvet.app.playback.CoverArtResolver
-import com.velvet.app.recommendation.candidates.InstantTrackCatalog
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
-import com.velvet.app.recommendation.identity.ReleaseAudioClassifier
+import com.velvet.app.search.YtmRsBrowse
+import com.velvet.app.search.YtmRsCard
+import com.velvet.app.search.YtmRsSearch
+import com.velvet.app.search.YtmRsShelf
+import com.velvet.app.search.YtmRsTarget
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
@@ -96,15 +81,17 @@ data class GenreHubContent(
     val trendingTracks: List<Song>,
     val latestAlbums: List<AlbumRef>,
     val curatedPlaylists: List<AlbumRef>,
-    val rotatingRecommendations: List<Song>,
-    val rotationEpoch: Int,
+    val artists: List<YtmRsCard>,
+    val moodShelves: List<YtmRsShelf>,
+    val moreTracks: List<Song>,
     val loadedAtMs: Long,
 ) {
     val isEmpty: Boolean
         get() = trendingTracks.isEmpty() &&
             latestAlbums.isEmpty() &&
             curatedPlaylists.isEmpty() &&
-            rotatingRecommendations.isEmpty()
+            moodShelves.isEmpty() &&
+            moreTracks.isEmpty()
 }
 
 @Immutable
@@ -116,12 +103,11 @@ data class GenreUiState(
     val isRefreshing: Boolean = false,
     val content: GenreHubContent? = null,
     val error: String? = null,
-    val refreshWarning: String? = null,
 )
 
 /**
  * Pure Kotlin helpers for genre seed resolution, time/spin-based rotating recommendations,
- * artist diversification, and trending/rotating deduplication.
+ * artist diversification, and trending/rotating deduplication (kept for existing unit tests).
  */
 object GenreRotationStrategy {
 
@@ -182,7 +168,6 @@ object GenreRotationStrategy {
             }
             .shuffled(Random(bucket))
 
-        // Interleave across artists so rotating shelf never clusters one singer consecutively
         val byArtist = linkedMapOf<String, ArrayDeque<Song>>()
         for (song in shuffled) {
             val key = song.artist.trim().lowercase(Locale.ROOT)
@@ -199,6 +184,12 @@ object GenreRotationStrategy {
     }
 }
 
+/**
+ * Genre hub rebuilt from scratch around grapedjuice/ytm-rs:
+ * - Parallel live `YtmRsSearch.searchAll(trendingSeed)` + matching `YtmRsBrowse.moodPage(params)`
+ * - Zero slow multi-stage NewPipe waterfall or dropped songs
+ * - In-memory 5-min cache for instant back/revisit navigation
+ */
 class GenreViewModel : ViewModel() {
 
     private companion object {
@@ -209,646 +200,446 @@ class GenreViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(GenreUiState())
     val uiState: StateFlow<GenreUiState> = _uiState.asStateFlow()
 
-    private var activeGenreName: String = ""
-    private var rotationSpin: Int = 0
-    private var fetchJob: Job? = null
+    private var loadedName: String? = null
 
-    init {
-        viewModelScope.launch {
-            VelvetApp.library.data
-                .map { LanguageLocaleConfig.fromSelectedLanguages(it.musicLanguages) }
-                .distinctUntilChanged()
-                .collect { langState ->
-                    if (activeGenreName.isNotBlank()) {
-                        loadInternal(activeGenreName, langState, forceRefresh = false)
-                    }
-                }
-        }
-    }
+    fun load(name: String, force: Boolean = false) {
+        val clean = name.trim()
+        if (!force && loadedName == clean && _uiState.value.content != null) return
+        loadedName = clean
 
-    fun load(genreName: String, forceRefresh: Boolean = false) {
-        val trimmed = genreName.trim()
-        if (trimmed.isEmpty()) return
-        val nameChanged = activeGenreName != trimmed
-        activeGenreName = trimmed
         val langState = LanguageLocaleConfig.fromSelectedLanguages(
             runCatching { VelvetApp.library.data.value.musicLanguages }.getOrDefault(emptyList()),
         )
-        val resolvedSpec = GenreRotationStrategy.resolveSpec(trimmed, langState)
-        loadInternal(
-            trimmed,
-            langState,
-            forceRefresh = forceRefresh || (nameChanged && !hubCache.containsKey(cacheKey(resolvedSpec, langState))),
-        )
-    }
-
-    fun refresh() {
-        if (activeGenreName.isBlank()) return
-        rotationSpin += 1
-        val langState = LanguageLocaleConfig.fromSelectedLanguages(
-            runCatching { VelvetApp.library.data.value.musicLanguages }.getOrDefault(emptyList()),
-        )
-        loadInternal(activeGenreName, langState, forceRefresh = true)
-    }
-
-    private fun cacheKey(spec: GenreTileSpec, langState: SearchLanguageState): String =
-        "${spec.id}|${langState.key}"
-
-    private fun loadInternal(
-        genreName: String,
-        langState: SearchLanguageState,
-        forceRefresh: Boolean,
-    ) {
-        val spec = GenreRotationStrategy.resolveSpec(genreName, langState)
-        val key = cacheKey(spec, langState)
-        val cached = hubCache[key]
-        val now = System.currentTimeMillis()
-        val isCacheFresh = cached != null && (now - cached.loadedAtMs) in 0 until CACHE_TTL_MS
-
-        if (cached != null) {
+        val spec = GenreRotationStrategy.resolveSpec(clean, langState)
+        val cacheKey = "${spec.id}|${langState.key}"
+        val cached = hubCache[cacheKey]
+        if (!force && cached != null && (System.currentTimeMillis() - cached.loadedAtMs) in 0L..CACHE_TTL_MS) {
             _uiState.value = GenreUiState(
-                genreName = genreName,
+                genreName = clean,
                 spec = spec,
                 languageSummary = langState.summaryLabel,
                 isLoading = false,
-                isRefreshing = forceRefresh || !isCacheFresh,
                 content = cached,
-                error = null,
-                refreshWarning = null,
             )
-            if (!forceRefresh && isCacheFresh) return
-        } else {
-            _uiState.value = GenreUiState(
-                genreName = genreName,
-                spec = spec,
-                languageSummary = langState.summaryLabel,
-                isLoading = true,
-                isRefreshing = false,
-                content = null,
-                error = null,
-                refreshWarning = null,
-            )
+            return
         }
 
-        fetchJob?.cancel()
-        fetchJob = viewModelScope.launch {
+        _uiState.value = GenreUiState(
+            genreName = clean,
+            spec = spec,
+            languageSummary = langState.summaryLabel,
+            isLoading = cached == null,
+            isRefreshing = cached != null,
+            content = cached,
+        )
+
+        viewModelScope.launch {
             try {
-                val loaded = withContext(Dispatchers.IO) {
-                    fetchGenreHub(spec, langState, rotationSpin)
+                val (searchRes, moodShelves) = coroutineScope {
+                    val searchJob = async {
+                        runCatching { YtmRsSearch.searchAll(spec.trendingSeed) }.getOrNull()
+                    }
+                    val moodJob = async {
+                        runCatching {
+                            val groups = YtmRsBrowse.moods()
+                            val tokens = spec.title.lowercase(Locale.ROOT)
+                                .split(Regex("""[^a-z0-9]+"""))
+                                .filter { it.length >= 3 }
+                            val match = groups.flatMap { it.moods }.firstOrNull { mood ->
+                                val mt = mood.title.lowercase(Locale.ROOT)
+                                mt == spec.title.lowercase(Locale.ROOT) || tokens.any { mt.contains(it) }
+                            }
+                            if (match != null) {
+                                YtmRsBrowse.moodPage(match.params)?.shelves.orEmpty()
+                            } else {
+                                emptyList()
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                    searchJob.await() to moodJob.await()
                 }
-                if (loaded.isEmpty) {
-                    val prev = _uiState.value.content
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = if (prev == null) "No $genreName releases found for ${langState.summaryLabel} right now." else null,
-                        refreshWarning = if (prev != null) "Couldn't refresh picks right now." else null,
-                    )
-                } else {
-                    hubCache[key] = loaded
-                    _uiState.value = GenreUiState(
-                        genreName = genreName,
-                        spec = spec,
-                        languageSummary = langState.summaryLabel,
-                        isLoading = false,
-                        isRefreshing = false,
-                        content = loaded,
-                        error = null,
-                        refreshWarning = null,
-                    )
+
+                val songs = searchRes?.tracks.orEmpty()
+                val trending = songs.take(8)
+                val more = songs.drop(8)
+                val albums = searchRes?.albums.orEmpty().mapNotNull { (it.target as? YtmRsTarget.AlbumTarget)?.album }
+                val playlists = (searchRes?.playlists.orEmpty() + searchRes?.community.orEmpty())
+                    .mapNotNull { (it.target as? YtmRsTarget.PlaylistTarget)?.playlist }
+                    .distinctBy { it.url }
+                val artists = searchRes?.artists.orEmpty()
+
+                val built = GenreHubContent(
+                    spec = spec,
+                    languageState = langState,
+                    trendingTracks = trending,
+                    latestAlbums = albums,
+                    curatedPlaylists = playlists,
+                    artists = artists,
+                    moodShelves = moodShelves,
+                    moreTracks = more,
+                    loadedAtMs = System.currentTimeMillis(),
+                )
+                if (!built.isEmpty) {
+                    hubCache[cacheKey] = built
                 }
+                _uiState.value = GenreUiState(
+                    genreName = clean,
+                    spec = spec,
+                    languageSummary = langState.summaryLabel,
+                    isLoading = false,
+                    isRefreshing = false,
+                    content = built,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val prev = _uiState.value.content
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isRefreshing = false,
-                    error = if (prev == null) (e.message ?: "Couldn't load $genreName discovery hub") else null,
-                    refreshWarning = if (prev != null) "Offline or timed out — showing saved $genreName picks." else null,
+                    error = e.message ?: "Couldn't load $clean",
                 )
             }
         }
     }
+}
 
-    private suspend fun fetchGenreHub(
-        spec: GenreTileSpec,
-        langState: SearchLanguageState,
-        spin: Int,
-    ): GenreHubContent = coroutineScope {
-        val now = System.currentTimeMillis()
-        val scopedTrendingQuery = SearchLanguageFilter.scopeSearchQuery(spec.trendingSeed, langState, forceLanguageHint = true)
-        val scopedAlbumQuery = SearchLanguageFilter.scopeSearchQuery(spec.albumSeed, langState, forceLanguageHint = true)
-        val rotatingQueries = GenreRotationStrategy.selectRotatingSeeds(spec, spin, now, maxSeeds = 2)
-            .map { SearchLanguageFilter.scopeSearchQuery(it, langState, forceLanguageHint = true) }
-
-        val trendingInnertubeJob = async {
-            withTimeoutOrNull(3_800L) {
-                runCatching {
-                    YouTubeMusicInnertube.searchSongs(
-                        query = scopedTrendingQuery,
-                        limit = 20,
-                        glOverride = AppDisplayLocale.gl(),
-                        hlOverride = AppDisplayLocale.hl(),
-                    )
-                }.getOrDefault(emptyList())
-            }.orEmpty()
-        }
-        val trendingSearchJob = async {
-            withTimeoutOrNull(4_000L) {
-                runCatching {
-                    YouTube.Search(spec.trendingSeed, YouTube.FILTER_SONGS, langState)
-                        .loadNext()
-                        .filterIsInstance<BrowseItem.SongItem>()
-                        .map { it.song }
-                }.getOrDefault(emptyList())
-            }.orEmpty()
-        }
-        val chartsOverlapJob = async {
-            withTimeoutOrNull(2_800L) {
-                runCatching {
-                    YouTubeMusicInnertube.fetchTrendingCharts(
-                        preferredLanguages = langState.selectedLanguages,
-                        limit = 20,
-                    )
-                }.getOrDefault(emptyList())
-            }.orEmpty()
-        }
-        val albumsJob = async {
-            withTimeoutOrNull(4_200L) {
-                runCatching {
-                    YouTube.Search(scopedAlbumQuery, YouTube.FILTER_ALBUMS, langState)
-                        .loadNext()
-                        .filterIsInstance<BrowseItem.AlbumItem>()
-                        .map { it.album }
-                }.getOrDefault(emptyList())
-            }.orEmpty()
-        }
-        val playlistJobs = spec.playlistSeeds.take(3).map { seed ->
-            val q = SearchLanguageFilter.scopeSearchQuery(seed, langState, forceLanguageHint = true)
-            async {
-                withTimeoutOrNull(4_000L) {
-                    runCatching {
-                        YouTube.Search(q, YouTube.FILTER_PLAYLISTS, langState)
-                            .loadNext()
-                            .filterIsInstance<BrowseItem.AlbumItem>()
-                            .map { it.album }
-                            .take(6)
-                    }.getOrDefault(emptyList())
-                }.orEmpty()
-            }
-        }
-        val rotatingJobs = rotatingQueries.map { q ->
-            async {
-                withTimeoutOrNull(3_600L) {
-                    runCatching {
-                        YouTubeMusicInnertube.searchSongs(
-                            query = q,
-                            limit = 16,
-                            glOverride = AppDisplayLocale.gl(),
-                            hlOverride = AppDisplayLocale.hl(),
-                        )
-                    }.getOrDefault(emptyList())
-                }.orEmpty()
-            }
-        }
-
-        val innertubeTrending = trendingInnertubeJob.await()
-        val newpipeTrending = trendingSearchJob.await()
-        val chartTracks = chartsOverlapJob.await()
-        val chartIds = chartTracks.mapTo(mutableSetOf()) { it.id }
-
-        val mergedTrendingRaw = (innertubeTrending + newpipeTrending)
-            .filter { ReleaseAudioClassifier.isPureMusicForGeneratedQueue(it) && it.isOriginalMusicAudio() }
-            .distinctBy { it.id }
-            .sortedWith(
-                compareByDescending<Song> { it.id in chartIds }
-                    .thenByDescending { it.preferredMusicSource }
-                    .thenByDescending { !CoverArtResolver.isGenericVideoFallbackThumb(it.thumb) },
-            )
-        val filteredTrending = SearchLanguageFilter.filterSongs(
-            songs = mergedTrendingRaw,
-            state = langState,
-            explicitQuery = spec.trendingSeed,
-        ).distinctBy { RecordingIdentityResolver.resolve(it).canonicalRecordingId }
-            .take(16)
-
-        val latestAlbums = SearchLanguageFilter.filterAlbums(
-            albums = albumsJob.await().distinctBy { it.url },
-            state = langState,
-            explicitQuery = spec.albumSeed,
-        ).take(12)
-
-        val playlistBuckets = playlistJobs.awaitAll()
-        val interleavedPlaylists = mutableListOf<AlbumRef>()
-        val maxBucket = playlistBuckets.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxBucket) {
-            for (b in playlistBuckets) {
-                b.getOrNull(i)?.let { interleavedPlaylists += it }
-            }
-        }
-        val curatedPlaylists = SearchLanguageFilter.filterAlbums(
-            albums = interleavedPlaylists.distinctBy { it.url },
-            state = langState,
-            explicitQuery = spec.title,
-        ).take(14)
-
-        val rawRotating = rotatingJobs.awaitAll().flatten() +
-            InstantTrackCatalog.snapshot().filter { song ->
-                ReleaseAudioClassifier.isPureMusicForGeneratedQueue(song) && song.isOriginalMusicAudio()
-            }
-        val langRotating = SearchLanguageFilter.filterSongs(
-            songs = rawRotating,
-            state = langState,
-            explicitQuery = spec.title,
-        )
-        val rotatingRecommendations = GenreRotationStrategy.filterRotatingExcludingTrending(
-            candidates = langRotating,
-            trending = filteredTrending,
-            spin = spin,
-            nowMs = now,
-            limit = 14,
-        )
-
-        GenreHubContent(
-            spec = spec,
-            languageState = langState,
-            trendingTracks = filteredTrending,
-            latestAlbums = latestAlbums,
-            curatedPlaylists = curatedPlaylists,
-            rotatingRecommendations = rotatingRecommendations,
-            rotationEpoch = spin,
-            loadedAtMs = now,
-        )
-    }
+private fun formatGenrePlays(count: Long): String = when {
+    count >= 1_000_000_000L -> String.format(Locale.US, "%.1fB plays", count / 1_000_000_000.0).replace(".0B", "B")
+    count >= 1_000_000L -> String.format(Locale.US, "%.1fM plays", count / 1_000_000.0).replace(".0M", "M")
+    count >= 1_000L -> String.format(Locale.US, "%.0fK plays", count / 1_000.0)
+    else -> ""
 }
 
 @Composable
 fun GenreScreen(name: String, onBack: () -> Unit) {
-    val vm: GenreViewModel = viewModel(key = "genre-hub-$name")
+    val vm: GenreViewModel = viewModel(key = "genre-ytmrs-$name")
+    LaunchedEffect(name) { vm.load(name) }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val nav = LocalNav.current
-    val haptic = LocalHapticFeedback.current
-
-    LaunchedEffect(name) {
-        vm.load(name)
-    }
-
-    val spec = state.spec ?: GenreRotationStrategy.resolveSpec(name, LanguageLocaleConfig.fromSelectedLanguages(emptyList()))
+    val langState = LanguageLocaleConfig.fromSelectedLanguages(
+        runCatching { VelvetApp.library.data.value.musicLanguages }.getOrDefault(emptyList()),
+    )
+    val spec = state.spec ?: GenreRotationStrategy.resolveSpec(name, langState)
+    val content = state.content
     val primaryColor = Color(spec.primaryColorArgb)
     val secondaryColor = Color(spec.secondaryColorArgb)
-    val content = state.content
+    val allSongs = remember(content) {
+        (content?.trendingTracks.orEmpty() + content?.moreTracks.orEmpty()).distinctBy { it.id }
+    }
+    val sessionId = "genre:${spec.id}"
+    val playbackContext = remember(spec.id, spec.title) {
+        PlaybackContext(id = sessionId, type = RecentType.REMOTE_PLAYLIST, title = spec.title, subtitle = "Genre", artworkUrl = null)
+    }
 
-    BackPage(
-        onBack = onBack,
-        heading = {
+    fun openCard(card: YtmRsCard) {
+        when (val t = card.target) {
+            is YtmRsTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
+            is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(velvetColors.background)
+            .clipToBounds(),
+        contentPadding = PaddingValues(bottom = 32.dp),
+    ) {
+        // 1. Clean Top Bar
+        item(key = "genre_topbar") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(velvetColors.surface)
+                        .border(1.dp, velvetColors.glassBorder, CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = velvetColors.text, modifier = Modifier.size(20.dp))
+                }
                 Text(
                     text = spec.title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                     color = velvetColors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = velvetColors.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
-                ) {
-                    Text(
-                        text = state.languageSummary.ifBlank { "For You" },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = velvetColors.accentText,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
+                if (state.languageSummary.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(velvetColors.surface)
+                            .border(1.dp, velvetColors.glassBorder, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(state.languageSummary, style = MaterialTheme.typography.labelSmall, color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-        },
-    ) {
-        // 1. Dynamic vibrant genre hero banner
-        item(key = "genre_hero") {
-            GenreHeroBanner(
-                title = spec.title,
-                subtitle = spec.subtitle,
-                languageSummary = state.languageSummary,
-                primaryColor = primaryColor,
-                secondaryColor = secondaryColor,
-                trendingTracks = content?.trendingTracks.orEmpty(),
-                isRefreshing = state.isRefreshing,
-                onPlayAll = {
-                    val tracks = content?.trendingTracks.orEmpty()
-                    if (tracks.isNotEmpty()) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        PlayerConnection.play(tracks, 0)
-                    }
-                },
-                onShuffleAll = {
-                    val tracks = content?.trendingTracks.orEmpty()
-                    if (tracks.isNotEmpty()) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        PlayerConnection.play(tracks, 0, shuffled = true)
-                    }
-                },
-                onRefresh = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    vm.refresh()
-                },
-            )
         }
 
-        // Optional non-intrusive banner when stale cache is shown while offline
-        state.refreshWarning?.let { warning ->
-            item(key = "genre_refresh_warn") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(velvetColors.surface)
-                        .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(12.dp))
-                        .clickable { vm.refresh() }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+        // 2. Rich Gradient Hero Card
+        item(key = "genre_hero") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(primaryColor, secondaryColor)))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                    .padding(20.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.24f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("YouTube Music", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.22f))
+                                .clickable { vm.load(name, force = true) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
                     Text(
-                        warning,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = velvetColors.muted,
-                        modifier = Modifier.weight(1f),
+                        text = spec.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, fontSize = 30.sp),
+                        color = Color.White,
                     )
                     Text(
-                        "Retry",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = velvetColors.accentText,
-                        fontWeight = FontWeight.SemiBold,
+                        text = spec.subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White,
+                            enabled = allSongs.isNotEmpty(),
+                            onClick = { PlayerConnection.play(allSongs, 0, playlistId = sessionId, context = playbackContext) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                Text("Play", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.Black)
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.28f),
+                            enabled = allSongs.isNotEmpty(),
+                            onClick = { PlayerConnection.shufflePlayOrToggle(sessionId, allSongs, playbackContext) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(AppIcons.Shuffle, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Text("Shuffle", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                        }
+                    }
                 }
             }
         }
 
         when {
-            state.isLoading && content == null -> {
-                item(key = "genre_shimmer") {
-                    GenreHubShimmer()
-                }
+            state.isLoading -> item(key = "genre_shimmer") { GenreHubShimmer() }
+            state.error != null && content == null -> item(key = "genre_err") {
+                ErrorBox(state.error ?: "Couldn't load $name") { vm.load(name, force = true) }
             }
-            content == null && state.error != null -> {
-                item(key = "genre_error") {
-                    ErrorBox(state.error ?: "Couldn't load $name") {
-                        vm.load(name, forceRefresh = true)
-                    }
-                }
+            content == null || content.isEmpty -> item(key = "genre_empty") {
+                EmptyHint("No results found for \"${spec.title}\". Tap refresh to try again.")
             }
-            content != null -> {
-                // 2. Trending Now in [Genre]
+            else -> {
+                // 3. Trending Songs
                 if (content.trendingTracks.isNotEmpty()) {
-                    item(key = "sec_trending_hdr") {
-                        SectionTitle(
-                            text = "Trending Now in ${spec.title}",
-                            action = "Play all",
-                            onAction = { PlayerConnection.play(content.trendingTracks, 0) },
+                    item(key = "g_songs_hdr") {
+                        Text(
+                            text = "Trending songs",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = velvetColors.text,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
                         )
                     }
-                    itemsIndexed(
-                        items = content.trendingTracks.take(10),
-                        key = { _, s -> "tr-${s.id}" },
-                    ) { idx, song ->
-                        Box(Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement)) {
-                            SongRow(
-                                song = song,
-                                trackNumber = idx + 1,
-                                onClick = { PlayerConnection.play(content.trendingTracks, idx) },
+                    itemsIndexed(content.trendingTracks, key = { idx, s -> "gt_${s.id}_$idx" }) { idx, song ->
+                        val plays = remember(song.viewCount) {
+                            if (song.viewCount > 0) formatGenrePlays(song.viewCount) else ""
+                        }
+                        val shown = remember(song, plays) {
+                            if (plays.isNotBlank() && song.artist.isNotBlank()) song.copy(artist = "${song.artist} • $plays") else song
+                        }
+                        SongRow(
+                            song = shown,
+                            sourceHint = null,
+                            artistSubtitleClickable = false,
+                            onClick = { PlayerConnection.play(allSongs, idx, playlistId = sessionId, context = playbackContext) },
+                        )
+                    }
+                }
+
+                // 4. Live YouTube Music category shelves (if matched)
+                content.moodShelves.forEachIndexed { sIdx, shelf ->
+                    if (shelf.title.isNotBlank()) {
+                        item(key = "g_ms_hdr_$sIdx") {
+                            Text(
+                                text = shelf.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = velvetColors.text,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
                             )
+                        }
+                    }
+                    item(key = "g_ms_row_$sIdx") {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().clipToBounds(),
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(shelf.cards, key = { "gms_${sIdx}_${it.stableKey}" }) { card ->
+                                val album = when (val t = card.target) {
+                                    is YtmRsTarget.AlbumTarget -> t.album
+                                    is YtmRsTarget.PlaylistTarget -> t.playlist
+                                    else -> return@items
+                                }
+                                AlbumCard(album = album, size = 150.dp) { openCard(card) }
+                            }
                         }
                     }
                 }
 
-                // 3. Latest Releases & New Albums
+                // 5. Albums
                 if (content.latestAlbums.isNotEmpty()) {
-                    item(key = "sec_albums_hdr") {
-                        SectionTitle("Latest Releases & New Albums")
+                    item(key = "g_alb_hdr") {
+                        Text(
+                            text = "Albums",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = velvetColors.text,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+                        )
                     }
-                    item(key = "sec_albums_row") {
+                    item(key = "g_alb_row") {
                         LazyRow(
+                            modifier = Modifier.fillMaxWidth().clipToBounds(),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(content.latestAlbums, key = { "al-${it.url}" }) { album ->
-                                AlbumCard(album = album, size = 152.dp) {
-                                    nav.open(Route.Album(album))
-                                }
+                            items(content.latestAlbums, key = { "ga_${it.url}" }) { album ->
+                                AlbumCard(album = album, size = 150.dp) { nav.open(Route.Album(album)) }
                             }
                         }
                     }
                 }
 
-                // 4. Curated & Specialized Playlists
+                // 6. Playlists
                 if (content.curatedPlaylists.isNotEmpty()) {
-                    item(key = "sec_playlists_hdr") {
-                        SectionTitle("Curated & Specialized Playlists")
+                    item(key = "g_pl_hdr") {
+                        Text(
+                            text = "Featured playlists",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = velvetColors.text,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+                        )
                     }
-                    item(key = "sec_playlists_row") {
+                    item(key = "g_pl_row") {
                         LazyRow(
+                            modifier = Modifier.fillMaxWidth().clipToBounds(),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(content.curatedPlaylists, key = { "pl-${it.url}" }) { playlist ->
-                                AlbumCard(album = playlist, size = 152.dp) {
-                                    nav.open(Route.Album(playlist))
-                                }
+                            items(content.curatedPlaylists, key = { "gp_${it.url}" }) { pl ->
+                                AlbumCard(album = pl, size = 150.dp) { nav.open(Route.Album(pl)) }
                             }
                         }
                     }
                 }
 
-                // 5. Dynamic / Rotating Recommendations
-                if (content.rotatingRecommendations.isNotEmpty()) {
-                    item(key = "sec_rotating_hdr") {
-                        SectionTitle(
-                            text = "Fresh & Rotating Picks",
-                            action = if (state.isRefreshing) "Rotating…" else "Rotate",
-                            onAction = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                vm.refresh()
-                            },
+                // 7. Artists
+                if (content.artists.isNotEmpty()) {
+                    item(key = "g_art_hdr") {
+                        Text(
+                            text = "Top artists",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = velvetColors.text,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
                         )
                     }
-                    itemsIndexed(
-                        items = content.rotatingRecommendations,
-                        key = { _, s -> "rot-${content.rotationEpoch}-${s.id}" },
-                    ) { idx, song ->
-                        Box(Modifier.animateItem(placementSpec = VelvetMotion.Springs.ListPlacement)) {
-                            SongRow(
-                                song = song,
-                                onClick = { PlayerConnection.play(content.rotatingRecommendations, idx) },
-                            )
+                    item(key = "g_art_row") {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().clipToBounds(),
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            items(content.artists, key = { "gart_${it.stableKey}" }) { card ->
+                                val artist = (card.target as? YtmRsTarget.ArtistTarget)?.artist ?: return@items
+                                ArtistCircle(artist = artist) { openCard(card) }
+                            }
                         }
                     }
                 }
 
-                if (content.isEmpty) {
-                    item(key = "genre_empty") {
-                        EmptyHint("No $name discoveries match your selected language right now.")
+                // 8. More songs
+                if (content.moreTracks.isNotEmpty()) {
+                    item(key = "g_more_hdr") {
+                        Text(
+                            text = "More picks",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = velvetColors.text,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp),
+                        )
                     }
-                }
-            }
-        }
-
-        item(key = "genre_bottom_pad") {
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
-
-@Composable
-private fun GenreHeroBanner(
-    title: String,
-    subtitle: String,
-    languageSummary: String,
-    primaryColor: Color,
-    secondaryColor: Color,
-    trendingTracks: List<Song>,
-    isRefreshing: Boolean,
-    onPlayAll: () -> Unit,
-    onShuffleAll: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    val refreshSpin by animateFloatAsState(
-        targetValue = if (isRefreshing) 360f else 0f,
-        animationSpec = if (isRefreshing) tween(750, easing = LinearEasing) else VelvetMotion.fastTween(),
-        label = "genreRefreshSpin",
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(primaryColor, secondaryColor.copy(alpha = 0.88f)),
-                ),
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
-            .padding(20.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.24f),
-                ) {
-                    Text(
-                        text = if (trendingTracks.isNotEmpty()) {
-                            "Discovery Hub • ${trendingTracks.size} picks"
-                        } else {
-                            "Discovery Hub"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.22f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(color = Color.White),
-                            role = Role.Button,
-                            onClick = onRefresh,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh picks",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(19.dp)
-                            .graphicsLayer { rotationZ = refreshSpin },
-                    )
-                }
-            }
-
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.90f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val playInteraction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .velvetTactilePress(playInteraction, enabled = trendingTracks.isNotEmpty())
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .clickable(
-                            enabled = trendingTracks.isNotEmpty(),
-                            interactionSource = playInteraction,
-                            indication = ripple(color = primaryColor),
-                            role = Role.Button,
-                            onClick = onPlayAll,
+                    itemsIndexed(content.moreTracks, key = { idx, s -> "gm_${s.id}_$idx" }) { idx, song ->
+                        val plays = remember(song.viewCount) {
+                            if (song.viewCount > 0) formatGenrePlays(song.viewCount) else ""
+                        }
+                        val shown = remember(song, plays) {
+                            if (plays.isNotBlank() && song.artist.isNotBlank()) song.copy(artist = "${song.artist} • $plays") else song
+                        }
+                        SongRow(
+                            song = shown,
+                            sourceHint = null,
+                            artistSubtitleClickable = false,
+                            onClick = { PlayerConnection.play(allSongs, content.trendingTracks.size + idx, playlistId = sessionId, context = playbackContext) },
                         )
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(AppIcons.Play, null, tint = Color(0xFF101010), modifier = Modifier.size(18.dp))
-                    Text("Play Trending", style = MaterialTheme.typography.labelLarge, color = Color(0xFF101010), fontWeight = FontWeight.Bold)
-                }
-
-                val shuffleInteraction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .velvetTactilePress(shuffleInteraction, enabled = trendingTracks.isNotEmpty())
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                        .clickable(
-                            enabled = trendingTracks.isNotEmpty(),
-                            interactionSource = shuffleInteraction,
-                            indication = ripple(color = Color.White),
-                            role = Role.Button,
-                            onClick = onShuffleAll,
-                        )
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(AppIcons.Shuffle, null, tint = Color.White, modifier = Modifier.size(17.dp))
-                    Text("Shuffle", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -857,79 +648,23 @@ private fun GenreHeroBanner(
 
 @Composable
 fun GenreHubShimmer() {
-    val shimmer = rememberVelvetShimmerBrush()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Section header + track skeletons
-        Box(
-            Modifier
-                .width(190.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(shimmer),
-        )
+        Box(Modifier.width(150.dp).height(20.dp).clip(RoundedCornerShape(8.dp)).background(velvetColors.surface))
         repeat(5) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(shimmer),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(0.72f)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmer),
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxWidth(0.45f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmer),
-                    )
-                }
-            }
-        }
-
-        // Albums horizontal shelf skeleton
-        Box(
-            Modifier
-                .width(210.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(shimmer),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            repeat(3) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .size(144.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(shimmer),
-                    )
-                    Box(
-                        Modifier
-                            .width(110.dp)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmer),
-                    )
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(velvetColors.surface))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.width(180.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(velvetColors.surface))
+                    Box(Modifier.width(110.dp).height(11.dp).clip(RoundedCornerShape(6.dp)).background(velvetColors.surface))
                 }
             }
         }
