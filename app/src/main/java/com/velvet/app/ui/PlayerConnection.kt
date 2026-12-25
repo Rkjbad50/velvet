@@ -716,7 +716,11 @@ object PlayerConnection {
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = syncBasicState(player)
-        override fun onPlayerError(error: PlaybackException) { this@PlayerConnection.error = error.message }
+        override fun onPlayerError(error: PlaybackException) {
+            // Self-healing in PlaybackService handles transient HTTP 403 / Source error recovery silently.
+            // Errors are still captured in DiagnosticsLogger & LastErrorTracker for Developer Options.
+            this@PlayerConnection.error = null
+        }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED &&
                 (VelvetApp.library.data.value.autoplay || isRadioActive) &&
@@ -1737,6 +1741,23 @@ object PlayerConnection {
             }
             return AdvanceOutcome.NOTHING_TO_PLAY
         }
+    }
+
+    /**
+     * Exact ytm-rs rule (`self.ended = true; self.top_up()`):
+     * Called by PlaybackService when the final track ends or fails with no next item in ExoPlayer.
+     * Fetches the next radio/autoplay batch and immediately resumes playback once tracks arrive.
+     */
+    fun onQueueExhaustedAutoplay(seedSong: Song?) {
+        val canAutoplay = VelvetApp.library.data.value.autoplay || isRadioActive
+        if (!canAutoplay) return
+        val seed = seedSong ?: queueManager.current ?: queueManager.history.lastOrNull() ?: return
+        requestRunwayRefill(
+            trigger = RunwayTrigger.MANUAL_NEXT,
+            seedId = seed.id,
+            autoPlayNext = true,
+            force = true,
+        )
     }
 
     fun onAutoplayToggledOn() {

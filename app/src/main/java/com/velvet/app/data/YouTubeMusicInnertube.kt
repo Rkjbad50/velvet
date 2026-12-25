@@ -1241,13 +1241,17 @@ object YouTubeMusicInnertube {
             if (audioTrack != null && !audioTrack.getBoolean("audioIsDefault", true)) continue
             val bitrate = maxOf(f.getInt("averageBitrate", 0), f.getInt("bitrate", 0))
             val isDrc = f.getBoolean("isDrc", false) || url.contains("drc%3D1") || url.contains("drc=1")
+            val deobfuscatedUrl = runCatching {
+                org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
+                    .getUrlWithThrottlingParameterDeobfuscated(videoId, url)
+            }.getOrDefault(url)
             out.add(
                 FallbackAudioCandidate(
                     url = if (cpn.isNotBlank()) {
-                        val sep = if (url.contains('?')) '&' else '?'
-                        "$url${sep}cpn=$cpn"
+                        val sep = if (deobfuscatedUrl.contains('?')) '&' else '?'
+                        "$deobfuscatedUrl${sep}cpn=$cpn"
                     } else {
-                        url
+                        deobfuscatedUrl
                     },
                     kbps = bitrate / 1000,
                     opus = mime.contains("opus", ignoreCase = true),

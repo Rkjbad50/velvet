@@ -49,6 +49,7 @@ object StreamResolver {
          */
         val rendition: String,
         val fast: Boolean = false,
+        val clientId: String = CLIENT_NEWPIPE,
     )
 
     private class Candidate(
@@ -86,13 +87,28 @@ object StreamResolver {
     @Volatile
     internal var streamResolveStallThresholdMsForTest: Long? = null
 
-    // Fast-path health. Songs whose fast stream failed to play use the full extractor; after a
-    // couple of those, or a run of failed fast lookups, the fast path rests for a while.
+    // Fast-path health + Vivi Music-style per-video failed client blacklist (5-min TTL)
+    private data class FailedClients(val clients: Set<String>, val failedAtMs: Long)
+    private val failedClientsByVideo = BoundedCache<String, FailedClients>(200)
     private val fullOnly = BoundedCache<String, Boolean>(500)
     private val fastPlaybackFailures = AtomicInteger()
     private val fastLookupFailuresInARow = AtomicInteger()
     @Volatile
     private var fastPausedUntilMs = 0L
+
+    private fun failedClientsFor(videoId: String): Set<String> {
+        val entry = failedClientsByVideo[videoId] ?: return emptySet()
+        if (System.currentTimeMillis() - entry.failedAtMs > FAILED_CLIENT_TTL_MS) {
+            failedClientsByVideo.remove(videoId)
+            return emptySet()
+        }
+        return entry.clients
+    }
+
+    private fun markClientFailed(videoId: String, clientId: String) {
+        val existing = failedClientsFor(videoId)
+        failedClientsByVideo[videoId] = FailedClients(existing + clientId, System.currentTimeMillis())
+    }
 
     /** Picks the lowest-bitrate stream instead of the highest. Set from the app's settings. */
     @Volatile
@@ -115,6 +131,7 @@ object StreamResolver {
         prefetchInFlight.clear()
         prefetchStatusById.clear()
         upcomingTargetIds.set(emptyList())
+        failedClientsByVideo.clear()
         fullOnly.clear()
         fastPlaybackFailures.set(0)
         fastLookupFailuresInARow.set(0)
@@ -342,23 +359,28 @@ object StreamResolver {
                 clientName = "TestResolver"
                 testProvider(videoId)
             } else {
-                val isFastAllowed = fastPathAllowed(videoId)
-                (if (isFastAllowed) {
-                    clientName = "VisionOS (Fast)"
-                    fetchFastOrNull(videoId, saver)
-                } else null) ?: run {
+                val failedClients = failedClientsFor(videoId)
+                val isFastAllowed = fastPathAllowed(videoId) && CLIENT_VISIONOS !in failedClients
+                // Order by lowest HTTP 403 rate with proper n-parameter deobfuscation on all 3 clients:
+                // 1) NewPipeExtractor (Full) -> 2) VisionOS (Fast) -> 3) InnerTube (ANDROID_VR, n-deobfuscated)
+                (if (CLIENT_NEWPIPE !in failedClients) {
                     clientName = "NewPipeExtractor (Full)"
                     runCatching { fetchFull(videoId, saver) }
                         .onFailure { fullError = it }
                         .getOrNull()
-                } ?: run {
-                    clientName = "InnerTube (AndroidVR Fallback)"
-                    runCatching { fetchInnertubeFallback(videoId, saver) }.getOrElse { innerErr ->
-                        // Preserve NewPipe's specific ExtractionException / bot-check diagnosis when both paths fail.
-                        val primaryError = fullError
-                        if (primaryError != null) throw primaryError else throw innerErr
-                    }
-                }
+                } else null) ?: (if (isFastAllowed) {
+                    clientName = "VisionOS (Fast)"
+                    fetchFastOrNull(videoId, saver)
+                } else null) ?: (if (CLIENT_ANDROID_VR !in failedClients) {
+                    clientName = "InnerTube (ANDROID_VR)"
+                    runCatching { fetchInnertubeFallback(videoId, saver) }.getOrNull()
+                } else null) ?: (run {
+                    if (failedClients.isNotEmpty()) {
+                        failedClientsByVideo.remove(videoId)
+                        clientName = "NewPipeExtractor (Retry)"
+                        runCatching { fetchFull(videoId, saver) }.onFailure { fullError = it }.getOrNull()
+                    } else null
+                }) ?: throw (fullError ?: IOException("No playable audio stream for $videoId"))
             }
             cache[k] = resolved
             val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
@@ -600,14 +622,15 @@ object StreamResolver {
         return accumulated
     }
 
-    /** Drops a stream that failed to play (both qualities); the retry uses the full extractor. */
+    /** Drops a stream that failed to play (both qualities) and marks its client failed for 5 min (Vivi Music pattern). */
     fun invalidate(videoId: String) {
         val failed = listOfNotNull(cache.remove(key(videoId, false)), cache.remove(key(videoId, true)))
         prefetchStatusById.remove(videoId)
         publishPrefetchSnapshot()
-        if (failed.any { it.fast } && fullOnly[videoId] == null) {
+        failed.forEach { markClientFailed(videoId, it.clientId) }
+        if (fullOnly[videoId] == null) {
             fullOnly[videoId] = true
-            if (fastPlaybackFailures.incrementAndGet() >= 2) pauseFastPath()
+            if (failed.any { it.fast } && fastPlaybackFailures.incrementAndGet() >= 2) pauseFastPath()
         }
     }
 
@@ -648,7 +671,7 @@ object StreamResolver {
         // one malformed format shouldn't sink the others
         val candidates = preferred.mapNotNull { runCatching { candidate(videoId, it, cpn) }.getOrNull() }
         val best = pick(candidates, saver) ?: throw IOException("No audio formats")
-        return resolved(best, fast = true)
+        return resolved(best, fast = true, clientId = CLIENT_VISIONOS)
     }
 
     private fun candidate(videoId: String, format: JsonObject, cpn: String): Candidate {
@@ -684,7 +707,7 @@ object StreamResolver {
             )
         }
         val best = pick(candidates, saver) ?: throw IOException("No playable audio stream for $videoId")
-        return resolved(best, fast = false)
+        return resolved(best, fast = false, clientId = CLIENT_NEWPIPE)
     }
 
     private fun isDrc(stream: AudioStream) =
@@ -692,11 +715,11 @@ object StreamResolver {
 
     // ---------------------------------------------------------------- shared
 
-    private fun resolved(c: Candidate, fast: Boolean): Resolved {
+    private fun resolved(c: Candidate, fast: Boolean, clientId: String): Resolved {
         val label = qualityLabel(c)
         com.velvet.app.diagnostics.DiagnosticsLogger.i(
             "PERF-DEBUG",
-            "AudioOnly stream selected: $label itag=${c.itag} fast=$fast",
+            "AudioOnly stream selected: $label itag=${c.itag} client=$clientId",
         )
         return Resolved(
             url = c.url,
@@ -705,6 +728,7 @@ object StreamResolver {
             quality = label,
             rendition = "${c.itag}${if (c.drc) "d" else ""}",
             fast = fast,
+            clientId = clientId,
         )
     }
 
@@ -731,6 +755,7 @@ object StreamResolver {
             quality = qualityLabel(candidate),
             rendition = "${best.itag}${if (best.drc) "d" else ""}",
             fast = false,
+            clientId = CLIENT_ANDROID_VR,
         )
     }
 
@@ -762,5 +787,9 @@ object StreamResolver {
         return if (expireSec != null) expireSec * 1000 - 5 * 60_000 else now + 3 * 3600_000
     }
 
+    private const val CLIENT_ANDROID_VR = "ANDROID_VR"
+    private const val CLIENT_NEWPIPE = "NEWPIPE"
+    private const val CLIENT_VISIONOS = "VISIONOS"
+    private const val FAILED_CLIENT_TTL_MS = 5 * 60_000L
     private const val FAST_PATH_PAUSE_MS = 10 * 60_000L
 }

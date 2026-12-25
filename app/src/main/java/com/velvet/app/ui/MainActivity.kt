@@ -221,9 +221,10 @@ private fun AppRoot() {
         saveError?.let { Toast.makeText(context, "Couldn't save your library: $it", Toast.LENGTH_LONG).show() }
     }
 
+    // Raw "Playback error: Source error" toast disabled: PlaybackService self-heals transient 403s silently
+    // and records full details in DiagnosticsLogger / LastErrorTracker (Developer Options).
     LaunchedEffect(PlayerConnection.error) {
-        PlayerConnection.error?.let {
-            Toast.makeText(context, "Playback error: $it", Toast.LENGTH_SHORT).show()
+        if (PlayerConnection.error != null) {
             PlayerConnection.error = null
         }
     }

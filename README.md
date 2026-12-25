@@ -1,6 +1,6 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v1.5-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
+[![Version](https://img.shields.io/badge/version-v1.5.2-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -8,13 +8,13 @@ An ad-free, open-source Android music streaming and offline playback client buil
 
 ---
 
-## What's New in v1.5
+## What's New in v1.5.2
 
-- **ytm-rs Search Engine & UX**: Rebuilt Search from scratch with 7-way parallel `WEB_REMIX` fan-out (`Top result` hero card, `Did you mean` / `Showing results for`, `Songs` with `Play` pill & first 4 tracks, `Artists`, `Albums`, `Videos`, `Playlists`, `Community playlists`, live `Top matches` suggestions, `Show all` pagination, and Search tab re-tap to focus the search bar).
-- **Live Moods, Genres & Browse Categories**: Powered by `FEmusic_moods_and_genres` and `FEmusic_moods_and_genres_category` with unified gradient tiles, matching zoom open/close animations (`Route.Mood`), Music Videos rendered and played audio-only, and 2×2 song collage cover fallbacks.
-- **Redesigned Artist Page & Anchored Radio**: Modern circular hero portrait (zero stretching), ambient extracted-color header, Play / Shuffle / Radio / Follow actions, Top songs, Albums / Singles, Videos, Featured on, Related artists, expandable bio, and artist-anchored radio (`RDAMVM` / artist mix with audio-only preference).
-- **Home Official YouTube Music Shelves & Update Badge**: Live `FEmusic_home` playlists placed directly below Speed Dial as jitter-free flat carousels, plus a subtle red dot on the Settings icon whenever a newer release is available.
-- **10-Band Equalizer, Gapless & Jelly Queue Animations**: Redesigned ISO 10-band graphic EQ (`31 Hz – 16 kHz`), `Gapless playback` toggle backed by upcoming-track prefetch (up to 4 GB cache), and softer damped jelly drag-reorder springs.
+- **Hardened Playback & Multi-Client Self-Healing**: Simplified back to a single clean `ExoPlayer` instance (removed dual-deck crossfade while stabilizing playback). Added 5-minute per-video failed-client blacklisting (`NewPipeExtractor` → `VisionOS` → `InnerTube ANDROID_VR` with `n`-parameter deobfuscation), synchronous IO cache eviction before retry, proper `GET` vs `POST` handling per client, and silent recovery without noisy `"Playback error: Source error"` toast spam.
+- **ytm-rs Autoplay & End-of-Queue Continuation**: Primary radio path uses `YtmRsBrowse.radio` (`RDAMVM{id}`, `AUTOMIX_SETTING_NORMAL`, audio-only preference) with automatic end-of-queue continuation (`onQueueExhaustedAutoplay`).
+- **Home & Discovery Polish**: Dynamic `"Featured for you"` & `"More from YT Music"` shelves tuned to your language/region, with calmer 60-minute refresh TTLs on non-live shelves so Home stays smooth while `Speed Dial` and `Because you listened to...` remain dynamic.
+- **Responsive Now Playing & UHQ Upscaler**: ~95% width responsive cover art layout for phones & tablets, plus a 1-toggle **UHQ Upscaler** audio processor in Sound & EQ.
+- **Stability, Security & Performance**: Bounded in-memory caches with `onTrimMemory` cleanup, R8 release obfuscation, fail-closed SHA-256 updater verification, lossless 10-band EQ persistence, and improved accessibility across key screens.
 
 ---
 
