@@ -65,6 +65,8 @@ data class LibraryData(
     /** Keep a copy of the library in Download/VELVET so it survives uninstalling. */
     val autoBackup: Boolean = true,
     val eq: EqSettings = EqSettings(),
+    val themeId: String = "velvet_aeri",
+    val reduceAnimations: Boolean = false,
     val isDarkTheme: Boolean = true,
     val liquidGlassEnabled: Boolean = true,
     val amoledMode: Boolean = true,
@@ -700,6 +702,17 @@ class Library(dir: File) {
     fun setLiquidGlassEnabled(enabled: Boolean) = update { it.copy(liquidGlassEnabled = enabled) }
 
     fun setAmoledMode(amoled: Boolean) = update { it.copy(amoledMode = amoled) }
+
+    fun setThemeId(id: String) = update {
+        val preset = com.velvet.app.ui.VelvetThemes.find(id)
+        it.copy(
+            themeId = preset.id,
+            isDarkTheme = preset.isDark,
+            accentColor = preset.accentHex,
+        )
+    }
+
+    fun setReduceAnimations(enabled: Boolean) = update { it.copy(reduceAnimations = enabled) }
 
     fun setAccentColor(accent: String) = update { it.copy(accentColor = accent) }
 

@@ -53,7 +53,7 @@ android {
         minSdk = minSdkVer
         targetSdk = targetSdkVer
         versionCode = buildNumber
-        versionName = "1.5.2"
+        versionName = "1.5.3"
         buildConfigField("int", "UPSTREAM_BUILD_NUMBER", upstreamBuildNumber.toString())
         buildConfigField("String", "RELEASES_URL", "\"${releaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")

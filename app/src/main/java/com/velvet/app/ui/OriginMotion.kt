@@ -2,6 +2,7 @@ package com.velvet.app.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -77,6 +79,12 @@ internal fun nonNegativeDpPadding(raw: Dp): Dp = raw.coerceAtLeast(0.dp)
  */
 object VelvetMotion {
 
+    /** Global low-power mode toggle: minimizes transitions & continuous animations app-wide. */
+    @Volatile
+    var reduced: Boolean = false
+
+    fun duration(ms: Int): Int = if (reduced) 0 else ms
+
     object Duration {
         const val Micro = 120
         const val Fast = 180
@@ -115,32 +123,36 @@ object VelvetMotion {
         val Tile = RoundedCornerShape(16.dp)
     }
 
-    fun <T> standardTween(durationMillis: Int = Duration.Standard) =
-        tween<T>(durationMillis = durationMillis, easing = Easing.Standard)
+    fun <T> standardTween(durationMillis: Int = Duration.Standard): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(durationMillis = durationMillis, easing = Easing.Standard)
 
-    fun <T> fastTween(durationMillis: Int = Duration.Fast) =
-        tween<T>(durationMillis = durationMillis, easing = Easing.Standard)
+    fun <T> fastTween(durationMillis: Int = Duration.Fast): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(durationMillis = durationMillis, easing = Easing.Standard)
 
-    fun <T> linearTween(durationMillis: Int = Duration.Micro) =
-        tween<T>(durationMillis = durationMillis, easing = Easing.Linear)
+    fun <T> linearTween(durationMillis: Int = Duration.Micro): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(durationMillis = durationMillis, easing = Easing.Linear)
 
     fun modalFadeEnter(): EnterTransition =
-        fadeIn(tween(Duration.Standard, easing = Easing.Decelerate)) +
+        if (reduced) EnterTransition.None
+        else fadeIn(tween(Duration.Standard, easing = Easing.Decelerate)) +
             scaleIn(initialScale = 0.96f, animationSpec = Springs.WindowOpen)
 
     fun modalFadeExit(): ExitTransition =
-        fadeOut(tween(Duration.Emphasized, easing = Easing.Accelerate)) +
+        if (reduced) ExitTransition.None
+        else fadeOut(tween(Duration.Emphasized, easing = Easing.Accelerate)) +
             scaleOut(targetScale = 0.96f, animationSpec = tween(Duration.Emphasized, easing = Easing.Accelerate))
 
     fun bannerEnter(): EnterTransition =
-        slideInVertically(
+        if (reduced) EnterTransition.None
+        else slideInVertically(
             initialOffsetY = { -it - 48 },
             animationSpec = tween(Duration.BannerEnter, easing = Easing.Decelerate),
         ) + fadeIn(tween(Duration.BannerEnter, easing = Easing.Standard)) +
             scaleIn(initialScale = 0.95f, animationSpec = Springs.PopupEnter)
 
     fun bannerExit(): ExitTransition =
-        slideOutVertically(
+        if (reduced) ExitTransition.None
+        else slideOutVertically(
             targetOffsetY = { -it - 48 },
             animationSpec = tween(Duration.BannerExit, easing = Easing.Accelerate),
         ) + fadeOut(tween(Duration.BannerExit, easing = Easing.Accelerate)) +
@@ -149,6 +161,7 @@ object VelvetMotion {
 
 /**
  * Shared infinite shimmer brush for skeleton placeholders across Home, Search, and Genre hubs.
+ * Automatically degrades to a static solid brush when Reduce Animations is enabled.
  */
 @Composable
 fun rememberVelvetShimmerBrush(
@@ -156,7 +169,8 @@ fun rememberVelvetShimmerBrush(
     highlightColor: Color = velvetColors.pressed.copy(alpha = 0.85f),
     animate: Boolean = true,
 ): Brush {
-    if (!animate) {
+    val reduceAnimations = LocalReduceAnimations.current || VelvetMotion.reduced
+    if (!animate || reduceAnimations) {
         return androidx.compose.ui.graphics.SolidColor(baseColor)
     }
     val transition = rememberInfiniteTransition(label = "velvetShimmer")
@@ -184,6 +198,7 @@ fun Modifier.velvetTactilePress(
     pressedScale: Float = 0.95f,
     enabled: Boolean = true,
 ): Modifier = composed {
+    if (LocalReduceAnimations.current || VelvetMotion.reduced) return@composed this
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
@@ -314,6 +329,18 @@ object OriginTransformCalculator {
         targetScrimAlpha: Float = 0.34f,
         fallbackOffsetYPx: Float = 72f,
     ): OriginTransformSpec {
+        if (VelvetMotion.reduced) {
+            val clamped = progress.coerceIn(0f, 1f)
+            return OriginTransformSpec(
+                translationX = 0f,
+                translationY = 0f,
+                scale = 1f,
+                cornerDp = targetCornerDp,
+                shellAlpha = if (clamped > 0.001f) 1f else 0f,
+                contentAlpha = if (clamped > 0.001f) 1f else 0f,
+                scrimAlpha = if (clamped > 0.001f) targetScrimAlpha else 0f,
+            )
+        }
         val p = progress.coerceIn(0f, 1.04f)
         val clamped = p.coerceIn(0f, 1f)
         val shellT = (clamped / 0.16f).coerceIn(0f, 1f)
@@ -380,6 +407,14 @@ fun OriginTransformBox(
     showScrim: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val reduceAnimations = LocalReduceAnimations.current || VelvetMotion.reduced
+    if (reduceAnimations) {
+        if (progressProvider() <= 0.001f && isExiting) return
+        Box(modifier = modifier.fillMaxSize().background(containerBackground)) {
+            content()
+        }
+        return
+    }
     var boxW by remember { mutableFloatStateOf(0f) }
     var boxH by remember { mutableFloatStateOf(0f) }
     var boxTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }

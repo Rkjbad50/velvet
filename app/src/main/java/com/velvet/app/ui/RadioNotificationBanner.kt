@@ -194,6 +194,24 @@ fun RadioNotificationBanner(
  */
 @Composable
 fun MiniRadioEqualizerBars(accent: Color) {
+    if (LocalReduceAnimations.current) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+            modifier = Modifier.height(18.dp),
+        ) {
+            listOf(0.55f, 0.92f, 0.48f).forEach { fraction ->
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(18.dp * fraction)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(accent),
+                )
+            }
+        }
+        return
+    }
     val infiniteTransition = rememberInfiniteTransition(label = "radioEq")
     val h1 by infiniteTransition.animateFloat(
         initialValue = 0.28f,

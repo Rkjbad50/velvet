@@ -1429,6 +1429,25 @@ private fun PlayingEqualizerBars(color: Color) {
         }
         return
     }
+    if (LocalReduceAnimations.current) {
+        val staticHeights = listOf(0.55f, 0.90f, 0.45f)
+        Row(
+            modifier = Modifier.height(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            staticHeights.forEach { fraction ->
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .fillMaxHeight(fraction)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(color),
+                )
+            }
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "eqBars")
     val bar1 by transition.animateFloat(
         initialValue = 0.35f,

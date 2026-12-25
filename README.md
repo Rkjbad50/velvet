@@ -1,12 +1,19 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v1.5.2-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
+[![Version](https://img.shields.io/badge/version-v1.5.3-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 An ad-free, open-source Android music streaming and offline playback client built with Jetpack Compose and Media3.
 
 ---
+
+## What's New in v1.5.3
+
+- **Mature Reduce Animations Mode (Low-Power & Accessibility)**: Added a system-wide **`Reduce animations`** toggle under **Settings → Appearance & Theme**. When enabled, VELVET eliminates heavy GPU morphs, rounded-corner clips, parallax depth scaling, shimmer shaders, vinyl spin, breathing ambient gradients, equalizer loops, wavy seekbar motion, tactile bounce springs, and tab/route slide transitions for instant, cool, battery-friendly performance on low-powered phones and tablets.
+- **14 Curated Predefined Themes**: Replaced the old Light/Dark toggle & accent wheel with a dedicated, responsive **`Theme`** picker screen featuring 14 curated dark, light, AMOLED, and Material dynamic themes (2 columns on phones, 3 on small tablets, 4 on large tablets/landscape) with consistent open/close transitions.
+- **Theme-Connected Now Playing Redesign**: Rebuilt Now Playing with a smooth 3-stop artwork gradient harmonized to the active theme, an opaque base layer that eliminates background flash/jitter during track skips, responsive `92%` width cover art, frosted Like button, refined `WavySeekBar`, and theme-matched controls.
+- **Cleanup**: Removed unused `AccentColorScreen` and redundant theme helpers (~660+ lines of dead code).
 
 ## What's New in v1.5.2
 

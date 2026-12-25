@@ -269,18 +269,21 @@ private fun AppRoot() {
         var rootHeightPx by remember { mutableFloatStateOf(0f) }
         var miniPlayerOrigin by remember { mutableStateOf<NavOrigin?>(null) }
 
-        LaunchedEffect(isPlayerOpen) {
+        val reduceAnimations = LocalReduceAnimations.current
+        LaunchedEffect(isPlayerOpen, reduceAnimations) {
             if (isPlayerOpen) {
                 renderNowPlaying = true
                 interactiveMinimize = 0f
-                playerOpenAnim.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
+                if (reduceAnimations) playerOpenAnim.snapTo(1f)
+                else playerOpenAnim.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
             } else {
                 if (interactiveMinimize > 0f) {
                     val remaining = (1f - interactiveMinimize).coerceIn(0f, 1f)
                     playerOpenAnim.snapTo(remaining * playerOpenAnim.value)
                     interactiveMinimize = 0f
                 }
-                playerOpenAnim.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
+                if (reduceAnimations) playerOpenAnim.snapTo(0f)
+                else playerOpenAnim.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
                 renderNowPlaying = false
             }
         }
@@ -538,7 +541,8 @@ private fun RouteOverlayHost(
     var renderedTab by remember { mutableIntStateOf(activeTab) }
     val entryUids = entries.map { it.uid }
 
-    LaunchedEffect(activeTab, entryUids) {
+    val reduceAnimations = LocalReduceAnimations.current
+    LaunchedEffect(activeTab, entryUids, reduceAnimations) {
         if (activeTab != renderedTab) {
             renderedTab = activeTab
             displayed.forEach { it.job?.cancel() }
@@ -555,11 +559,16 @@ private fun RouteOverlayHost(
             if (item.entry.uid !in targetUidSet && !item.isExiting) {
                 item.isExiting = true
                 item.job?.cancel()
-                item.job = scope.launch {
-                    try {
-                        item.anim.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
-                    } finally {
-                        displayed.removeAll { it.entry.uid == item.entry.uid }
+                if (reduceAnimations) {
+                    item.anim.snapTo(0f)
+                    displayed.removeAll { it.entry.uid == item.entry.uid }
+                } else {
+                    item.job = scope.launch {
+                        try {
+                            item.anim.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
+                        } finally {
+                            displayed.removeAll { it.entry.uid == item.entry.uid }
+                        }
                     }
                 }
             }
@@ -569,13 +578,15 @@ private fun RouteOverlayHost(
         val existingUids = displayed.mapTo(HashSet()) { it.entry.uid }
         entries.forEach { entry ->
             if (entry.uid !in existingUids) {
-                val created = DisplayedRouteEntry(entry, Animatable(0f))
+                val created = DisplayedRouteEntry(entry, Animatable(if (reduceAnimations) 1f else 0f))
                 val insertAt = displayed.indexOfFirst { it.isExiting }.let { idx ->
                     if (idx >= 0) idx else displayed.size
                 }
                 displayed.add(insertAt, created)
-                created.job = scope.launch {
-                    created.anim.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
+                if (!reduceAnimations) {
+                    created.job = scope.launch {
+                        created.anim.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
+                    }
                 }
             }
         }
@@ -600,7 +611,7 @@ private fun RouteOverlayHost(
                 .focusProperties { canFocus = rootFocusAllowed }
                 .graphicsLayer {
                     val topActiveProgress = displayed.lastOrNull()?.anim?.value ?: 0f
-                    val depthScale = 1f - 0.03f * topActiveProgress.coerceIn(0f, 1f)
+                    val depthScale = if (VelvetMotion.reduced) 1f else 1f - 0.03f * topActiveProgress.coerceIn(0f, 1f)
                     scaleX = depthScale
                     scaleY = depthScale
                     alpha = if (isRootCovered) 0f else 1f
@@ -660,7 +671,7 @@ private fun RenderDetailRoute(route: Route, nav: Navigator) {
         Route.History -> HistoryScreen(onBack = nav::back)
         Route.Downloads -> DownloadsScreen(onBack = nav::back)
         Route.Settings -> SettingsScreen(onBack = nav::back)
-        Route.AccentColor -> AccentColorScreen(onBack = nav::back)
+        Route.AccentColor -> ThemePickerScreen(onBack = nav::back)
         Route.ListeningLanguages -> ListeningLanguagesScreen(onBack = nav::back)
         Route.ChartRegion -> ChartRegionScreen(onBack = nav::back)
         Route.Equalizer -> EqualizerScreen(onBack = nav::back)
@@ -686,18 +697,24 @@ private fun PersistentRootTabs(
     val glideAnim = remember { Animatable(1f) }
     var directionSign by remember { mutableIntStateOf(1) }
 
-    LaunchedEffect(activeTab) {
+    val reduceAnimations = LocalReduceAnimations.current
+    LaunchedEffect(activeTab, reduceAnimations) {
         if (activeTab != settledTab) {
             outgoingTab = settledTab
             directionSign = if (activeTab > settledTab) 1 else -1
             settledTab = activeTab
-            glideAnim.snapTo(0f)
-            glideAnim.animateTo(
-                targetValue = 1f,
-                // Fast, crisp 120Hz critically-damped glide driven by VelvetMotion
-                animationSpec = VelvetMotion.Springs.WindowOpen,
-            )
-            outgoingTab = activeTab
+            if (reduceAnimations) {
+                glideAnim.snapTo(1f)
+                outgoingTab = activeTab
+            } else {
+                glideAnim.snapTo(0f)
+                glideAnim.animateTo(
+                    targetValue = 1f,
+                    // Fast, crisp 120Hz critically-damped glide driven by VelvetMotion
+                    animationSpec = VelvetMotion.Springs.WindowOpen,
+                )
+                outgoingTab = activeTab
+            }
         }
     }
 

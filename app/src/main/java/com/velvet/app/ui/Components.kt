@@ -1188,10 +1188,11 @@ fun ShuffleActionButton(
         label = "shuffleTint",
     )
 
-    LaunchedEffect(isShuffled) {
+    val reduceAnimations = LocalReduceAnimations.current
+    LaunchedEffect(isShuffled, reduceAnimations) {
         if (previousShuffled != isShuffled) {
             previousShuffled = isShuffled
-            if (!pulseScale.isRunning) {
+            if (!reduceAnimations && !pulseScale.isRunning) {
                 pulseScale.animateTo(1.10f, VelvetMotion.Springs.TactilePress)
                 pulseScale.animateTo(1.0f, VelvetMotion.Springs.Expressive)
             }
@@ -1224,9 +1225,11 @@ fun ShuffleActionButton(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     } catch (_: Exception) {}
                     spinCount += 1f
-                    scope.launch {
-                        pulseScale.animateTo(1.13f, spring(dampingRatio = 0.58f, stiffness = 620f))
-                        pulseScale.animateTo(1.0f, spring(dampingRatio = 0.74f, stiffness = 440f))
+                    if (!reduceAnimations) {
+                        scope.launch {
+                            pulseScale.animateTo(1.13f, spring(dampingRatio = 0.58f, stiffness = 620f))
+                            pulseScale.animateTo(1.0f, spring(dampingRatio = 0.74f, stiffness = 440f))
+                        }
                     }
                     onClick()
                 },
@@ -1614,18 +1617,21 @@ fun VelvetAnimatedDialog(
     val scope = rememberCoroutineScope()
     val registry = LocalOriginRegistry.current
     val origin = remember { registry?.consumeBestOrigin() }
-    val progress = remember { Animatable(0f) }
+    val reduceAnimations = LocalReduceAnimations.current
+    val progress = remember { Animatable(if (reduceAnimations) 1f else 0f) }
     var isClosing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
+        if (reduceAnimations) progress.snapTo(1f)
+        else progress.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
     }
 
     val closeAndRun: (() -> Unit) -> Unit = { afterAction ->
         if (!isClosing) {
             isClosing = true
             scope.launch {
-                progress.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
+                if (reduceAnimations) progress.snapTo(0f)
+                else progress.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
                 afterAction()
             }
         }
@@ -1665,19 +1671,22 @@ fun <T> VelvetDialogHost(
     var active by remember { mutableStateOf(target) }
     var activeOrigin by remember { mutableStateOf<NavOrigin?>(null) }
     var isExiting by remember { mutableStateOf(false) }
+    val reduceAnimations = LocalReduceAnimations.current
     val progress = remember { Animatable(0f) }
 
-    LaunchedEffect(target) {
+    LaunchedEffect(target, reduceAnimations) {
         if (target != null) {
             if (active == null) {
                 activeOrigin = registry?.consumeBestOrigin()
             }
             active = target
             isExiting = false
-            progress.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
+            if (reduceAnimations) progress.snapTo(1f)
+            else progress.animateTo(1f, OriginTransformCalculator.windowOpenSpring)
         } else if (active != null) {
             isExiting = true
-            progress.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
+            if (reduceAnimations) progress.snapTo(0f)
+            else progress.animateTo(0f, OriginTransformCalculator.windowCloseSpring)
             active = null
             activeOrigin = null
         }
@@ -1783,16 +1792,22 @@ fun VelvetModalSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
     val scope = rememberCoroutineScope()
     var hiding by remember { mutableStateOf(false) }
-    val reveal = remember { Animatable(0f) }
+    val reduceAnimations = LocalReduceAnimations.current
+    val reveal = remember { Animatable(if (reduceAnimations) 1f else 0f) }
 
     val hideAndRun: (() -> Unit) -> Unit = { afterHide ->
         if (!hiding) {
             hiding = true
             scope.launch {
                 try {
-                    val revealOut = launch { reveal.animateTo(0f, VelvetPopupMotion.exitSpring) }
-                    sheetState.hide()
-                    revealOut.join()
+                    if (reduceAnimations) {
+                        reveal.snapTo(0f)
+                        sheetState.hide()
+                    } else {
+                        val revealOut = launch { reveal.animateTo(0f, VelvetPopupMotion.exitSpring) }
+                        sheetState.hide()
+                        revealOut.join()
+                    }
                 } finally {
                     afterHide()
                     onDismissRequest()
@@ -1805,7 +1820,8 @@ fun VelvetModalSheet(
     val origin = remember { registry?.consumeBestOrigin() }
     var sheetW by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        reveal.animateTo(1f, VelvetPopupMotion.enterSpring)
+        if (reduceAnimations) reveal.snapTo(1f)
+        else reveal.animateTo(1f, VelvetPopupMotion.enterSpring)
     }
 
     ModalBottomSheet(

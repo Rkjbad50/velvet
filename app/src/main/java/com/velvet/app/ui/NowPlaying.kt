@@ -138,6 +138,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.Velocity
@@ -222,6 +223,33 @@ private fun MiniPlayerTrackContent(song: Song, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Theme-aware Vivi Music-inspired 3-stop vertical gradient:
+ * - Dark themes: rich saturated artwork hue fading smoothly into the active theme's `background`.
+ * - Light themes: airy pastel-tinted artwork wash fading cleanly into the active theme's `background`.
+ */
+private fun viviGradientStops(base: Color, themeBackground: Color, isDark: Boolean): List<Color> {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+    if (isDark) {
+        val isVibrant = hsv[1] > 0.25f && hsv[2] > 0.2f && hsv[2] < 0.9f
+        val satFactor = if (isVibrant) 1.25f else 1.08f
+        hsv[1] = (hsv[1] * satFactor).coerceIn(0f, 1f)
+        hsv[2] = (hsv[2] * 0.85f).coerceIn(0.28f, 0.72f)
+        val primary = Color(android.graphics.Color.HSVToColor(hsv))
+        val top = androidx.compose.ui.graphics.lerp(themeBackground, primary, 0.78f)
+        val mid = androidx.compose.ui.graphics.lerp(themeBackground, primary, 0.36f)
+        return listOf(top, mid, themeBackground)
+    } else {
+        hsv[1] = (hsv[1] * 0.65f).coerceIn(0f, 0.45f)
+        hsv[2] = hsv[2].coerceIn(0.86f, 0.97f)
+        val pastel = Color(android.graphics.Color.HSVToColor(hsv))
+        val top = androidx.compose.ui.graphics.lerp(themeBackground, pastel, 0.68f)
+        val mid = androidx.compose.ui.graphics.lerp(themeBackground, pastel, 0.26f)
+        return listOf(top, mid, themeBackground)
+    }
+}
+
 @Composable
 private fun NowPlayingArtworkCard(
     cardSong: Song,
@@ -234,33 +262,18 @@ private fun NowPlayingArtworkCard(
 ) {
     val shape = remember(artworkCorner) { RoundedCornerShape(artworkCorner) }
     val elevation by androidx.compose.animation.core.animateDpAsState(
-        targetValue = when {
-            isPlaying && isDark -> 32.dp
-            isPlaying -> 24.dp
-            isDark -> 14.dp
-            else -> 10.dp
-        },
+        targetValue = if (isPlaying) 30.dp else 14.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
         label = "npArtElevation",
     )
-    val rimBrush = remember(isDark, artColor) {
-        if (isDark) {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.26f),
-                    artColor.copy(alpha = 0.22f),
-                    Color.White.copy(alpha = 0.07f),
-                ),
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.70f),
-                    artColor.copy(alpha = 0.16f),
-                    Color.Black.copy(alpha = 0.09f),
-                ),
-            )
-        }
+    val rimBrush = remember(artColor) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.22f),
+                artColor.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.05f),
+            ),
+        )
     }
     Box(
         modifier = modifier
@@ -268,11 +281,11 @@ private fun NowPlayingArtworkCard(
             .shadow(
                 elevation = elevation,
                 shape = shape,
-                ambientColor = if (isDark) artColor.copy(alpha = if (isPlaying) 0.42f else 0.18f) else artColor.copy(alpha = 0.34f),
-                spotColor = if (isDark) artColor.copy(alpha = if (isPlaying) 0.68f else 0.32f) else artColor.copy(alpha = if (isPlaying) 0.42f else 0.20f),
+                ambientColor = Color.Black.copy(alpha = if (isPlaying) 0.58f else 0.34f),
+                spotColor = Color.Black.copy(alpha = if (isPlaying) 0.72f else 0.44f),
             )
             .clip(shape)
-            .background(if (isDark) Color(0xFF14151A) else Color(0xFFECEDF2)),
+            .background(Color(0xFF121216)),
         contentAlignment = Alignment.Center,
     ) {
         Artwork(
@@ -282,7 +295,6 @@ private fun NowPlayingArtworkCard(
             crossfade = false,
             memoryCacheKey = "np_art_${cardSong.id}",
         )
-        // Tactile top-lit sleeve rim (subtle luxury sheen along corners & edges)
         Box(
             Modifier
                 .matchParentSize()
@@ -775,67 +787,52 @@ fun NowPlayingScreen(
         { nav.open(Route.Artist(ArtistRef(url, song.artist))) }
     }
 
-    // this overlay sits outside the Scaffold, so set the content color it would have provided
-    CompositionLocalProvider(LocalContentColor provides velvetColors.text) {
+    // Connected to active theme palette (Light / Dark / Dynamic all adapt seamlessly)
+    val isDark = velvetColors.background.luminance() < 0.5f
+    val npText = velvetColors.text
+    val npMuted = velvetColors.muted
+    val npChipBg = if (isDark) Color.White.copy(alpha = 0.14f) else velvetColors.text.copy(alpha = 0.08f)
+    val npChipBorder = if (isDark) Color.White.copy(alpha = 0.18f) else velvetColors.text.copy(alpha = 0.12f)
+
+    CompositionLocalProvider(LocalContentColor provides npText) {
         BoxWithConstraints(
             Modifier.fillMaxSize(),
         ) {
-            PaperBackground()
             val accent = velvetColors.accent
-            val isDark = velvetColors.surface.luminance() < 0.5f
             val artColor = rememberArtColor(song.thumb, fallback = accent)
+            val themeBg = velvetColors.background
+            val gradientColors = remember(artColor, themeBg, isDark) { viviGradientStops(artColor, themeBg, isDark) }
             val isPlaying = PlayerConnection.isPlaying
-            // Multi-layered responsive ambient color bleed (scales cleanly on wide phones, small DPI & tablets)
+            val reduceAnimations = LocalReduceAnimations.current
+            val gradSpec: androidx.compose.animation.core.AnimationSpec<Color> =
+                if (reduceAnimations) androidx.compose.animation.core.snap() else tween(durationMillis = 650)
+            val topStop by androidx.compose.animation.animateColorAsState(
+                targetValue = gradientColors[0],
+                animationSpec = gradSpec,
+                label = "viviGradTop",
+            )
+            val midStop by androidx.compose.animation.animateColorAsState(
+                targetValue = gradientColors[1],
+                animationSpec = gradSpec,
+                label = "viviGradMid",
+            )
+            val bottomStop by androidx.compose.animation.animateColorAsState(
+                targetValue = gradientColors[2],
+                animationSpec = gradSpec,
+                label = "viviGradBottom",
+            )
+            // Always opaque theme background base + smooth per-stop color morph (zero flash, zero jitter)
             Box(
                 Modifier
                     .fillMaxSize()
-                    .drawWithCache {
-                        val baseAlpha = if (isDark) 0.44f else 0.24f
-                        val verticalBrush = Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    artColor.copy(alpha = (baseAlpha * 1.18f).coerceIn(0.16f, 0.58f)),
-                                    artColor.copy(alpha = (baseAlpha * 0.74f).coerceIn(0.10f, 0.40f)),
-                                    artColor.copy(alpha = (baseAlpha * 0.36f).coerceIn(0.05f, 0.22f)),
-                                    artColor.copy(alpha = (baseAlpha * 0.14f).coerceIn(0.02f, 0.10f)),
-                                    Color.Black.copy(alpha = 0.32f),
-                                )
-                            } else {
-                                listOf(
-                                    artColor.copy(alpha = (baseAlpha * 1.00f).coerceIn(0.08f, 0.30f)),
-                                    artColor.copy(alpha = (baseAlpha * 0.58f).coerceIn(0.05f, 0.18f)),
-                                    artColor.copy(alpha = (baseAlpha * 0.22f).coerceIn(0.02f, 0.10f)),
-                                    Color.Transparent,
-                                )
-                            },
-                            startY = 0f,
-                            endY = size.height.coerceAtLeast(1f),
-                        )
-                        val primaryBloomCenter = Offset(size.width * 0.5f, size.height * 0.36f)
-                        val primaryBloomRadius = maxOf(size.width, size.height * 0.62f) * 0.85f
-                        val primaryBloom = Brush.radialGradient(
-                            colors = listOf(
-                                artColor.copy(alpha = (baseAlpha * 1.05f).coerceIn(0.12f, 0.50f)),
-                                artColor.copy(alpha = (baseAlpha * 0.42f).coerceIn(0.04f, 0.24f)),
-                                Color.Transparent,
-                            ),
-                            center = primaryBloomCenter,
-                            radius = primaryBloomRadius.coerceAtLeast(1f),
-                        )
-                        val lowerEdgeGlow = Brush.radialGradient(
-                            colors = listOf(
-                                artColor.copy(alpha = if (isDark) 0.20f else 0.12f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.78f),
-                            radius = (size.width * 0.95f).coerceAtLeast(1f),
-                        )
-                        onDrawBehind {
-                            drawRect(brush = verticalBrush)
-                            drawRect(brush = primaryBloom)
-                            drawRect(brush = lowerEdgeGlow)
-                        }
-                    },
+                    .background(themeBg)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to topStop,
+                            0.48f to midStop,
+                            1.0f to bottomStop,
+                        ),
+                    ),
             )
 
             val gap = if (maxHeight < 720.dp) 6.dp else 10.dp
@@ -903,15 +900,15 @@ fun NowPlayingScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(if (isDark) Color(0x24FFFFFF) else velvetColors.surface)
-                                .border(1.dp, if (isDark) Color(0x1AFFFFFF) else velvetColors.glassBorder, CircleShape)
+                                .background(npChipBg)
+                                .border(0.75.dp, npChipBorder, CircleShape)
                                 .clickable(onClick = onClose),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Close",
-                                tint = velvetColors.text,
+                                tint = npText,
                                 modifier = Modifier.size(26.dp),
                             )
                         }
@@ -938,7 +935,7 @@ fun NowPlayingScreen(
                                 fontSize = if (radioSubtitle != null) 12.sp else 13.5.sp,
                                 letterSpacing = 1.8.sp,
                             ),
-                            color = velvetColors.text.copy(alpha = 0.90f),
+                            color = npText.copy(alpha = 0.88f),
                             maxLines = 1,
                         )
                         if (radioSubtitle != null) {
@@ -981,8 +978,8 @@ fun NowPlayingScreen(
                                 }
                                 .captureOriginOnPress(cornerRadiusDp = 21f)
                                 .clip(CircleShape)
-                                .background(if (isDark) Color(0x24FFFFFF) else velvetColors.surface)
-                                .border(1.dp, if (isDark) Color(0x1AFFFFFF) else velvetColors.glassBorder, CircleShape)
+                                .background(if (showLyrics) accent.copy(alpha = 0.20f) else npChipBg)
+                                .border(0.75.dp, if (showLyrics) accent.copy(alpha = 0.50f) else npChipBorder, CircleShape)
                                 .clickable {
                                     showLyrics = true
                                     if (lyrics == LyricsState.NotRequested || lyrics == LyricsState.Failed) requestLyrics()
@@ -992,7 +989,7 @@ fun NowPlayingScreen(
                             Icon(
                                 AppIcons.Lyrics,
                                 contentDescription = "Lyrics",
-                                tint = if (showLyrics) accent else velvetColors.text,
+                                tint = if (showLyrics) accent else npText,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -1000,15 +997,15 @@ fun NowPlayingScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(if (isDark) Color(0x24FFFFFF) else velvetColors.surface)
-                                .border(1.dp, if (isDark) Color(0x1AFFFFFF) else velvetColors.glassBorder, CircleShape)
+                                .background(npChipBg)
+                                .border(0.75.dp, npChipBorder, CircleShape)
                                 .clickable { openMenu(SongMenuRequest(song, null)) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Default.MoreVert,
                                 contentDescription = "More",
-                                tint = velvetColors.text,
+                                tint = npText,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -1052,11 +1049,11 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Responsive cover art: ~95% of display width on phones (and scales cleanly on wide phones, small-DPI & tablets)
-                    val targetWidth = (maxWidth + 20.dp) * 0.95f
-                    val artworkSize = minOf(targetWidth, maxWidth, maxHeight - 8.dp, 560.dp)
+                    // Responsive Vivi Music cover art: clean balanced square with sleek 16–22dp corners
+                    val targetWidth = (maxWidth + 20.dp) * 0.92f
+                    val artworkSize = minOf(targetWidth, maxWidth, maxHeight - 8.dp, 540.dp)
                     if (artworkSize > 16.dp) {
-                        val artworkCorner = (artworkSize * 0.062f).coerceIn(18.dp, 30.dp)
+                        val artworkCorner = (artworkSize * 0.052f).coerceIn(16.dp, 22.dp)
                         val artPlayScale by animateFloatAsState(
                             targetValue = if (isPlaying) 1f else 0.92f,
                             animationSpec = spring(dampingRatio = 0.76f, stiffness = 260f),
@@ -1292,27 +1289,29 @@ fun NowPlayingScreen(
                             song.title,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp,
+                                fontSize = 23.sp,
+                                letterSpacing = (-0.3).sp,
                             ),
-                            color = velvetColors.text,
+                            color = npText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                         )
                         Spacer(Modifier.height(4.dp))
                         if (song.artistCredits.any { !it.url.isNullOrBlank() }) {
                             ArtistCreditsText(
                                 song = song,
                                 onArtistClick = { ref -> nav.open(Route.Artist(ref)) },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                                color = velvetColors.muted,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.5.sp),
+                                color = npMuted,
                             )
                         } else {
                             Text(
                                 song.artist,
                                 style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 15.sp,
+                                    fontSize = 15.5.sp,
                                 ),
-                                color = velvetColors.muted,
+                                color = npMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = if (openArtist != null) Modifier.clickable(onClick = openArtist) else Modifier,
@@ -1320,21 +1319,22 @@ fun NowPlayingScreen(
                         }
                     }
 
-                    // Outlined circular Heart/Favorite button matching reference UI
+                    Spacer(Modifier.width(12.dp))
+
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color.Transparent)
-                            .border(1.6.dp, accent, CircleShape)
+                            .background(if (liked) accent.copy(alpha = 0.18f) else npChipBg)
+                            .border(0.8.dp, if (liked) accent.copy(alpha = 0.55f) else npChipBorder, CircleShape)
                             .clickable { VelvetApp.library.toggleLike(song) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = if (liked) "Unlike" else "Like",
-                            tint = accent,
-                            modifier = Modifier.size(24.dp),
+                            tint = if (liked) accent else npText,
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                 }
@@ -1439,14 +1439,15 @@ private fun SeekbarTimelineSection(
             .fillMaxWidth()
             .padding(horizontal = 4.dp),
     ) {
+        val reduceAnimations = LocalReduceAnimations.current
         WavySeekBar(
             songId = song.id,
             progress = progress,
-            isPlaying = isPlaying,
+            isPlaying = isPlaying && !reduceAnimations,
             modifier = Modifier.fillMaxWidth().height(42.dp),
             playedColor = accent,
             playheadColor = accent,
-            unplayedColor = accent.copy(alpha = 0.22f),
+            unplayedColor = velvetColors.text.copy(alpha = 0.20f),
             style = seekbarStyle,
             onSeek = { f ->
                 if (duration > 0) PlayerConnection.seekTo(SeekbarMath.positionForFraction(f, duration))
@@ -1468,11 +1469,11 @@ private fun SeekbarTimelineSection(
             Text(
                 quality.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Normal,
-                    letterSpacing = 0.6.sp,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.8.sp,
                 ),
-                color = velvetColors.muted.copy(alpha = 0.90f),
+                color = velvetColors.muted.copy(alpha = 0.82f),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clickable { PlayerConnection.setHiRes(!hiRes) },
@@ -1533,39 +1534,24 @@ private fun ModernControlDock(accent: Color) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            when (shuffleMode) {
-                ShuffleMode.OFF -> {
-                    Icon(
-                        AppIcons.Shuffle,
-                        contentDescription = "Shuffle off",
-                        tint = velvetColors.text.copy(alpha = 0.92f),
-                        modifier = Modifier.size(24.dp),
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    AppIcons.Shuffle,
+                    contentDescription = when (shuffleMode) {
+                        ShuffleMode.OFF -> "Shuffle off"
+                        ShuffleMode.STANDARD -> "Shuffle on"
+                        ShuffleMode.SMART -> "Smart Shuffle on"
+                    },
+                    tint = if (shuffleMode == ShuffleMode.OFF) velvetColors.muted else accent,
+                    modifier = Modifier.size(22.dp),
+                )
+                if (shuffleMode != ShuffleMode.OFF) {
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(4.dp)
+                            .background(accent, CircleShape),
                     )
-                }
-                ShuffleMode.STANDARD -> {
-                    Icon(
-                        AppIcons.Shuffle,
-                        contentDescription = "Shuffle on",
-                        tint = accent,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                ShuffleMode.SMART -> {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            AppIcons.Shuffle,
-                            contentDescription = "Smart Shuffle on",
-                            tint = accent,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 4.dp, y = (-4).dp)
-                                .size(8.dp)
-                                .background(accent, CircleShape),
-                        )
-                    }
                 }
             }
         }
@@ -1581,7 +1567,7 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(prevScale)
-                .size(48.dp)
+                .size(52.dp)
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = prevInteractionSource,
@@ -1598,15 +1584,15 @@ private fun ModernControlDock(accent: Color) {
                 AppIcons.SkipPrevious,
                 contentDescription = "Previous",
                 tint = velvetColors.text,
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(34.dp),
             )
         }
 
-        // Tactile Smooth Play/Pause Button (shows Pause/Spinner smoothly without jerking or blocking Pause taps)
+        // Hero Play/Pause button: pure white circle with crisp dark glyph for luxury contrast on any cover gradient
         val playPauseInteractionSource = remember { MutableInteractionSource() }
         val isPressed by playPauseInteractionSource.collectIsPressedAsState()
         val playPauseScale by animateFloatAsState(
-            targetValue = if (isPressed) 0.90f else 1.0f,
+            targetValue = if (isPressed) 0.91f else 1.0f,
             animationSpec = VelvetMotion.Springs.TactilePress,
             label = "playPauseScale",
         )
@@ -1620,12 +1606,12 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(playPauseScale)
-                .size(72.dp)
+                .size(76.dp)
                 .shadow(
                     elevation = if (isPressed) 6.dp else 18.dp,
                     shape = CircleShape,
-                    spotColor = accent.copy(alpha = 0.58f),
-                    ambientColor = accent.copy(alpha = 0.36f),
+                    spotColor = accent.copy(alpha = 0.48f),
+                    ambientColor = accent.copy(alpha = 0.28f),
                 )
                 .clip(CircleShape)
                 .background(accent)
@@ -1658,13 +1644,13 @@ private fun ModernControlDock(accent: Color) {
                         AppIcons.Pause,
                         contentDescription = "Pause",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(36.dp),
                     )
                     else -> Icon(
                         AppIcons.Play,
                         contentDescription = "Play",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(36.dp),
                     )
                 }
             }
@@ -1681,7 +1667,7 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(nextScale)
-                .size(48.dp)
+                .size(52.dp)
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = nextInteractionSource,
@@ -1698,7 +1684,7 @@ private fun ModernControlDock(accent: Color) {
                 AppIcons.SkipNext,
                 contentDescription = "Next",
                 tint = velvetColors.text,
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(34.dp),
             )
         }
 
@@ -1727,12 +1713,22 @@ private fun ModernControlDock(accent: Color) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                if (repeatMode == Player.REPEAT_MODE_ONE) AppIcons.RepeatOne else AppIcons.Repeat,
-                contentDescription = "Repeat",
-                tint = if (repeatMode == Player.REPEAT_MODE_OFF) velvetColors.text.copy(alpha = 0.92f) else accent,
-                modifier = Modifier.size(24.dp),
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    if (repeatMode == Player.REPEAT_MODE_ONE) AppIcons.RepeatOne else AppIcons.Repeat,
+                    contentDescription = "Repeat",
+                    tint = if (repeatMode == Player.REPEAT_MODE_OFF) velvetColors.muted else accent,
+                    modifier = Modifier.size(22.dp),
+                )
+                if (repeatMode != Player.REPEAT_MODE_OFF) {
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(4.dp)
+                            .background(accent, CircleShape),
+                    )
+                }
+            }
         }
     }
 }
@@ -1774,7 +1770,7 @@ private fun PlayerBottomCards(
         label = "sleepScale",
     )
 
-    val dividerColor = velvetColors.text.copy(alpha = if (isDark) 0.14f else 0.12f)
+    val dividerColor = velvetColors.text.copy(alpha = if (isDark) 0.14f else 0.10f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1813,7 +1809,7 @@ private fun PlayerBottomCards(
                 Icon(
                     AppIcons.UltBass,
                     contentDescription = "ULT Bass",
-                    tint = if (ultra) accent else velvetColors.text.copy(alpha = 0.88f),
+                    tint = if (ultra) accent else velvetColors.muted,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -1847,7 +1843,7 @@ private fun PlayerBottomCards(
                 Icon(
                     AppIcons.QueueMusic,
                     contentDescription = "Queue",
-                    tint = velvetColors.text.copy(alpha = 0.88f),
+                    tint = velvetColors.text.copy(alpha = 0.80f),
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -1881,7 +1877,7 @@ private fun PlayerBottomCards(
                 Icon(
                     AppIcons.Timer,
                     contentDescription = if (sleepActive) "Sleep Timer (${sleepLabel(sleep)})" else "Sleep Timer",
-                    tint = if (sleepActive) accent else velvetColors.text.copy(alpha = 0.88f),
+                    tint = if (sleepActive) accent else velvetColors.muted,
                     modifier = Modifier.size(24.dp),
                 )
             }

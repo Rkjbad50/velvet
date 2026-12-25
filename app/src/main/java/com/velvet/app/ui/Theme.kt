@@ -34,6 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.os.Build
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.ui.platform.LocalContext
 import com.velvet.app.R
 import com.velvet.app.VelvetApp
 import kotlin.math.max
@@ -145,38 +148,6 @@ internal object VelvetLightPalette {
     val GlassBorder = Color(0xFFDAD0C0)// Warm sand surface border
 }
 
-/** Material 3 Expressive pitch AMOLED black solid theme */
-internal fun createPitchAmoledColors(accent: Color) = VelvetColors(
-    background = Color(0xFF000000), // Extreme AMOLED pitch black
-    surface = Color(0xFF141416), // 100% Solid opaque dark container
-    raised = Color(0xFF1F1F24), // 100% Solid opaque elevated card
-    pressed = Color(0xFF2B2B33), // Solid pressed surface
-    text = Color(0xFFF9FAFB),
-    muted = Color(0xFF9CA3AF),
-    accentText = accent,
-    danger = Color(0xFFFF5252),
-    swipeAdd = Color(0xFF1DB954),
-    rule = Color(0xFF26262D),
-    track = Color(0xFF2E2E38),
-    glassBorder = Color(0xFF2A2A34), // Subtle solid border
-)
-
-/** Material 3 Expressive warm creamy ivory light theme */
-internal fun createLightGlassColors(accent: Color) = VelvetColors(
-    background = VelvetLightPalette.Background,
-    surface = VelvetLightPalette.Surface,
-    raised = VelvetLightPalette.Raised,
-    pressed = VelvetLightPalette.Pressed,
-    text = VelvetLightPalette.Text,
-    muted = VelvetLightPalette.Muted,
-    accentText = accent,
-    danger = Color(0xFFDC2626),
-    swipeAdd = Color(0xFF2E7D32),
-    rule = VelvetLightPalette.Rule,
-    track = VelvetLightPalette.Track,
-    glassBorder = VelvetLightPalette.GlassBorder,
-)
-
 /** Minimal, fresh & airy Google Material 3 Expressive dark palette. */
 internal fun createM3ExpressiveDarkColors(accent: Color) = VelvetColors(
     background = Color(0xFF0E1013),
@@ -210,6 +181,7 @@ internal fun createM3ExpressiveLightColors(accent: Color) = VelvetColors(
 )
 
 private val LocalVelvetColors = staticCompositionLocalOf { createM3ExpressiveDarkColors(VelvetAccents.Purple) }
+internal val LocalReduceAnimations = staticCompositionLocalOf { false }
 
 internal val velvetColors: VelvetColors
     @Composable get() = LocalVelvetColors.current
@@ -292,32 +264,186 @@ private fun createTypography(family: FontFamily, isMonospace: Boolean = false) =
 )
 
 @Immutable
-private data class VelvetThemeConfig(
+data class VelvetThemePreset(
+    val id: String,
+    val name: String,
+    val badge: String,
     val isDark: Boolean,
-    val accentColor: String,
+    val isDynamic: Boolean = false,
+    val background: Color,
+    val surface: Color,
+    val raised: Color,
+    val pressed: Color,
+    val text: Color,
+    val muted: Color,
+    val accent: Color,
+    val accentHex: String,
+    val rule: Color,
+    val track: Color,
+)
+
+/**
+ * 14 predefined themes:
+ * 13 curated presets inspired by `grapedjuice/ytm-rs` + 1 native Material You theme (`Vivi Material`).
+ */
+object VelvetThemes {
+    const val DEFAULT_ID = "velvet_aeri"
+
+    val ALL: List<VelvetThemePreset> = listOf(
+        VelvetThemePreset(
+            id = "velvet_aeri", name = "Aeri", badge = "Dark", isDark = true,
+            background = Color(0xFF0C0A0E), surface = Color(0xFF16121A), raised = Color(0xFF211C27), pressed = Color(0xFF2C2534),
+            text = Color(0xFFF2F0F5), muted = Color(0xFFB2ACBA), accent = Color(0xFFB066FE), accentHex = "#B066FE",
+            rule = Color(0xFF26202C), track = Color(0xFF332B3C),
+        ),
+        VelvetThemePreset(
+            id = "ytm_classic", name = "Classic", badge = "Dark", isDark = true,
+            background = Color(0xFF0C0A0E), surface = Color(0xFF18161B), raised = Color(0xFF232028), pressed = Color(0xFF2E2A35),
+            text = Color(0xFFF2F0F5), muted = Color(0xFFB2ACBA), accent = Color(0xFFFF3048), accentHex = "#FF3048",
+            rule = Color(0xFF2A2630), track = Color(0xFF36313E),
+        ),
+        VelvetThemePreset(
+            id = "vivi_material", name = "Vivi Material", badge = "Dynamic", isDark = true, isDynamic = true,
+            background = Color(0xFF0F1419), surface = Color(0xFF171E26), raised = Color(0xFF202A34), pressed = Color(0xFF2A3642),
+            text = Color(0xFFEBF2F8), muted = Color(0xFF9EB0C2), accent = Color(0xFF67D4FF), accentHex = "#67D4FF",
+            rule = Color(0xFF25303C), track = Color(0xFF324150),
+        ),
+        VelvetThemePreset(
+            id = "apple_dark", name = "Apple Music", badge = "Dark", isDark = true,
+            background = Color(0xFF000000), surface = Color(0xFF1C1C1E), raised = Color(0xFF2C2C2E), pressed = Color(0xFF3A3A3C),
+            text = Color(0xFFFFFFFF), muted = Color(0xFFAEAEB2), accent = Color(0xFFFA2D48), accentHex = "#FA2D48",
+            rule = Color(0xFF2C2C2E), track = Color(0xFF3A3A3C),
+        ),
+        VelvetThemePreset(
+            id = "apple_light", name = "Apple Light", badge = "Light", isDark = false,
+            background = Color(0xFFF5F5F7), surface = Color(0xFFFFFFFF), raised = Color(0xFFEAEAEF), pressed = Color(0xFFDFDFE6),
+            text = Color(0xFF1D1D1F), muted = Color(0xFF6E6E73), accent = Color(0xFFFA233B), accentHex = "#FA233B",
+            rule = Color(0xFFE0E0E5), track = Color(0xFFCDCDD4),
+        ),
+        VelvetThemePreset(
+            id = "spotify_noir", name = "Spotifont", badge = "Dark", isDark = true,
+            background = Color(0xFF121212), surface = Color(0xFF1E1E1E), raised = Color(0xFF282828), pressed = Color(0xFF333333),
+            text = Color(0xFFFFFFFF), muted = Color(0xFFB3B3B3), accent = Color(0xFF1DB954), accentHex = "#1DB954",
+            rule = Color(0xFF2A2A2A), track = Color(0xFF3D3D3D),
+        ),
+        VelvetThemePreset(
+            id = "midnight_ocean", name = "Lucid", badge = "Dark", isDark = true,
+            background = Color(0xFF07111F), surface = Color(0xFF0F1E33), raised = Color(0xFF162B47), pressed = Color(0xFF1E385C),
+            text = Color(0xFFECF4FF), muted = Color(0xFF90A7C4), accent = Color(0xFF38BDF8), accentHex = "#38BDF8",
+            rule = Color(0xFF19304E), track = Color(0xFF244066),
+        ),
+        VelvetThemePreset(
+            id = "amoled_pitch", name = "Darky AMOLED", badge = "Dark", isDark = true,
+            background = Color(0xFF000000), surface = Color(0xFF111113), raised = Color(0xFF1C1C20), pressed = Color(0xFF27272D),
+            text = Color(0xFFF9FAFB), muted = Color(0xFF9CA3AF), accent = Color(0xFFA3E635), accentHex = "#A3E635",
+            rule = Color(0xFF222228), track = Color(0xFF30303A),
+        ),
+        VelvetThemePreset(
+            id = "sunset_burn", name = "Burn", badge = "Dark", isDark = true,
+            background = Color(0xFF140B0A), surface = Color(0xFF231412), raised = Color(0xFF311C19), pressed = Color(0xFF3F2521),
+            text = Color(0xFFFFF1ED), muted = Color(0xFFC4A29B), accent = Color(0xFFFF6B35), accentHex = "#FF6B35",
+            rule = Color(0xFF33201C), track = Color(0xFF452C27),
+        ),
+        VelvetThemePreset(
+            id = "warm_linen", name = "Clarity Light", badge = "Light", isDark = false,
+            background = Color(0xFFF6F0E6), surface = Color(0xFFFAF6EE), raised = Color(0xFFEFE7DA), pressed = Color(0xFFE3D8C8),
+            text = Color(0xFF1C1917), muted = Color(0xFF686056), accent = Color(0xFFB45309), accentHex = "#B45309",
+            rule = Color(0xFFE0D7C8), track = Color(0xFFC8BCAE),
+        ),
+        VelvetThemePreset(
+            id = "minimal_frost", name = "Minimal Light", badge = "Light", isDark = false,
+            background = Color(0xFFF8FAFC), surface = Color(0xFFFFFFFF), raised = Color(0xFFEEF2F6), pressed = Color(0xFFE2E8F0),
+            text = Color(0xFF0F172A), muted = Color(0xFF5B6779), accent = Color(0xFF2563EB), accentHex = "#2563EB",
+            rule = Color(0xFFE2E8F0), track = Color(0xFFCBD5E1),
+        ),
+        VelvetThemePreset(
+            id = "indigo_glow", name = "Expressive", badge = "Dark", isDark = true,
+            background = Color(0xFF0D0E1B), surface = Color(0xFF17192E), raised = Color(0xFF212440), pressed = Color(0xFF2B3052),
+            text = Color(0xFFEEF0FF), muted = Color(0xFFA0A5C8), accent = Color(0xFF818CF8), accentHex = "#818CF8",
+            rule = Color(0xFF262A48), track = Color(0xFF353A62),
+        ),
+        VelvetThemePreset(
+            id = "rose_velvet", name = "Recover Rose", badge = "Dark", isDark = true,
+            background = Color(0xFF160C11), surface = Color(0xFF24141C), raised = Color(0xFF331C27), pressed = Color(0xFF422432),
+            text = Color(0xFFFFEFF4), muted = Color(0xFFC4A0B0), accent = Color(0xFFFB7185), accentHex = "#FB7185",
+            rule = Color(0xFF38202C), track = Color(0xFF4B2B3B),
+        ),
+        VelvetThemePreset(
+            id = "emerald_mist", name = "Sustain", badge = "Dark", isDark = true,
+            background = Color(0xFF081410), surface = Color(0xFF10241D), raised = Color(0xFF18342A), pressed = Color(0xFF214538),
+            text = Color(0xFFECFDF5), muted = Color(0xFF8FB5A6), accent = Color(0xFF34D399), accentHex = "#34D399",
+            rule = Color(0xFF1D3B30), track = Color(0xFF285042),
+        ),
+    )
+
+    fun find(id: String?): VelvetThemePreset =
+        ALL.firstOrNull { it.id == id } ?: ALL.first()
+}
+
+private fun VelvetThemePreset.toVelvetColors(): VelvetColors = VelvetColors(
+    background = background,
+    surface = surface,
+    raised = raised,
+    pressed = pressed,
+    text = text,
+    muted = muted,
+    accentText = accent,
+    danger = if (isDark) Color(0xFFFF6B6B) else Color(0xFFDC2626),
+    swipeAdd = if (isDark) Color(0xFF22C55E) else Color(0xFF2E7D32),
+    rule = rule,
+    track = track,
+    glassBorder = if (isDark) Color(0x18FFFFFF) else Color(0x140F172A),
+)
+
+@Immutable
+private data class VelvetThemeConfig(
+    val themeId: String,
+    val reduceAnimations: Boolean,
 )
 
 @Composable
 fun VelvetTheme(content: @Composable () -> Unit) {
     val library = VelvetApp.library
+    val context = LocalContext.current
     val initialConfig = remember(library) {
-        library.data.value.let { VelvetThemeConfig(it.isDarkTheme, it.accentColor) }
+        library.data.value.let { VelvetThemeConfig(it.themeId, it.reduceAnimations) }
     }
     val config by remember(library) {
         library.data
-            .map { VelvetThemeConfig(it.isDarkTheme, it.accentColor) }
+            .map { VelvetThemeConfig(it.themeId, it.reduceAnimations) }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = initialConfig)
-    val isDark = config.isDark
-    val colors = remember(config.isDark, config.accentColor) {
-        val accent = VelvetAccents.colorFor(config.accentColor, config.isDark)
-        if (config.isDark) createM3ExpressiveDarkColors(accent) else createM3ExpressiveLightColors(accent)
+
+    VelvetMotion.reduced = config.reduceAnimations
+    val preset = remember(config.themeId) { VelvetThemes.find(config.themeId) }
+    val isDark = preset.isDark
+    val colors = remember(preset, context) {
+        if (preset.isDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val dyn = dynamicDarkColorScheme(context)
+            VelvetColors(
+                background = dyn.background,
+                surface = dyn.surfaceContainer,
+                raised = dyn.surfaceContainerHigh,
+                pressed = dyn.surfaceContainerHighest,
+                text = dyn.onBackground,
+                muted = dyn.onSurfaceVariant,
+                accentText = dyn.primary,
+                danger = dyn.error,
+                swipeAdd = Color(0xFF22C55E),
+                rule = dyn.outlineVariant,
+                track = dyn.outline,
+                glassBorder = Color(0x18FFFFFF),
+            )
+        } else {
+            preset.toVelvetColors()
+        }
     }
     val typography = remember { createTypography(FontFamily.Default, isMonospace = false) }
     val colorScheme = remember(colors, isDark) { colors.colorScheme(dark = isDark) }
 
     CompositionLocalProvider(
         LocalVelvetColors provides colors,
+        LocalReduceAnimations provides config.reduceAnimations,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

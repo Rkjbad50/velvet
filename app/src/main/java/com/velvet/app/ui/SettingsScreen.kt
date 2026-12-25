@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -240,55 +241,46 @@ fun SettingsScreen(onBack: () -> Unit) {
         SettingsHeading("Settings", onBack)
 
         SettingsGroup("Appearance & Theme", showTopDivider = false) {
-            ToggleRow(
-                title = "Dark theme",
-                subtitle = if (data.isDarkTheme) "Material 3 Expressive dark" else "Material 3 Expressive light",
-                checked = data.isDarkTheme,
-                icon = Icons.Default.Star,
-                onChange = library::setDarkTheme,
-            )
+            val activePreset = VelvetThemes.find(data.themeId)
 
-            // Accent Color row: displays only the currently selected color swatch and opens the Color Wheel page
-            val activeAccent = VelvetAccents.colorFor(data.accentColor, data.isDarkTheme)
-            val isDark = velvetColors.surface.luminance() < 0.5f
-            val swatchBorder = if (isDark) Color.White.copy(alpha = 0.7f) else velvetColors.text.copy(alpha = 0.35f)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { nav.open(Route.AccentColor) }
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(velvetColors.accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(AppIcons.Palette, null, tint = velvetColors.accentText, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.size(14.dp))
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text("Accent colour", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Buttons, highlights and glow",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = velvetColors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(activeAccent)
-                        .border(1.5.dp, swatchBorder, CircleShape),
-                )
-                Spacer(Modifier.width(8.dp))
-                SettingsChevron()
-            }
+            SettingsRow(
+                title = "Theme",
+                subtitle = "${activePreset.name} · ${activePreset.badge}",
+                icon = AppIcons.Palette,
+                onClick = { nav.open(Route.AccentColor) },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(activePreset.background)
+                                .border(
+                                    1.2.dp,
+                                    if (activePreset.isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.18f),
+                                    CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(activePreset.accent),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        SettingsChevron()
+                    }
+                },
+            )
+            ToggleRow(
+                title = "Reduce animations",
+                subtitle = "Disables heavy transitions, waves & motion for low-powered devices",
+                checked = data.reduceAnimations,
+                icon = Icons.Default.Refresh,
+                onChange = library::setReduceAnimations,
+            )
         }
 
         SettingsGroup("Playback & Audio") {
@@ -1120,3 +1112,169 @@ fun ChartRegionScreen(onBack: () -> Unit) {
     }
 }
 
+
+@Composable
+internal fun ThemePickerScreen(onBack: () -> Unit) {
+    val library = VelvetApp.library
+    val data by library.data.collectAsStateWithLifecycle()
+    val activePreset = VelvetThemes.find(data.themeId)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(velvetColors.background)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        SettingsHeading("Theme", onBack)
+        Spacer(Modifier.height(14.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Subtle active-theme preview banner
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = velvetColors.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, velvetColors.glassBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(activePreset.background)
+                            .border(
+                                1.5.dp,
+                                if (activePreset.isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.16f),
+                                CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(velvetColors.accent),
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = activePreset.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = velvetColors.text,
+                        )
+                        Text(
+                            text = "${activePreset.badge} · Active",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = velvetColors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            // Responsive grid: 2 columns on phones, 3 on small tablets, 4 on wide tablets / landscape
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val columns = when {
+                    maxWidth >= 900.dp -> 4
+                    maxWidth >= 600.dp -> 3
+                    else -> 2
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VelvetThemes.ALL.chunked(columns).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowItems.forEach { preset ->
+                                val selected = preset.id == activePreset.id
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) velvetColors.accent.copy(alpha = 0.14f) else velvetColors.surface,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        width = if (selected) 1.5.dp else 0.75.dp,
+                                        color = if (selected) velvetColors.accent else velvetColors.glassBorder,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { library.setThemeId(preset.id) },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(preset.background)
+                                                    .border(
+                                                        0.9.dp,
+                                                        if (preset.isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.16f),
+                                                        CircleShape,
+                                                    ),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(preset.surface)
+                                                    .border(
+                                                        0.9.dp,
+                                                        if (preset.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.12f),
+                                                        CircleShape,
+                                                    ),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(preset.accent),
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = preset.name,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                ),
+                                                color = velvetColors.text,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = preset.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) velvetColors.accentText else velvetColors.muted,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(columns - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

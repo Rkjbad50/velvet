@@ -1778,9 +1778,10 @@ private fun SpinningCdArtwork(
     isPlaying: Boolean = false,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val reduceAnimations = LocalReduceAnimations.current
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(isPlaying, lifecycleOwner) {
-        if (!isPlaying) return@LaunchedEffect
+    LaunchedEffect(isPlaying, lifecycleOwner, reduceAnimations) {
+        if (!isPlaying || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 rotation.animateTo(
@@ -1866,9 +1867,10 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
 
     // Breathing effect animation gated by lifecycle STARTED and drawn without per-frame Brush allocations
     val lifecycleOwner = LocalLifecycleOwner.current
-    val breathingFraction = remember { Animatable(0.25f) }
-    LaunchedEffect(isPlaying, lifecycleOwner) {
-        if (!isPlaying) return@LaunchedEffect
+    val reduceAnimations = LocalReduceAnimations.current
+    val breathingFraction = remember { Animatable(0.35f) }
+    LaunchedEffect(isPlaying, lifecycleOwner, reduceAnimations) {
+        if (!isPlaying || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 breathingFraction.animateTo(
