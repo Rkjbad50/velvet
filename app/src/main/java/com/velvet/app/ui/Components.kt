@@ -216,105 +216,189 @@ fun Artwork(
 data class CoverPreset(
     val id: Int,
     val name: String,
-    val gradient: Brush,
-    val icon: ImageVector,
-    val iconTint: Color = Color.White,
-)
+    val bgColors: List<Color>,
+    val accentA: Color,
+    val accentB: Color,
+    val style: Int,
+) {
+    val gradient: Brush get() = Brush.linearGradient(bgColors)
+}
 
 object PlaylistCoverPresets {
     val presets = listOf(
-        CoverPreset(
-            id = 0,
-            name = "Sunset Glow",
-            gradient = Brush.linearGradient(listOf(Color(0xFFFF512F), Color(0xFFDD2476), Color(0xFF4A00E0))),
-            icon = AppIcons.QueueMusic,
-        ),
-        CoverPreset(
-            id = 1,
-            name = "Cyberpunk Neon",
-            gradient = Brush.linearGradient(listOf(Color(0xFF00F2FE), Color(0xFF4FACFE), Color(0xFF7F00FF))),
-            icon = AppIcons.Sparkles,
-        ),
-        CoverPreset(
-            id = 2,
-            name = "Velvet Rose",
-            gradient = Brush.linearGradient(listOf(Color(0xFFED213A), Color(0xFF93291E))),
-            icon = Icons.Default.Favorite,
-        ),
-        CoverPreset(
-            id = 3,
-            name = "Deep Ocean",
-            gradient = Brush.linearGradient(listOf(Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364))),
-            icon = AppIcons.Radio,
-        ),
-        CoverPreset(
-            id = 4,
-            name = "Golden Hour",
-            gradient = Brush.linearGradient(listOf(Color(0xFFF7971E), Color(0xFFFFD200))),
-            icon = AppIcons.Sparkles,
-            iconTint = Color(0xFF2A1500),
-        ),
-        CoverPreset(
-            id = 5,
-            name = "Emerald Flow",
-            gradient = Brush.linearGradient(listOf(Color(0xFF11998E), Color(0xFF38EF7D))),
-            icon = AppIcons.PlaylistAdd,
-        ),
-        CoverPreset(
-            id = 6,
-            name = "Nordic Aurora",
-            gradient = Brush.linearGradient(listOf(Color(0xFF8E2DE2), Color(0xFF4A00E0), Color(0xFF00C9FF))),
-            icon = AppIcons.Sparkles,
-        ),
-        CoverPreset(
-            id = 7,
-            name = "AMOLED Prism",
-            gradient = Brush.linearGradient(listOf(Color(0xFF18181B), Color(0xFF27272A), Color(0xFF09090B))),
-            icon = AppIcons.Library,
-            iconTint = Color(0xFFA855F7),
-        ),
-        CoverPreset(
-            id = 8,
-            name = "Midnight Groove",
-            gradient = Brush.linearGradient(listOf(Color(0xFF1A2980), Color(0xFF26D0CE))),
-            icon = AppIcons.Repeat,
-        ),
-        CoverPreset(
-            id = 9,
-            name = "Pastel Dream",
-            gradient = Brush.linearGradient(listOf(Color(0xFFFF9A8B), Color(0xFFFF6A88), Color(0xFFFF99AC))),
-            icon = Icons.Default.Favorite,
-        ),
-        CoverPreset(
-            id = 10,
-            name = "Solar Flare",
-            gradient = Brush.linearGradient(listOf(Color(0xFFFF416C), Color(0xFFFF4B2B), Color(0xFFFF8008))),
-            icon = AppIcons.Sparkles,
-        ),
-        CoverPreset(
-            id = 11,
-            name = "Cosmic Indigo",
-            gradient = Brush.linearGradient(listOf(Color(0xFF3A1C71), Color(0xFFD76D77), Color(0xFFFFAF7B))),
-            icon = AppIcons.Radio,
-        ),
+        CoverPreset(0, "Sunset Vinyl", listOf(Color(0xFF1A0933), Color(0xFF8E24AA), Color(0xFFFF6D00)), Color(0xFFFFD180), Color(0xFFFF4081), 0),
+        CoverPreset(1, "Neon Pulse", listOf(Color(0xFF050A1F), Color(0xFF0E2A66), Color(0xFF00D4FF)), Color(0xFF00F5D4), Color(0xFFB5179E), 1),
+        CoverPreset(2, "Velvet Bloom", listOf(Color(0xFF2B0A1A), Color(0xFF9C1948), Color(0xFFFF758F)), Color(0xFFFFC2D4), Color(0xFFFF4D6D), 2),
+        CoverPreset(3, "Ocean Echo", listOf(Color(0xFF041C2C), Color(0xFF0B486B), Color(0xFF3B8686)), Color(0xFFA8E6CF), Color(0xFF56CCF2), 3),
+        CoverPreset(4, "Solar Eclipse", listOf(Color(0xFF0D0D12), Color(0xFF2D1B0E), Color(0xFF6B3212)), Color(0xFFFFB74D), Color(0xFFFF6E40), 4),
+        CoverPreset(5, "Aurora Drift", listOf(Color(0xFF091B26), Color(0xFF134E5E), Color(0xFF2C7744)), Color(0xFF71B280), Color(0xFF64FFDA), 5),
+        CoverPreset(6, "Bauhaus Pop", listOf(Color(0xFFF6F1E7), Color(0xFFEBE1CF)), Color(0xFFE63946), Color(0xFF1D3557), 6),
+        CoverPreset(7, "Obsidian Prism", listOf(Color(0xFF09090D), Color(0xFF181822), Color(0xFF272736)), Color(0xFFA78BFA), Color(0xFF38BDF8), 7),
+        CoverPreset(8, "Vapor Wave", listOf(Color(0xFF240046), Color(0xFF7B2CBF), Color(0xFFFF4D94)), Color(0xFF00F5D4), Color(0xFFFFC300), 8),
+        CoverPreset(9, "Matcha Calm", listOf(Color(0xFF1E3A2F), Color(0xFF3E6B52), Color(0xFF7CA982)), Color(0xFFE9F5DB), Color(0xFFC2DFB3), 9),
+        CoverPreset(10, "Crimson Horizon", listOf(Color(0xFF14050A), Color(0xFF590D22), Color(0xFFC9184A)), Color(0xFFFF8FA3), Color(0xFFFFCCD5), 10),
+        CoverPreset(11, "Indigo Cosmos", listOf(Color(0xFF0B0E2E), Color(0xFF1E2260), Color(0xFF4A3F9E)), Color(0xFFA5B4FC), Color(0xFFF9A8D4), 11),
+        CoverPreset(12, "Peach Studio", listOf(Color(0xFFFDE8DC), Color(0xFFF9C5B1), Color(0xFFF09D85)), Color(0xFFD95D39), Color(0xFF5E3023), 12),
+        CoverPreset(13, "Soundscape Bars", listOf(Color(0xFF0D1117), Color(0xFF161B22), Color(0xFF1F2937)), Color(0xFF22C55E), Color(0xFF86EFAC), 13),
+        CoverPreset(14, "Topographic Ink", listOf(Color(0xFF111827), Color(0xFF1E293B), Color(0xFF334155)), Color(0xFF38BDF8), Color(0xFF818CF8), 14),
+        CoverPreset(15, "Glass Orbs", listOf(Color(0xFF311B92), Color(0xFF512DA8), Color(0xFF8E24AA)), Color(0xFF80DEEA), Color(0xFFF48FB1), 15),
+        CoverPreset(16, "Golden Terrace", listOf(Color(0xFF2C1E12), Color(0xFF6B4226), Color(0xFFC58940)), Color(0xFFFFE0B2), Color(0xFFFFB74D), 16),
+        CoverPreset(17, "Arctic Glass", listOf(Color(0xFFE8F1F8), Color(0xFFCFE0EE), Color(0xFFAECBE2)), Color(0xFF2563EB), Color(0xFF0EA5E9), 17),
     )
 
     @Composable
     fun RenderPreset(presetId: Int, size: Dp, corner: Dp) {
-        val preset = presets.getOrNull(presetId) ?: presets[0]
-        Box(
+        val preset = presets.firstOrNull { it.id == presetId } ?: presets[0]
+        androidx.compose.foundation.Canvas(
             modifier = Modifier
                 .size(size)
-                .clip(RoundedCornerShape(corner))
-                .background(preset.gradient),
-            contentAlignment = Alignment.Center,
+                .clip(RoundedCornerShape(corner)),
         ) {
-            Icon(
-                preset.icon,
-                contentDescription = preset.name,
-                tint = preset.iconTint,
-                modifier = Modifier.fillMaxSize(0.42f),
-            )
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val minDim = minOf(w, h)
+            drawRect(brush = Brush.linearGradient(preset.bgColors))
+            when (preset.style % 9) {
+                0 -> {
+                    // Vinyl disc + glowing warm horizon
+                    drawCircle(
+                        brush = Brush.radialGradient(listOf(preset.accentA.copy(0.45f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.22f), radius = minDim * 0.72f),
+                        radius = minDim * 0.72f,
+                        center = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.22f),
+                    )
+                    drawCircle(Color(0xCC0D0D12), radius = minDim * 0.38f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+                    listOf(0.32f, 0.26f, 0.20f).forEach { r ->
+                        drawCircle(Color.White.copy(alpha = 0.16f), radius = minDim * r, center = androidx.compose.ui.geometry.Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * 0.009f))
+                    }
+                    drawCircle(preset.accentB, radius = minDim * 0.125f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+                    drawCircle(Color(0xFF0D0D12), radius = minDim * 0.035f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+                }
+                1 -> {
+                    // Glowing mesh orbs + equalizer wave bars
+                    drawCircle(brush = Brush.radialGradient(listOf(preset.accentA.copy(0.55f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.25f), radius = minDim * 0.55f), radius = minDim * 0.55f, center = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.25f))
+                    drawCircle(brush = Brush.radialGradient(listOf(preset.accentB.copy(0.55f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(w * 0.82f, h * 0.75f), radius = minDim * 0.58f), radius = minDim * 0.58f, center = androidx.compose.ui.geometry.Offset(w * 0.82f, h * 0.75f))
+                    val barHeights = listOf(0.22f, 0.42f, 0.30f, 0.58f, 0.48f, 0.34f, 0.20f)
+                    val barW = w * 0.055f
+                    val gap = w * 0.042f
+                    val startX = cx - (barHeights.size * barW + (barHeights.size - 1) * gap) * 0.5f
+                    barHeights.forEachIndexed { idx, frac ->
+                        val bh = h * frac
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.88f),
+                            topLeft = androidx.compose.ui.geometry.Offset(startX + idx * (barW + gap), cy - bh * 0.5f),
+                            size = androidx.compose.ui.geometry.Size(barW, bh),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 0.5f, barW * 0.5f),
+                        )
+                    }
+                }
+                2 -> {
+                    // Concentric sonic ripples
+                    listOf(0.46f, 0.35f, 0.25f, 0.15f).forEachIndexed { idx, r ->
+                        drawCircle(
+                            color = (if (idx % 2 == 0) preset.accentA else Color.White).copy(alpha = 0.24f + idx * 0.12f),
+                            radius = minDim * r,
+                            center = androidx.compose.ui.geometry.Offset(cx, cy),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * (0.022f - idx * 0.003f)),
+                        )
+                    }
+                    drawCircle(Color.White.copy(alpha = 0.92f), radius = minDim * 0.085f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+                }
+                3 -> {
+                    // Layered topographic wave arcs
+                    listOf(0.55f, 0.65f, 0.76f, 0.86f).forEachIndexed { idx, yBase ->
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(0f, h)
+                            lineTo(0f, h * yBase)
+                            cubicTo(
+                                w * 0.3f, h * (yBase - 0.14f + idx * 0.02f),
+                                w * 0.7f, h * (yBase + 0.12f - idx * 0.02f),
+                                w, h * (yBase - 0.04f),
+                            )
+                            lineTo(w, h)
+                            close()
+                        }
+                        drawPath(path, color = (if (idx % 2 == 0) preset.accentA else preset.accentB).copy(alpha = 0.22f + idx * 0.14f))
+                    }
+                    drawCircle(preset.accentA.copy(alpha = 0.85f), radius = minDim * 0.12f, center = androidx.compose.ui.geometry.Offset(w * 0.72f, h * 0.28f))
+                }
+                4 -> {
+                    // Retro solar eclipse / horizon stripes
+                    drawCircle(
+                        brush = Brush.verticalGradient(listOf(preset.accentA, preset.accentB)),
+                        radius = minDim * 0.30f,
+                        center = androidx.compose.ui.geometry.Offset(cx, cy * 0.96f),
+                    )
+                    listOf(0.52f, 0.60f, 0.68f, 0.75f).forEachIndexed { idx, y ->
+                        drawRect(
+                            color = preset.bgColors.first().copy(alpha = 0.92f),
+                            topLeft = androidx.compose.ui.geometry.Offset(0f, h * y),
+                            size = androidx.compose.ui.geometry.Size(w, h * (0.018f + idx * 0.008f)),
+                        )
+                    }
+                }
+                5 -> {
+                    // Aurora diagonal luminous ribbons
+                    listOf(-0.2f to 0.35f, 0.0f to 0.55f, 0.2f to 0.75f).forEachIndexed { idx, (dx, dy) ->
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(listOf(Color.Transparent, (if (idx % 2 == 0) preset.accentA else preset.accentB).copy(0.55f), Color.Transparent)),
+                            topLeft = androidx.compose.ui.geometry.Offset(w * dx, h * (dy - 0.12f)),
+                            size = androidx.compose.ui.geometry.Size(w * 1.4f, h * 0.22f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * 0.11f, h * 0.11f),
+                        )
+                    }
+                    drawCircle(Color.White.copy(0.18f), radius = minDim * 0.26f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+                }
+                6 -> {
+                    // Editorial Bauhaus geometric composition
+                    drawCircle(preset.accentA, radius = minDim * 0.27f, center = androidx.compose.ui.geometry.Offset(w * 0.32f, h * 0.34f))
+                    drawRoundRect(
+                        color = preset.accentB,
+                        topLeft = androidx.compose.ui.geometry.Offset(w * 0.44f, h * 0.44f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.42f, h * 0.42f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(minDim * 0.06f, minDim * 0.06f),
+                    )
+                    drawCircle(Color.White.copy(0.9f), radius = minDim * 0.11f, center = androidx.compose.ui.geometry.Offset(w * 0.65f, h * 0.65f))
+                    drawRect(
+                        color = preset.accentA.copy(0.35f),
+                        topLeft = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.68f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.24f, h * 0.18f),
+                    )
+                }
+                7 -> {
+                    // Floating translucent glass prism facets
+                    val tri1 = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(cx, h * 0.14f)
+                        lineTo(w * 0.84f, h * 0.78f)
+                        lineTo(w * 0.16f, h * 0.78f)
+                        close()
+                    }
+                    drawPath(tri1, brush = Brush.linearGradient(listOf(preset.accentA.copy(0.65f), preset.accentB.copy(0.45f))))
+                    drawPath(tri1, color = Color.White.copy(0.55f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * 0.015f))
+                    val tri2 = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(cx, h * 0.32f)
+                        lineTo(w * 0.68f, h * 0.68f)
+                        lineTo(w * 0.32f, h * 0.68f)
+                        close()
+                    }
+                    drawPath(tri2, color = Color.White.copy(0.22f))
+                }
+                else -> {
+                    // Ambient glowing constellation spheres
+                    drawCircle(brush = Brush.radialGradient(listOf(preset.accentA.copy(0.65f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(w * 0.30f, h * 0.35f), radius = minDim * 0.48f), radius = minDim * 0.48f, center = androidx.compose.ui.geometry.Offset(w * 0.30f, h * 0.35f))
+                    drawCircle(brush = Brush.radialGradient(listOf(preset.accentB.copy(0.60f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(w * 0.72f, h * 0.68f), radius = minDim * 0.46f), radius = minDim * 0.46f, center = androidx.compose.ui.geometry.Offset(w * 0.72f, h * 0.68f))
+                    listOf(
+                        Triple(0.22f, 0.24f, 0.025f),
+                        Triple(0.76f, 0.28f, 0.018f),
+                        Triple(0.52f, 0.48f, 0.032f),
+                        Triple(0.28f, 0.74f, 0.020f),
+                        Triple(0.80f, 0.70f, 0.026f),
+                    ).forEach { (sx, sy, sr) ->
+                        drawCircle(Color.White.copy(alpha = 0.85f), radius = minDim * sr, center = androidx.compose.ui.geometry.Offset(w * sx, h * sy))
+                    }
+                }
+            }
         }
     }
 }

@@ -90,7 +90,7 @@ internal fun ConsoleKey(
     }
 }
 
-/** The visual track for the console sliders and the playlist import meter. */
+/** Sleek continuous capsule meter unified with the active theme accent (used by EQ, ULT Bass & import). */
 @Composable
 internal fun ConsoleMeter(
     progress: Float,
@@ -98,22 +98,37 @@ internal fun ConsoleMeter(
     origin: Float = 0f,
     enabled: Boolean = true,
 ) {
-    val active = if (enabled) VelvetAmber else velvetColors.track
-    val idle = velvetColors.track.copy(alpha = 0.32f)
-    Canvas(modifier.height(8.dp)) {
-        val count = 18
-        val gap = minOf(3.dp.toPx(), size.width / (count * 2))
-        val width = (size.width - gap * (count - 1)) / count
-        val start = (origin.coerceIn(0f, 1f) * count).roundToInt()
-        val end = (progress.coerceIn(0f, 1f) * count).roundToInt()
-        val lit = minOf(start, end) until maxOf(start, end)
-        repeat(count) { index ->
-            val slot = if (layoutDirection == LayoutDirection.Rtl) count - index - 1 else index
+    val active = if (enabled) velvetColors.accent else velvetColors.track
+    val idle = velvetColors.track.copy(alpha = 0.28f)
+    Canvas(modifier.height(6.dp)) {
+        val radius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+        drawRoundRect(
+            color = idle,
+            topLeft = Offset.Zero,
+            size = Size(size.width, size.height),
+            cornerRadius = radius,
+        )
+        val o = origin.coerceIn(0f, 1f)
+        val p = progress.coerceIn(0f, 1f)
+        val startFrac = minOf(o, p)
+        val endFrac = maxOf(o, p)
+        val fillWidth = (endFrac - startFrac) * size.width
+        if (fillWidth > 0.5f) {
+            val left = if (layoutDirection == LayoutDirection.Rtl) size.width - endFrac * size.width else startFrac * size.width
             drawRoundRect(
-                color = if (index in lit) active else idle,
-                topLeft = Offset(slot * (width + gap), 0f),
-                size = Size(width, size.height),
-                cornerRadius = CornerRadius(1.dp.toPx()),
+                color = active,
+                topLeft = Offset(left, 0f),
+                size = Size(fillWidth, size.height),
+                cornerRadius = radius,
+            )
+        }
+        if (o in 0.02f..0.98f) {
+            val markerX = if (layoutDirection == LayoutDirection.Rtl) size.width - o * size.width else o * size.width
+            drawRoundRect(
+                color = active.copy(alpha = 0.55f),
+                topLeft = Offset((markerX - 1.dp.toPx()).coerceAtLeast(0f), -1.dp.toPx()),
+                size = Size(2.dp.toPx(), size.height + 2.dp.toPx()),
+                cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
             )
         }
     }

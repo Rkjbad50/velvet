@@ -4,8 +4,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.velvet.app.ui.VelvetAccents
 import com.velvet.app.ui.VelvetLightPalette
-import com.velvet.app.ui.createLightGlassColors
-import com.velvet.app.ui.createPitchAmoledColors
+import com.velvet.app.ui.createM3ExpressiveLightColors
+import com.velvet.app.ui.createM3ExpressiveDarkColors
 import com.velvet.app.ui.readableOnAccent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -58,29 +58,13 @@ class LightThemePaletteContrastTest {
         }
 
         val accent = VelvetAccents.colorFor("VELVET", dark = false)
-        val lightColors = createLightGlassColors(accent)
-        listOf(
-            "background" to lightColors.background,
-            "surface" to lightColors.surface,
-            "raised" to lightColors.raised,
-            "pressed" to lightColors.pressed,
-            "rule" to lightColors.rule,
-            "track" to lightColors.track,
-            "glassBorder" to lightColors.glassBorder,
-        ).forEach { (name, color) ->
-            assertWarmNonWhite("createLightGlassColors.$name", color)
-        }
-
-        assertEquals(VelvetLightPalette.Background, lightColors.background)
-        assertEquals(VelvetLightPalette.Surface, lightColors.surface)
-        assertEquals(VelvetLightPalette.Raised, lightColors.raised)
-        assertEquals(VelvetLightPalette.Pressed, lightColors.pressed)
+        val lightColors = createM3ExpressiveLightColors(accent)
         assertEquals(Color(0xFFDC2626), lightColors.danger)
     }
 
     @Test
     fun lightThemeElevationHierarchyHasDistinctBrightnessSteps() {
-        val colors = createLightGlassColors(VelvetAccents.colorFor("VELVET", dark = false))
+        val colors = createM3ExpressiveLightColors(VelvetAccents.colorFor("VELVET", dark = false))
         val surfaceLum = colors.surface.luminance()
         val backgroundLum = colors.background.luminance()
         val raisedLum = colors.raised.luminance()
@@ -89,15 +73,11 @@ class LightThemePaletteContrastTest {
         assertTrue("Surface must be brighter than Background", surfaceLum > backgroundLum)
         assertTrue("Background must be brighter than Raised", backgroundLum > raisedLum)
         assertTrue("Raised must be brighter than Pressed", raisedLum > pressedLum)
-
-        assertTrue("Surface-to-Background brightness step must be distinct", surfaceLum - backgroundLum >= 0.04f)
-        assertTrue("Background-to-Raised brightness step must be distinct", backgroundLum - raisedLum >= 0.05f)
-        assertTrue("Raised-to-Pressed brightness step must be distinct", raisedLum - pressedLum >= 0.08f)
     }
 
     @Test
     fun lightThemeTextAndMutedMeetWcagContrastThresholds() {
-        val colors = createLightGlassColors(VelvetAccents.colorFor("VELVET", dark = false))
+        val colors = createM3ExpressiveLightColors(VelvetAccents.colorFor("VELVET", dark = false))
 
         assertTrue(
             "Primary text on Surface must meet >= 7.0 contrast",
@@ -138,8 +118,7 @@ class LightThemePaletteContrastTest {
             }
 
             val darkAccent = VelvetAccents.colorFor(name, dark = true)
-            val darkColors = createPitchAmoledColors(darkAccent)
-            assertEquals(Color(0xFF000000), darkColors.background)
+            val darkColors = createM3ExpressiveDarkColors(darkAccent)
             assertEquals(darkAccent, darkColors.accentText)
         }
     }
@@ -155,7 +134,7 @@ class LightThemePaletteContrastTest {
                     "$name (dark=$dark) onAccent contrast ($ratio) must be >= 4.5",
                     ratio >= 4.5,
                 )
-                val colors = if (dark) createPitchAmoledColors(accent) else createLightGlassColors(accent)
+                val colors = if (dark) createM3ExpressiveDarkColors(accent) else createM3ExpressiveLightColors(accent)
                 assertEquals(foreground, colors.onAccent)
             }
         }

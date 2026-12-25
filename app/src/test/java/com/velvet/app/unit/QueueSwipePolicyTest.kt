@@ -3,8 +3,8 @@ package com.velvet.app.unit
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.velvet.app.ui.QueueSwipePolicy
-import com.velvet.app.ui.createLightGlassColors
-import com.velvet.app.ui.createPitchAmoledColors
+import com.velvet.app.ui.createM3ExpressiveLightColors
+import com.velvet.app.ui.createM3ExpressiveDarkColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -88,11 +88,11 @@ class QueueSwipePolicyTest {
 
     @Test
     fun swipeAddIsAThemeTokenWithDarkAndLightVariants() {
-        val light = createLightGlassColors(Color(0xFF9333EA))
-        val dark = createPitchAmoledColors(Color(0xFF9333EA))
+        val light = createM3ExpressiveLightColors(Color(0xFF9333EA))
+        val dark = createM3ExpressiveDarkColors(Color(0xFF9333EA))
 
         assertEquals(Color(0xFF2E7D32), light.swipeAdd)
-        assertEquals(Color(0xFF1DB954), dark.swipeAdd)
+        assertEquals(Color(0xFF22C55E), dark.swipeAdd)
         assertNotEquals(light.swipeAdd, dark.swipeAdd)
         assertTrue("white icon must contrast with light swipe green", light.swipeAdd.luminance() < 0.5f)
         assertTrue("white icon must contrast with dark swipe green", dark.swipeAdd.luminance() < 0.5f)

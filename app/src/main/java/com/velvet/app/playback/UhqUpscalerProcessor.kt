@@ -41,7 +41,16 @@ class UhqUpscalerProcessor : BaseAudioProcessor() {
     }
 
     @Volatile
+    private var pendingStateReset = false
+
+    @Volatile
     var mode: Mode = Mode.OFF
+        set(value) {
+            if (field != value) {
+                field = value
+                pendingStateReset = true
+            }
+        }
 
     @Volatile
     var sourceBitrateKbps: Int = 160
@@ -114,6 +123,10 @@ class UhqUpscalerProcessor : BaseAudioProcessor() {
         if (remaining == 0) return
 
         val activeMode = mode
+        if (pendingStateReset) {
+            pendingStateReset = false
+            onFlush()
+        }
         val out = replaceOutputBuffer(remaining)
 
         if (activeMode == Mode.OFF) {

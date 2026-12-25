@@ -64,16 +64,28 @@ object AudioFx {
     private fun instantiateEffectsLocked(sessionId: Int) {
         if (sessionId <= 0) return
         eq = runCatching { Equalizer(1, sessionId) }.getOrElse {
-            runCatching { Equalizer(0, sessionId) }.getOrNull()
+            runCatching { Equalizer(0, sessionId) }.onFailure { e ->
+                Log.w(TAG, "Equalizer init failed for session $sessionId", e)
+            }.getOrNull()
         }
         bass = runCatching { BassBoost(1, sessionId) }.getOrElse {
-            runCatching { BassBoost(0, sessionId) }.getOrNull()
+            runCatching { BassBoost(0, sessionId) }.onFailure { e ->
+                Log.w(TAG, "BassBoost init failed for session $sessionId", e)
+            }.getOrNull()
         }
         virtualizer = runCatching { Virtualizer(1, sessionId) }.getOrElse {
-            runCatching { Virtualizer(0, sessionId) }.getOrNull()
+            runCatching { Virtualizer(0, sessionId) }.onFailure { e ->
+                Log.w(TAG, "Virtualizer init failed for session $sessionId", e)
+            }.getOrNull()
         }
-        loudness = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+        loudness = runCatching { LoudnessEnhancer(sessionId) }.onFailure { e ->
+            Log.w(TAG, "LoudnessEnhancer init failed for session $sessionId", e)
+        }.getOrNull()
         _bands.value = eq?.let(::extractBandInfo)
+        Log.i(
+            TAG,
+            "Attached session=$sessionId eq=${eq != null}(${_bands.value?.centersHz?.size ?: 0}b) bass=${bass != null} virt=${virtualizer != null} loud=${loudness != null}",
+        )
     }
 
     private fun releaseEffectsOnly() {
@@ -151,8 +163,19 @@ object AudioFx {
             releaseEffectsOnly()
             return
         }
-        // Only attempt instantiation once per audio session so unsupported devices don't leak handles
-        if (attachedSessionId > 0 && effectsAttemptedForSessionId != attachedSessionId) {
+        // Only attempt instantiation once per audio session so unsupported devices don't leak handles.
+        // Also recover automatically if an active handle died or lost AudioFlinger control.
+        val handleLost = attachedSessionId > 0 && (
+            eq?.let { runCatching { !it.hasControl() }.getOrDefault(true) } == true ||
+                bass?.let { runCatching { !it.hasControl() }.getOrDefault(true) } == true ||
+                virtualizer?.let { runCatching { !it.hasControl() }.getOrDefault(true) } == true ||
+                loudness?.let { runCatching { !it.hasControl() }.getOrDefault(true) } == true
+            )
+        if (attachedSessionId > 0 && (effectsAttemptedForSessionId != attachedSessionId || handleLost)) {
+            if (handleLost) {
+                Log.w(TAG, "AudioEffect control lost on session=$attachedSessionId; re-instantiating")
+                releaseEffectsOnly()
+            }
             effectsAttemptedForSessionId = attachedSessionId
             instantiateEffectsLocked(attachedSessionId)
         }
@@ -208,13 +231,17 @@ object AudioFx {
         }
 
         // Phase 2: Write all target parameters while active effects are enabled.
-        val eqMismatched = writeParameters(profile, info, enableBass, enableVirt, enableLoud)
+        val bandMismatch = writeParameters(profile, info, enableBass, enableVirt, enableLoud)
 
         // Phase 3: Re-assert parameters if any effect transitioned disabled -> enabled on this call
         // or if the HAL clamped/dropped any band on initial EffectBundle enable.
-        if (profile.active && (newlyEnabled || eqMismatched)) {
+        if (profile.active && (newlyEnabled || bandMismatch)) {
             writeParameters(profile, info, enableBass, enableVirt, enableLoud)
         }
+        Log.d(
+            TAG,
+            "apply ultra=${settings.ultra} eq=${settings.enabled} bass=${profile.bassStrength} virt=${profile.virtualizerStrength} loud=${profile.loudnessGainMb}mB bands=${profile.bandLevels}",
+        )
 
         // Phase 4: Cleanly disable inactive effects after writing neutral values.
         if (!profile.active) {
@@ -258,7 +285,7 @@ object AudioFx {
                     }
                 }
             }
-        }
+        }.onFailure { Log.w(TAG, "Equalizer write failed", it) }
         runCatching {
             bass?.let { b ->
                 val target = if (enableBass) profile.bassStrength.coerceIn(0, 1000).toShort() else 0.toShort()
@@ -270,7 +297,7 @@ object AudioFx {
                     }
                 }
             }
-        }
+        }.onFailure { Log.w(TAG, "BassBoost write failed", it) }
         runCatching {
             virtualizer?.let { v ->
                 val target = if (enableVirt) profile.virtualizerStrength.coerceIn(0, 1000).toShort() else 0.toShort()
@@ -282,14 +309,14 @@ object AudioFx {
                     }
                 }
             }
-        }
+        }.onFailure { Log.w(TAG, "Virtualizer write failed", it) }
         runCatching {
             loudness?.let { l ->
                 val target = if (enableLoud) profile.loudnessGainMb.coerceIn(0, 2000) else 0
                 if (enableLoud && !l.enabled) l.enabled = true
                 l.setTargetGain(target)
             }
-        }
+        }.onFailure { Log.w(TAG, "LoudnessEnhancer write failed", it) }
         return bandMismatch
     }
 

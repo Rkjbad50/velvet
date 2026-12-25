@@ -1535,23 +1535,33 @@ private fun ModernControlDock(accent: Color) {
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val isSmart = shuffleMode == ShuffleMode.SMART
                 Icon(
-                    AppIcons.Shuffle,
+                    if (isSmart) AppIcons.SmartShuffle else AppIcons.Shuffle,
                     contentDescription = when (shuffleMode) {
                         ShuffleMode.OFF -> "Shuffle off"
                         ShuffleMode.STANDARD -> "Shuffle on"
                         ShuffleMode.SMART -> "Smart Shuffle on"
                     },
                     tint = if (shuffleMode == ShuffleMode.OFF) velvetColors.muted else accent,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(if (isSmart) 24.dp else 22.dp),
                 )
                 if (shuffleMode != ShuffleMode.OFF) {
                     Spacer(Modifier.height(3.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp)
-                            .background(accent, CircleShape),
-                    )
+                    if (isSmart) {
+                        Box(
+                            modifier = Modifier
+                                .width(14.dp)
+                                .height(3.dp)
+                                .background(accent, CircleShape),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(4.dp)
+                                .background(accent, CircleShape),
+                        )
+                    }
                 }
             }
         }

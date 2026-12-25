@@ -63,17 +63,27 @@ import com.velvet.app.playback.AudioFx
 import kotlin.math.roundToInt
 
 private val ISO_10_BAND_LABELS = listOf("31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
+private val ISO_10_BAND_HZ = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
 
-/** Interpolates 10 visual ISO bands down (or up) to the device's native hardware Equalizer band count. */
-private fun mapTenBandsToHardware(tenBandsMb: List<Int>, hwCount: Int): List<Int> {
-    if (hwCount <= 0) return emptyList()
-    if (tenBandsMb.size == hwCount) return tenBandsMb
-    return List(hwCount) { i ->
-        val pos = if (hwCount == 1) 0f else (i.toFloat() / (hwCount - 1)) * (tenBandsMb.size - 1)
-        val lo = pos.toInt().coerceIn(0, tenBandsMb.lastIndex)
-        val hi = (lo + 1).coerceIn(0, tenBandsMb.lastIndex)
-        val frac = pos - lo
-        (tenBandsMb[lo] * (1f - frac) + tenBandsMb[hi] * frac).roundToInt()
+/** Log-frequency interpolation from 10 visual ISO bands to the device's real hardware Equalizer frequencies. */
+private fun mapTenBandsToHardware(tenBandsMb: List<Int>, hwCentersHz: List<Int>): List<Int> {
+    if (hwCentersHz.isEmpty() || tenBandsMb.isEmpty()) return emptyList()
+    if (tenBandsMb.size == hwCentersHz.size) return tenBandsMb
+    val logIso = ISO_10_BAND_HZ.map { kotlin.math.ln(it.toDouble()) }
+    return hwCentersHz.map { hz ->
+        val x = kotlin.math.ln(hz.coerceAtLeast(20).toDouble())
+        when {
+            x <= logIso.first() -> tenBandsMb.first()
+            x >= logIso.last() -> tenBandsMb.last()
+            else -> {
+                var hi = 1
+                while (hi < logIso.lastIndex && logIso[hi] < x) hi++
+                val lo = hi - 1
+                val span = (logIso[hi] - logIso[lo]).coerceAtLeast(1e-6)
+                val frac = ((x - logIso[lo]) / span).coerceIn(0.0, 1.0)
+                (tenBandsMb.getOrElse(lo) { 0 } * (1.0 - frac) + tenBandsMb.getOrElse(hi) { 0 } * frac).roundToInt()
+            }
+        }
     }
 }
 
@@ -98,12 +108,21 @@ fun EqualizerScreen(onBack: () -> Unit) {
     val eq = data.eq
     val accent = velvetColors.accent
 
-    val visualBands = remember(eq.preset, eq.bandsTen, eq.bands, bands?.centersHz?.size) {
+    val visualBands = remember(bands?.centersHz?.size) {
         mutableStateListOf<Int>().apply {
             addAll(
                 if (eq.bandsTen.size == 10) eq.bandsTen
                 else mapHardwareToTenBands(eq.bands),
             )
+        }
+    }
+    var isDraggingFader by remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(eq.preset, eq.bandsTen, isDraggingFader) {
+        if (isDraggingFader) return@LaunchedEffect
+        val target = if (eq.bandsTen.size == 10) eq.bandsTen else mapHardwareToTenBands(eq.bands)
+        if (visualBands.toList() != target) {
+            visualBands.clear()
+            visualBands.addAll(target)
         }
     }
     var lastEqCommitMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -285,7 +304,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
 
             val minMb = info?.minMb ?: -1500
             val maxMb = info?.maxMb ?: 1500
-            val hwCount = info?.centersHz?.size ?: 5
+            val hwCenters = info?.centersHz ?: listOf(60, 230, 910, 3600, 14000)
             val fadersEnabled = manualEnabled && eq.enabled && info != null
 
             // Vertical 10-band ISO faders
@@ -308,18 +327,20 @@ fun EqualizerScreen(onBack: () -> Unit) {
                         accent = accent,
                         modifier = Modifier.weight(1f),
                         onChange = { nextMb ->
+                            isDraggingFader = true
                             if (idx < visualBands.size) visualBands[idx] = nextMb
                             val now = android.os.SystemClock.uptimeMillis()
                             if (now - lastEqCommitMs >= 100L) {
                                 lastEqCommitMs = now
                                 val snapshotTen = visualBands.toList()
-                                val hwLevels = mapTenBandsToHardware(snapshotTen, hwCount)
+                                val hwLevels = mapTenBandsToHardware(snapshotTen, hwCenters)
                                 library.updateEq { it.copy(preset = "Custom", bands = hwLevels, bandsTen = snapshotTen) }
                             }
                         },
                         onChangeFinished = {
+                            isDraggingFader = false
                             val snapshotTen = visualBands.toList()
-                            val hwLevels = mapTenBandsToHardware(snapshotTen, hwCount)
+                            val hwLevels = mapTenBandsToHardware(snapshotTen, hwCenters)
                             lastEqCommitMs = android.os.SystemClock.uptimeMillis()
                             library.updateEq { it.copy(preset = "Custom", bands = hwLevels, bandsTen = snapshotTen) }
                         },
@@ -373,9 +394,10 @@ private fun VerticalEqFader(
 ) {
     val span = (maxMb - minMb).coerceAtLeast(1).toFloat()
     val targetFrac = ((valueMb - minMb) / span).coerceIn(0f, 1f)
+    val reduceAnimations = LocalReduceAnimations.current
     val smoothFrac by animateFloatAsState(
         targetValue = targetFrac,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 340f),
+        animationSpec = if (reduceAnimations) snap() else spring(dampingRatio = 0.72f, stiffness = 340f),
         label = "eqFader_$label",
     )
     var trackHeightPx by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }

@@ -374,6 +374,42 @@ object VelvetThemes {
             text = Color(0xFFECFDF5), muted = Color(0xFF8FB5A6), accent = Color(0xFF34D399), accentHex = "#34D399",
             rule = Color(0xFF1D3B30), track = Color(0xFF285042),
         ),
+        VelvetThemePreset(
+            id = "catppuccin_mocha", name = "Mocha Pastel", badge = "Dark", isDark = true,
+            background = Color(0xFF181825), surface = Color(0xFF1E1E2E), raised = Color(0xFF2A2B3D), pressed = Color(0xFF36384F),
+            text = Color(0xFFCDD6F4), muted = Color(0xFFA6ADC8), accent = Color(0xFFCBA6F7), accentHex = "#CBA6F7",
+            rule = Color(0xFF313244), track = Color(0xFF45475A),
+        ),
+        VelvetThemePreset(
+            id = "obsidian_copper", name = "Obsidian Copper", badge = "Dark", isDark = true,
+            background = Color(0xFF0F0E0D), surface = Color(0xFF191715), raised = Color(0xFF24211E), pressed = Color(0xFF302C27),
+            text = Color(0xFFF6F1EB), muted = Color(0xFFB5A99B), accent = Color(0xFFE09F63), accentHex = "#E09F63",
+            rule = Color(0xFF2C2722), track = Color(0xFF3D362F),
+        ),
+        VelvetThemePreset(
+            id = "nordic_slate", name = "Nordic Slate", badge = "Dark", isDark = true,
+            background = Color(0xFF141920), surface = Color(0xFF1C232C), raised = Color(0xFF252E3A), pressed = Color(0xFF2F3A49),
+            text = Color(0xFFE6EDF5), muted = Color(0xFF96A6B8), accent = Color(0xFF64B5F6), accentHex = "#64B5F6",
+            rule = Color(0xFF27313E), track = Color(0xFF364354),
+        ),
+        VelvetThemePreset(
+            id = "matcha_cream", name = "Matcha Cream", badge = "Light", isDark = false,
+            background = Color(0xFFF3F6F1), surface = Color(0xFFFAFCF9), raised = Color(0xFFE6ECE3), pressed = Color(0xFFD9E2D5),
+            text = Color(0xFF1A241C), muted = Color(0xFF566659), accent = Color(0xFF3F7A52), accentHex = "#3F7A52",
+            rule = Color(0xFFD7E0D3), track = Color(0xFFBCC9B7),
+        ),
+        VelvetThemePreset(
+            id = "peach_sorbet", name = "Peach Sorbet", badge = "Light", isDark = false,
+            background = Color(0xFFFDF4EE), surface = Color(0xFFFFFAF7), raised = Color(0xFFF5E5DA), pressed = Color(0xFFECD5C5),
+            text = Color(0xFF2B1C16), muted = Color(0xFF7A5F54), accent = Color(0xFFD95D39), accentHex = "#D95D39",
+            rule = Color(0xFFEBDDD3), track = Color(0xFFD8C2B3),
+        ),
+        VelvetThemePreset(
+            id = "lavender_mist", name = "Lavender Mist", badge = "Light", isDark = false,
+            background = Color(0xFFF4F2FA), surface = Color(0xFFFBF9FF), raised = Color(0xFFEAE6F5), pressed = Color(0xFFDCD6EE),
+            text = Color(0xFF1E1A2E), muted = Color(0xFF635C7A), accent = Color(0xFF6D4AFF), accentHex = "#6D4AFF",
+            rule = Color(0xFFDFDAF0), track = Color(0xFFC8C0E0),
+        ),
     )
 
     fun find(id: String?): VelvetThemePreset =
@@ -462,6 +498,13 @@ object AppIcons {
     val Shuffle = icon(
         "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 " +
             "17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z",
+    )
+    // Distinct Smart Shuffle icon: clean shuffle arrows + crisp 4-point sparkle star badge
+    val SmartShuffle = icon(
+        "M10.2 9.4L5.2 4.4 3.8 5.8l5 5 1.4-1.4z" +
+            "M14.2 13.6l-1.4 1.4 2.9 2.9L13.8 20H19v-5.2l-1.9 1.9-2.9-3.1z" +
+            "M3.8 18.2l1.4 1.4 10.6-10.6-1.4-1.4L3.8 18.2z" +
+            "M19.2 1.8l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3z",
     )
     val Sparkles = icon("M12 3l1.5 3.5L17 8l-3.5 1.5L12 13l-1.5-3.5L7 8l3.5-1.5zM19 14l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z")
     val Repeat = icon("M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z")

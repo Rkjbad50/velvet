@@ -466,7 +466,19 @@ class Library(dir: File) {
             deleteCoverFile(p.coverRef)
         }
         val needsRef = mode != CoverMode.AUTO
-        val safeRef = if (needsRef) sanitizeCoverRef(ref) else null
+        val safeRef = if (needsRef) {
+            when (mode) {
+                CoverMode.CUSTOM_IMAGE -> sanitizeCoverRef(ref)
+                CoverMode.PRESET -> ref?.trim()?.toIntOrNull()?.toString()
+                CoverMode.TRACK_ART -> ref?.trim()?.takeIf {
+                    it.isNotBlank() &&
+                        (it.startsWith("https://") || it.startsWith("http://") || isValidCoverRef(it))
+                }
+                CoverMode.AUTO -> null
+            }
+        } else {
+            null
+        }
         val safeMode = if (needsRef && safeRef == null) CoverMode.AUTO else mode
         val legacy = when (safeMode) {
             CoverMode.PRESET -> "preset:$safeRef"

@@ -1234,7 +1234,7 @@ fun ChooseCoverPickerSheet(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Presets (12)") },
+                    text = { Text("Presets (${PlaylistCoverPresets.presets.size})") },
                 )
             }
 
@@ -1313,25 +1313,24 @@ fun ChooseCoverPickerSheet(
                                 modifier = Modifier
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(preset.gradient)
                                     .border(
                                         width = if (isSelected) 3.dp else 1.dp,
-                                        color = if (isSelected) Color.White else velvetColors.rule,
+                                        color = if (isSelected) velvetColors.accentText else velvetColors.rule,
                                         shape = RoundedCornerShape(12.dp),
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(preset.icon, contentDescription = null, tint = preset.iconTint, modifier = Modifier.size(32.dp))
+                                PlaylistCoverPresets.RenderPreset(preset.id, 120.dp, corner = 12.dp)
                                 if (isSelected) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(4.dp)
                                             .size(20.dp)
-                                            .background(Color.White, CircleShape),
+                                            .background(velvetColors.accentText, CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Default.Check, null, tint = velvetColors.onAccent, modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
