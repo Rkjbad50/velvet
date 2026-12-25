@@ -862,18 +862,27 @@ fun AlbumCard(
         } else {
             Artwork(null, size, corner = 26.dp, placeholder = AppIcons.Album)
         }
-        Text(
-            album.title,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        if (album.subtitle.isNotBlank()) {
+        // Fixed-height caption block so horizontal LazyRows never jump vertically when cards
+        // scroll between 1-line and 2-line titles (or empty subtitles).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(top = 8.dp),
+            verticalArrangement = Arrangement.Top,
+        ) {
+            Text(
+                album.title,
+                style = MaterialTheme.typography.titleSmall,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 album.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = velvetColors.muted,
+                minLines = 1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
