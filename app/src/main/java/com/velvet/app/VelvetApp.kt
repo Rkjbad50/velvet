@@ -26,6 +26,8 @@ import com.velvet.app.data.isPureMusic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -402,6 +404,11 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
                     recommendationEventRepo.migrateLegacyListenEventsIfNeeded(library.data.value.listenEvents)
                     recommendationEventRepo.pruneOldEvents()
                 }
+            }
+            // Keep in-memory & on-disk event stores bounded during long sessions (Chunk B — B1)
+            while (isActive) {
+                delay(30 * 60 * 1000L)
+                runCatching { recommendationEventRepo.pruneOldEvents() }
             }
         }
 
