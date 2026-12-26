@@ -805,10 +805,22 @@ class PlaybackService : MediaSessionService() {
                 /* handleAudioFocus = */ false,
             )
             .build()
-            .also { fadeOutPlayer = it }
+            .also { p ->
+                val primarySid = exo.audioSessionId
+                if (primarySid != C.AUDIO_SESSION_ID_UNSET) {
+                    runCatching { p.setAudioSessionId(primarySid) }
+                }
+                fadeOutPlayer = p
+            }
 
         crossfadeRampJob = scope.launch {
             try {
+                // Keep outgoing tail on the EXACT same audioSessionId as primary `exo` so
+                // ULT Bass / EQ / BassBoost / Virtualizer / Loudness stay 100% active during blend!
+                val primarySid = exo.audioSessionId
+                if (primarySid != C.AUDIO_SESSION_ID_UNSET && tail.audioSessionId != primarySid) {
+                    runCatching { tail.setAudioSessionId(primarySid) }
+                }
                 // Future-anchored handoff: stage `tail` 900ms ahead of `exo` in STATE_READY while paused,
                 // then fire `tail.play()` at the EXACT millisecond `exo` arrives at `anchorPosMs`.
                 // Zero tail.seekTo() flush (no cut!) AND zero startup lag (no repeated phrase!).
