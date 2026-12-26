@@ -168,9 +168,9 @@ fun EqualizerScreen(onBack: () -> Unit) {
             ConsoleMeter(if (eq.ultra) 1f else 0f, Modifier.fillMaxWidth())
         }
 
-        // 1b. Simple 1-toggle UHQ Upscaler (32-bit float headroom & subtle studio richness)
-        val uhqEnabled = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.uhqMode) !=
-            com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF
+        // 1b. UHQ Upscaler with sleek 3-mode selector (Off · Bit & Air · Studio Vivid — Chunk E1 / F7)
+        val activeUhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
+        val uhqEnabled = activeUhqMode != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF
         val currentSongId = PlayerConnection.current?.id
         val currentQuality = remember(currentSongId) {
             currentSongId?.let { com.velvet.app.data.StreamResolver.peek(it)?.quality }
@@ -192,33 +192,51 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     if (uhqEnabled) accent.copy(alpha = 0.55f) else velvetColors.glassBorder,
                     RoundedCornerShape(20.dp),
                 )
-                .toggleable(value = uhqEnabled, role = Role.Switch) { on ->
-                    library.updateEq {
-                        it.copy(uhqMode = if (on) com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR.id else com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF.id)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text("UHQ Upscaler", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
+                Text(
+                    when {
+                        uhqEnabled && !currentQuality.isNullOrBlank() ->
+                            "$currentQuality · ${activeUhqMode.label} · 32-bit float"
+                        uhqEnabled -> "${activeUhqMode.label} · 32-bit float headroom"
+                        else -> "Off · Standard raw playback"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = velvetColors.muted,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                com.velvet.app.playback.UhqUpscalerProcessor.Mode.entries.forEach { mode ->
+                    val selected = activeUhqMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) accent.copy(alpha = 0.20f) else velvetColors.raised)
+                            .border(
+                                1.dp,
+                                if (selected) accent.copy(alpha = 0.65f) else velvetColors.glassBorder,
+                                RoundedCornerShape(10.dp),
+                            )
+                            .clickable { library.updateEq { it.copy(uhqMode = mode.id) } }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) velvetColors.accentText else velvetColors.muted,
+                            maxLines = 1,
+                        )
                     }
                 }
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("UHQ Upscaler", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
-                    Text(
-                        when {
-                            uhqEnabled && !currentQuality.isNullOrBlank() ->
-                                "$currentQuality · 32-bit float richness"
-                            uhqEnabled -> "32-bit float output & subtle studio richness"
-                            else -> "Off · Standard raw playback"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = velvetColors.muted,
-                    )
-                }
-                Switch(
-                    checked = uhqEnabled,
-                    onCheckedChange = null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = velvetColors.onAccent),
-                )
             }
         }
 
