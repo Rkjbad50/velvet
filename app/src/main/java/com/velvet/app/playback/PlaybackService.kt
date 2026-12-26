@@ -76,7 +76,18 @@ class PlaybackService : MediaSessionService() {
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     private val prewarmJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
-    private val prewarmDone = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val prewarmDone = java.util.Collections.synchronizedSet(
+        java.util.LinkedHashSet<String>(),
+    )
+
+    private fun markPrewarmDone(videoId: String) {
+        synchronized(prewarmDone) {
+            prewarmDone.add(videoId)
+            if (prewarmDone.size > 300) {
+                prewarmDone.remove(prewarmDone.iterator().next())
+            }
+        }
+    }
     private lateinit var mediaCacheDataSourceFactory: CacheDataSource.Factory
     private lateinit var sharedMediaSourceFactory: DefaultMediaSourceFactory
     private val requestNumber = AtomicLong()
@@ -95,6 +106,7 @@ class PlaybackService : MediaSessionService() {
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
     private val healingLadder = PlaybackHealingLadder()
     private var uhqUpscaler = UhqUpscalerProcessor()
+    private var tailUhqUpscaler: UhqUpscalerProcessor? = null
     @Volatile private var gaplessEnabled: Boolean = true
     private var gaplessPauseJob: Job? = null
     private var transientRetryJob: Job? = null
@@ -140,10 +152,13 @@ class PlaybackService : MediaSessionService() {
             exo.pauseAtEndOfMediaItems = true
         }
         player = exo
+        serviceInstance = this
         onAudioSession(exo.audioSessionId)
         scope.launch {
             VelvetApp.library.data.map { it.eq }.distinctUntilChanged().collect { eq ->
-                uhqUpscaler.mode = UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
+                val mode = UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
+                uhqUpscaler.mode = mode
+                tailUhqUpscaler?.mode = mode
                 crossfadeSeconds = eq.crossfadeSeconds.coerceIn(0, 12)
                 crossfadeStyle = CrossfadeStyle.fromId(eq.crossfadeStyle)
                 if (crossfadeSeconds == 0 && crossfadeActive) {
@@ -215,6 +230,7 @@ class PlaybackService : MediaSessionService() {
         CoroutineScope(Dispatchers.IO).launch { runCatching { AudioFx.releaseIfSession(destroyedSessionId) } }
         SleepTimer.cancel()
         announce(announcedSessionId, open = false)
+        serviceInstance = null
         player = null
         if (::exo.isInitialized) {
             exo.release()
@@ -305,7 +321,10 @@ class PlaybackService : MediaSessionService() {
             ?.groupValues
             ?.getOrNull(1)
             ?.toIntOrNull()
-            ?.let { uhqUpscaler.sourceBitrateKbps = it }
+            ?.let { kbps ->
+                uhqUpscaler.sourceBitrateKbps = kbps
+                tailUhqUpscaler?.sourceBitrateKbps = kbps
+            }
         // Use POST [0x78, 0] only for NewPipe URLs; ANDROID_VR / VisionOS use plain HTTP GET (Vivi Music pattern)
         val sep = if ('?' in stream.url) "&" else "?"
         val builder = spec.buildUpon()
@@ -320,25 +339,29 @@ class PlaybackService : MediaSessionService() {
         return builder.build()
     }
 
-    private fun buildDeckPlayer(mediaSourceFactory: DefaultMediaSourceFactory): Pair<ExoPlayer, UhqUpscalerProcessor> {
-        val deckUhq = UhqUpscalerProcessor().apply {
-            mode = UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
-            sourceBitrateKbps = uhqUpscaler.sourceBitrateKbps
-        }
-        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+    private fun toneRenderersFactory(
+        uhq: UhqUpscalerProcessor,
+    ): androidx.media3.exoplayer.DefaultRenderersFactory =
+        object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): androidx.media3.exoplayer.audio.AudioSink {
                 return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput || deckUhq.mode != UhqUpscalerProcessor.Mode.OFF)
+                    .setEnableFloatOutput(enableFloatOutput || uhq.mode != UhqUpscalerProcessor.Mode.OFF)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(deckUhq))
+                    .setAudioProcessors(arrayOf(uhq))
                     .build()
             }
         }
-        val p = ExoPlayer.Builder(this, renderersFactory)
+
+    private fun buildDeckPlayer(mediaSourceFactory: DefaultMediaSourceFactory): Pair<ExoPlayer, UhqUpscalerProcessor> {
+        val deckUhq = UhqUpscalerProcessor().apply {
+            mode = UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
+            sourceBitrateKbps = uhqUpscaler.sourceBitrateKbps
+        }
+        val p = ExoPlayer.Builder(this, toneRenderersFactory(deckUhq))
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -470,6 +493,10 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             mediaItem ?: return
+            // Reset armed crossfade id when a new track arrives so repeating the same song crossfades again (C2)
+            if (mediaItem.mediaId != crossfadeArmedForMediaId) {
+                crossfadeArmedForMediaId = null
+            }
             playbackGeneration++
             transientRetryJob?.cancel()
             transientRetryJob = null
@@ -795,23 +822,30 @@ class PlaybackService : MediaSessionService() {
         if (!::sharedMediaSourceFactory.isInitialized) return
         crossfadeRampJob?.cancel()
         crossfadeActive = true
-        val tail = fadeOutPlayer ?: ExoPlayer.Builder(this)
-            .setMediaSourceFactory(sharedMediaSourceFactory)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ false,
-            )
-            .build()
-            .also { p ->
-                val primarySid = exo.audioSessionId
-                if (primarySid != C.AUDIO_SESSION_ID_UNSET) {
-                    runCatching { p.setAudioSessionId(primarySid) }
-                }
-                fadeOutPlayer = p
+        val tail = fadeOutPlayer ?: run {
+            val tUhq = UhqUpscalerProcessor().apply {
+                mode = uhqUpscaler.mode
+                sourceBitrateKbps = uhqUpscaler.sourceBitrateKbps
             }
+            tailUhqUpscaler = tUhq
+            ExoPlayer.Builder(this, toneRenderersFactory(tUhq))
+                .setMediaSourceFactory(sharedMediaSourceFactory)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    /* handleAudioFocus = */ false,
+                )
+                .build()
+                .also { p ->
+                    val primarySid = exo.audioSessionId
+                    if (primarySid != C.AUDIO_SESSION_ID_UNSET) {
+                        runCatching { p.setAudioSessionId(primarySid) }
+                    }
+                    fadeOutPlayer = p
+                }
+        }
 
         crossfadeRampJob = scope.launch {
             try {
@@ -846,6 +880,11 @@ class PlaybackService : MediaSessionService() {
                     delay(8L)
                 }
                 if (!isActive || !crossfadeActive) return@launch
+                // C1.3 safety check: if the user manually skipped while waiting, abort cleanly
+                if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) {
+                    android.util.Log.i("Crossfade", "Aborted: media item changed before blend")
+                    return@launch
+                }
 
                 tail.play()
                 val handoffSteps = 3
@@ -855,6 +894,11 @@ class PlaybackService : MediaSessionService() {
                     tail.volume = t
                     exo.volume = 1f - t
                     delay(16L)
+                }
+                // C4 race guard: confirm media item didn't change during the 48ms handoff before seeking
+                if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) {
+                    android.util.Log.i("Crossfade", "Aborted: media changed just before seek")
+                    return@launch
                 }
                 exo.volume = 0f
                 exo.seekToNextMediaItem()
@@ -972,7 +1016,7 @@ class PlaybackService : MediaSessionService() {
             }.getOrNull() ?: return
             val cacheKey = "$CACHE_KEY_VERSION:$videoId:${stream.rendition}"
             if (mediaCache.getCachedBytes(cacheKey, 0L, PREWARM_BYTES) >= PREWARM_BYTES) {
-                prewarmDone.add(videoId)
+                markPrewarmDone(videoId)
                 return
             }
             val ds = mediaCacheDataSourceFactory.createDataSource()
@@ -996,7 +1040,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
                 if (totalRead > 0L) {
-                    prewarmDone.add(videoId)
+                    markPrewarmDone(videoId)
                     if (attempt > 0) {
                         android.util.Log.i("AudioPreWarm", "403 HEALED videoId=$videoId client=${stream.clientId} cached=${totalRead / 1024}KB")
                     } else {
@@ -1048,6 +1092,14 @@ class PlaybackService : MediaSessionService() {
         /** The live player, for the sleep timer and equalizer. Null when the service isn't running. */
         var player: ExoPlayer? = null
             private set
+
+        @Volatile
+        private var serviceInstance: PlaybackService? = null
+
+        /** Cancels any active crossfade cleanly when manual navigation occurs (Chunk G — C1). */
+        fun cancelCrossfadeNow(reason: String = "manual") {
+            serviceInstance?.cancelCrossfade(restoreVolume = true, reason = reason)
+        }
 
         private var sharedCache: SimpleCache? = null
         private val cacheExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->

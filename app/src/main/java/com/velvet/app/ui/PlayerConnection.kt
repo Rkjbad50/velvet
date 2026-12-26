@@ -1671,6 +1671,7 @@ object PlayerConnection {
     }
 
     private fun performNextAdvance(): AdvanceOutcome {
+        PlaybackService.cancelCrossfadeNow("manual_next")
         val activeP = controller ?: PlaybackService.player
         activeP?.let { reconcileFromPlayer(it, source = "before_next", force = true) }
         val outgoing = current ?: queueManager.current
@@ -2260,6 +2261,7 @@ object PlayerConnection {
     private var lastPreviousTapAtMs: Long = 0L
 
     private fun runPreviousWithPlayer(p: androidx.media3.common.Player): AdvanceOutcome {
+        PlaybackService.cancelCrossfadeNow("manual_previous")
         reconcileFromPlayer(p, source = "before_previous", force = true)
         val nowMs = monoNowMs()
         val isQuickSecondTap = (nowMs - lastPreviousTapAtMs) in 1L..1_500L
