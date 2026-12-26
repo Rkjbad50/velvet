@@ -323,6 +323,98 @@ fun SettingsScreen(onBack: () -> Unit) {
                 icon = Icons.Default.PlayArrow,
                 onChange = library::setGaplessPlayback,
             )
+            // Sleek, minimal, calm Crossfade control (ytm-rs curves)
+            val cfSeconds = data.eq.crossfadeSeconds.coerceIn(0, 12)
+            val cfStyle = data.eq.crossfadeStyle
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Crossfade",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = velvetColors.text,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(velvetColors.accent.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "BETA",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = velvetColors.accentText,
+                            )
+                        }
+                    }
+                    Text(
+                        if (cfSeconds == 0) "Off" else "${cfSeconds}s",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (cfSeconds > 0) velvetColors.accentText else velvetColors.muted,
+                    )
+                }
+                androidx.compose.material3.Slider(
+                    value = cfSeconds.toFloat(),
+                    onValueChange = { v -> library.setCrossfade(kotlin.math.round(v).toInt()) },
+                    valueRange = 0f..12f,
+                    steps = 11,
+                    colors = androidx.compose.material3.SliderDefaults.colors(
+                        thumbColor = velvetColors.accent,
+                        activeTrackColor = velvetColors.accent,
+                        inactiveTrackColor = velvetColors.track.copy(alpha = 0.35f),
+                        activeTickColor = Color.Transparent,
+                        inactiveTickColor = Color.Transparent,
+                    ),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("0s", style = MaterialTheme.typography.labelSmall, color = velvetColors.muted)
+                    Text("12s", style = MaterialTheme.typography.labelSmall, color = velvetColors.muted)
+                }
+                if (cfSeconds > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.velvet.app.playback.CrossfadeStyle.entries.forEach { style ->
+                            val selected = cfStyle.equals(style.id, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) velvetColors.accent.copy(alpha = 0.16f) else velvetColors.raised.copy(alpha = 0.55f))
+                                    .clickable { library.setCrossfade(cfSeconds, style.id) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    style.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) velvetColors.accentText else velvetColors.muted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             ToggleRow(
                 title = "Mix languages",
                 subtitle = "Let Autoplay cross languages",

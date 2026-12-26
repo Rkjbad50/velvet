@@ -1,12 +1,21 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v1.5.3-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
+[![Version](https://img.shields.io/badge/version-v1.5.5-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 An ad-free, open-source Android music streaming and offline playback client built with Jetpack Compose and Media3.
 
 ---
+
+## What's New in v1.5.5
+
+- **5× Faster Stream Resolution & 3-Client Failover**: Promoted `VisionOS` (`~400–500 ms`, clean `HTTP GET`) ahead of `InnerTube ANDROID_VR` and `NewPipeExtractor`, fixed the `fullOnly` lockout regression so non-fast failures never disable `VisionOS`, and removed `togglePreferredClient()` ping-ponging so all 3 clients rotate cleanly on CDN errors.
+- **±5 Track Disk Pre-Warming**: Pre-downloads the opening `512 KB` of the next 5 and previous 5 tracks into `SimpleCache` (interleaved by proximity) for instant Next/Previous switching, with `CancellationException`-safe cancellation so rapid skipping never stalls playback.
+- **`ytm-rs` / `vivi-music` Endless Queue**: Replaced the overly aggressive penalty-filtering loop with direct `/next` radio continuation (`upNext` consistently 10–15+ tracks ahead, zero frame drops).
+- **Crossfade (`BETA`)**: Added a calm, minimal **Crossfade (`BETA`)** control under **Settings → Playback & Audio** (`Off` by default, `0–12s`, `Smooth` · `Linear` · `Bass Swap` curves) powered by a dedicated outgoing-tail player so the primary `MediaSession` player is never swapped or restarted.
+- **Spotify-Strict Smart Shuffle**: Scoped cleanly to user-created playlists (`OFF → STANDARD → SMART → OFF`) with zero toast spam, distinct sparkle icon, and automatic `StreamResolver.related()` fallback.
+- **Polish**: 20 curated themes (14 → 20), 18 procedural Canvas playlist cover graphics, fixed song-artwork playlist covers, unified theme-matched capsule meters (removed legacy yellow dashed bars), hardened `AudioFx` / `UHQ Upscaler` / 10-band EQ faders, and `Reduce animations` mode.
 
 ## What's New in v1.5.3
 

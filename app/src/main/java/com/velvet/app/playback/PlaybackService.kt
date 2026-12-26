@@ -78,7 +78,18 @@ class PlaybackService : MediaSessionService() {
     private val prewarmJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private val prewarmDone = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private lateinit var mediaCacheDataSourceFactory: CacheDataSource.Factory
+    private lateinit var sharedMediaSourceFactory: DefaultMediaSourceFactory
     private val requestNumber = AtomicLong()
+
+    // Clean ytm-rs style Crossfade state: permanent primary `exo` (never swaps MediaSession.player!)
+    // + lightweight lazy outgoing tail deck (`fadeOutPlayer`, handleAudioFocus = false).
+    @Volatile private var crossfadeSeconds: Int = 0
+    @Volatile private var crossfadeStyle: CrossfadeStyle = CrossfadeStyle.SMOOTH
+    private var fadeOutPlayer: ExoPlayer? = null
+    private var crossfadeWatchJob: Job? = null
+    private var crossfadeRampJob: Job? = null
+    private var crossfadeArmedForMediaId: String? = null
+    @Volatile private var crossfadeActive: Boolean = false
 
     private var failuresInARow = 0
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
@@ -119,7 +130,9 @@ class PlaybackService : MediaSessionService() {
         mediaCacheDataSourceFactory = cached
         val routed = DefaultDataSource.Factory(this, cached)
         val resolving = ResolvingDataSource.Factory(routed) { spec -> resolve(spec) }
-        val (initialDeck, initialUhq) = buildDeckPlayer(DefaultMediaSourceFactory(resolving))
+        val mediaSourceFactory = DefaultMediaSourceFactory(resolving)
+        sharedMediaSourceFactory = mediaSourceFactory
+        val (initialDeck, initialUhq) = buildDeckPlayer(mediaSourceFactory)
         uhqUpscaler = initialUhq
         exo = initialDeck
         exo.addListener(listener)
@@ -131,9 +144,15 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             VelvetApp.library.data.map { it.eq }.distinctUntilChanged().collect { eq ->
                 uhqUpscaler.mode = UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
+                crossfadeSeconds = eq.crossfadeSeconds.coerceIn(0, 12)
+                crossfadeStyle = CrossfadeStyle.fromId(eq.crossfadeStyle)
+                if (crossfadeSeconds == 0 && crossfadeActive) {
+                    cancelCrossfade(restoreVolume = true)
+                }
                 audioFxScope.launch { AudioFx.apply(eq) }
             }
         }
+        startCrossfadeWatcher()
         scope.launch {
             VelvetApp.library.data.map { it.gaplessPlayback }.distinctUntilChanged().collect { enabled ->
                 gaplessEnabled = enabled
@@ -182,6 +201,11 @@ class PlaybackService : MediaSessionService() {
         transientRetryJob = null
         gaplessPauseJob?.cancel()
         gaplessPauseJob = null
+        crossfadeWatchJob?.cancel()
+        crossfadeWatchJob = null
+        cancelCrossfade(restoreVolume = false)
+        fadeOutPlayer?.release()
+        fadeOutPlayer = null
         val destroyedSessionId = announcedSessionId
         scope.cancel()
         prewarmScope.cancel()
@@ -512,6 +536,8 @@ class PlaybackService : MediaSessionService() {
                     healingLadder.onPlaybackSuccess(id)
                 }
             } else {
+                // Do NOT cancel crossfade on transient buffering during seekToNextMediaItem()!
+                // User pause / audio-focus loss is handled cleanly in onPlayWhenReadyChanged().
                 serviceCheckpointScheduler.flushNow()
             }
         }
@@ -551,6 +577,9 @@ class PlaybackService : MediaSessionService() {
             if (!playWhenReady) {
                 transientRetryJob?.cancel()
                 transientRetryJob = null
+                if (crossfadeActive) {
+                    cancelCrossfade(restoreVolume = true, reason = "playWhenReady=false($reason)")
+                }
             }
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.onSongEndPause()
         }
@@ -723,6 +752,151 @@ class PlaybackService : MediaSessionService() {
      * Any HTTP 403/410 encountered during pre-warming is healed silently in the background by
      * invalidating the failed client and re-warming with the next client before the user taps Next/Prev.
      */
+    private fun startCrossfadeWatcher() {
+        crossfadeWatchJob?.cancel()
+        crossfadeWatchJob = scope.launch {
+            while (isActive) {
+                delay(120L)
+                val sec = crossfadeSeconds
+                if (sec <= 0 || crossfadeActive || !::exo.isInitialized) continue
+                if (!exo.isPlaying || exo.playbackState != Player.STATE_READY) continue
+                if (SleepTimer.state.value is SleepTimer.State.EndOfSong) continue
+                if (exo.repeatMode == Player.REPEAT_MODE_ONE) continue
+                val nextIdx = exo.nextMediaItemIndex
+                if (nextIdx == C.INDEX_UNSET) continue
+                val dur = exo.duration
+                if (dur <= 0L || dur == C.TIME_UNSET) continue
+                val pos = exo.currentPosition
+                val remaining = dur - pos
+                val fadeMs = sec * 1000L
+                val curItem = exo.currentMediaItem ?: continue
+                if (curItem.mediaId == crossfadeArmedForMediaId) continue
+                // Guard against songs shorter than 2× fade window
+                val effectiveFadeMs = minOf(fadeMs, dur / 2L).coerceAtLeast(500L)
+                if (remaining in 400L..effectiveFadeMs) {
+                    crossfadeArmedForMediaId = curItem.mediaId
+                    beginCrossfade(curItem, pos, effectiveFadeMs, crossfadeStyle)
+                }
+            }
+        }
+    }
+
+    /**
+     * Plays the outgoing track's tail on an invisible secondary player (`handleAudioFocus = false`)
+     * while advancing the PERMANENT primary `exo` to the next track — zero `session.player` swap,
+     * zero MediaSession IPC race, zero possibility of restarting the incoming track.
+     */
+    private fun beginCrossfade(
+        outgoingItem: androidx.media3.common.MediaItem,
+        outgoingPosMs: Long,
+        fadeDurationMs: Long,
+        style: CrossfadeStyle,
+    ) {
+        if (!::sharedMediaSourceFactory.isInitialized) return
+        crossfadeRampJob?.cancel()
+        crossfadeActive = true
+        val tail = fadeOutPlayer ?: ExoPlayer.Builder(this)
+            .setMediaSourceFactory(sharedMediaSourceFactory)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ false,
+            )
+            .build()
+            .also { fadeOutPlayer = it }
+
+        crossfadeRampJob = scope.launch {
+            try {
+                // Future-anchored handoff: stage `tail` 900ms ahead of `exo` in STATE_READY while paused,
+                // then fire `tail.play()` at the EXACT millisecond `exo` arrives at `anchorPosMs`.
+                // Zero tail.seekTo() flush (no cut!) AND zero startup lag (no repeated phrase!).
+                val anchorPosMs = (outgoingPosMs + 900L).coerceAtLeast(0L)
+                tail.setMediaItem(outgoingItem, anchorPosMs)
+                tail.volume = 0f
+                tail.playWhenReady = false
+                tail.prepare()
+
+                var waitReadyMs = 0L
+                while (waitReadyMs < 750L && tail.playbackState != Player.STATE_READY && isActive && crossfadeActive) {
+                    delay(12L)
+                    waitReadyMs += 12L
+                }
+                if (!isActive || !crossfadeActive) return@launch
+                if (tail.playbackState != Player.STATE_READY) {
+                    android.util.Log.w("Crossfade", "Tail not READY in ${waitReadyMs}ms; aborting fade cleanly")
+                    return@launch
+                }
+
+                // Wait until `exo` hits the exact millisecond anchor `anchorPosMs`
+                while (isActive && crossfadeActive && exo.currentPosition < anchorPosMs) {
+                    delay(8L)
+                }
+                if (!isActive || !crossfadeActive) return@launch
+
+                tail.play()
+                val handoffSteps = 3
+                for (step in 1..handoffSteps) {
+                    if (!isActive || !crossfadeActive) return@launch
+                    val t = step.toFloat() / handoffSteps.toFloat()
+                    tail.volume = t
+                    exo.volume = 1f - t
+                    delay(16L)
+                }
+                exo.volume = 0f
+                exo.seekToNextMediaItem()
+                android.util.Log.i(
+                    "Crossfade",
+                    "Locked ${fadeDurationMs}ms ${style.id} anchor=${anchorPosMs}ms readyIn=${waitReadyMs}ms ${outgoingItem.mediaId} -> ${exo.currentMediaItem?.mediaId}",
+                )
+
+                val startMs = android.os.SystemClock.elapsedRealtime()
+                while (isActive && crossfadeActive) {
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+                    val progress = (elapsed.toFloat() / fadeDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val gains = CrossfadeCurve.gains(progress, style)
+                    tail.volume = gains.outgoing
+                    exo.volume = gains.incoming
+                    if (progress >= 1f) {
+                        android.util.Log.i("Crossfade", "Completed ${fadeDurationMs}ms ${style.id} cleanly")
+                        break
+                    }
+                    delay(16L)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Crossfade", "Crossfade aborted cleanly", e)
+            } finally {
+                if (::exo.isInitialized) exo.volume = 1f
+                runCatching {
+                    tail.stop()
+                    tail.clearMediaItems()
+                }
+                crossfadeActive = false
+            }
+        }
+    }
+
+    private fun cancelCrossfade(restoreVolume: Boolean, reason: String = "manual") {
+        if (crossfadeActive || crossfadeRampJob?.isActive == true) {
+            android.util.Log.i("Crossfade", "Cancelled ($reason)")
+        }
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = null
+        crossfadeActive = false
+        fadeOutPlayer?.let { tail ->
+            runCatching {
+                tail.stop()
+                tail.clearMediaItems()
+            }
+        }
+        if (restoreVolume && ::exo.isInitialized) {
+            exo.volume = 1f
+        }
+    }
+
     private fun prefetchUpcoming() {
         if (!::exo.isInitialized || !::mediaCacheDataSourceFactory.isInitialized) return
         val curIdx = exo.currentMediaItemIndex
@@ -777,7 +951,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Downloads opening 512 KB into SimpleCache; heals 403/410 silently via client rotation. */
-    private fun prewarmTrackBytes(videoId: String) {
+    private suspend fun prewarmTrackBytes(videoId: String) {
         val mediaCache = cache(this)
         val buffer = ByteArray(16 * 1024)
         repeat(2) { attempt ->
@@ -802,12 +976,13 @@ class PlaybackService : MediaSessionService() {
                 }
                 ds.open(specBuilder.build())
                 var totalRead = 0L
-                while (totalRead < PREWARM_BYTES) {
+                while (totalRead < PREWARM_BYTES && kotlinx.coroutines.currentCoroutineContext().isActive) {
                     val toRead = minOf(buffer.size.toLong(), PREWARM_BYTES - totalRead).toInt()
                     val read = ds.read(buffer, 0, toRead)
                     if (read == C.RESULT_END_OF_INPUT || read < 0) break
                     totalRead += read
                 }
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
                 if (totalRead > 0L) {
                     prewarmDone.add(videoId)
                     if (attempt > 0) {
@@ -817,11 +992,14 @@ class PlaybackService : MediaSessionService() {
                     }
                     return
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 runCatching { ds.close() }
                 if (attempt == 0) {
                     android.util.Log.w("AudioPreWarm", "Prefetch failed ($videoId client=${stream.clientId}: ${e.javaClass.simpleName}); healing & rotating")
-                    evictCacheForVideoBlocking(videoId)
+                    // Only invalidate the resolver entry on real network/403 errors (never on cancel,
+                    // and never evict SimpleCache while ExoPlayer may already be reading that span).
                     StreamResolver.invalidate(videoId)
                 } else {
                     android.util.Log.w("AudioPreWarm", "Prefetch retry exhausted ($videoId client=${stream.clientId}: ${e.message?.take(60)})")
