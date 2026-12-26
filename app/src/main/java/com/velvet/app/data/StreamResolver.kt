@@ -389,7 +389,7 @@ object StreamResolver {
             }
             cache[k] = resolved
             val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
-            android.util.Log.i("StreamResolver", "Resolved videoId=$videoId client=${resolved.clientId} quality=${resolved.quality} ms=$duration")
+            DiagnosticsLogger.i("StreamResolver", "Resolved videoId=$videoId client=${resolved.clientId} quality=${resolved.quality} ms=$duration")
             LastErrorTracker.lastResolvedVideoId = videoId
             LastErrorTracker.lastResolvedClient = clientName
             LastErrorTracker.lastResolveDurationMs = duration
