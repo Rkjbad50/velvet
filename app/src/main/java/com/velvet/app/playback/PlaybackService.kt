@@ -73,6 +73,11 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private val audioFxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
+    private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
+    private val prewarmJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private val prewarmDone = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private lateinit var mediaCacheDataSourceFactory: CacheDataSource.Factory
     private val requestNumber = AtomicLong()
 
     private var failuresInARow = 0
@@ -111,6 +116,7 @@ class PlaybackService : MediaSessionService() {
             .setCache(cache(this))
             .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(VelvetApp.http))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        mediaCacheDataSourceFactory = cached
         val routed = DefaultDataSource.Factory(this, cached)
         val resolving = ResolvingDataSource.Factory(routed) { spec -> resolve(spec) }
         val (initialDeck, initialUhq) = buildDeckPlayer(DefaultMediaSourceFactory(resolving))
@@ -178,6 +184,9 @@ class PlaybackService : MediaSessionService() {
         gaplessPauseJob = null
         val destroyedSessionId = announcedSessionId
         scope.cancel()
+        prewarmScope.cancel()
+        prewarmJobs.clear()
+        prewarmDone.clear()
         audioFxScope.cancel()
         CoroutineScope(Dispatchers.IO).launch { runCatching { AudioFx.releaseIfSession(destroyedSessionId) } }
         SleepTimer.cancel()
@@ -468,9 +477,10 @@ class PlaybackService : MediaSessionService() {
             VelvetApp.library.addRecent(newSong)
             VelvetApp.sessionHistory.record(newSong)
             trimPlayedHistory()
-            if (gaplessEnabled) {
-                prefetchUpcoming()
-            } else if (
+            // Always prefetch & pre-validate upcoming tracks regardless of gapless toggle (P3 fix)
+            prefetchUpcoming()
+            if (
+                !gaplessEnabled &&
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                 SleepTimer.state.value !is SleepTimer.State.EndOfSong &&
                 exo.isPlaying
@@ -487,7 +497,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (gaplessEnabled) prefetchUpcoming()
+            prefetchUpcoming()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -662,7 +672,8 @@ class PlaybackService : MediaSessionService() {
                 transientRetryJob?.cancel()
                 transientRetryJob = scope.launch {
                     withContext(Dispatchers.IO) {
-                        StreamResolver.togglePreferredClient()
+                        // Do NOT call togglePreferredClient() — let invalidate() cleanly rotate
+                        // through all 3 distinct clients: VISIONOS -> ANDROID_VR -> NEWPIPE.
                         StreamResolver.invalidate(failedId)
                         evictCacheForVideoBlocking(failedId)
                     }
@@ -706,21 +717,119 @@ class PlaybackService : MediaSessionService() {
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
-    /** Resolve stream URLs early for the next 3 upcoming songs so advancing is instant. */
+    /**
+     * Resolves AND pre-warms the opening ~512 KB of audio bytes directly into ExoPlayer's
+     * SimpleCache for the next 5 AND previous 5 tracks (interleaved by proximity: N+1, N-1, ...).
+     * Any HTTP 403/410 encountered during pre-warming is healed silently in the background by
+     * invalidating the failed client and re-warming with the next client before the user taps Next/Prev.
+     */
     private fun prefetchUpcoming() {
-        if (!::exo.isInitialized) return
+        if (!::exo.isInitialized || !::mediaCacheDataSourceFactory.isInitialized) return
         val curIdx = exo.currentMediaItemIndex
-        val upcomingIds = if (curIdx >= 0 && curIdx + 1 < exo.mediaItemCount) {
-            val end = minOf(exo.mediaItemCount, curIdx + 1 + StreamResolver.UPCOMING_PREFETCH_COUNT)
-            (curIdx + 1 until end).map { exo.getMediaItemAt(it).mediaId }
-        } else {
-            val next = exo.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: return
-            listOf(exo.getMediaItemAt(next).mediaId)
-        }
+        val total = exo.mediaItemCount
+        if (curIdx < 0 || total <= 1) return
+
+        val nextIds = ((curIdx + 1) until minOf(total, curIdx + 1 + StreamResolver.UPCOMING_PREFETCH_COUNT))
+            .map { exo.getMediaItemAt(it).mediaId }
+            .filter { it.isNotBlank() }
+        val prevIds = ((curIdx - 1) downTo maxOf(0, curIdx - StreamResolver.PREVIOUS_PREFETCH_COUNT))
+            .map { exo.getMediaItemAt(it).mediaId }
+            .filter { it.isNotBlank() }
+
+        if (nextIds.isEmpty() && prevIds.isEmpty()) return
+
         StreamResolver.prefetchUpcoming(
-            videoIds = upcomingIds,
+            videoIds = nextIds,
             count = StreamResolver.UPCOMING_PREFETCH_COUNT,
         ) { id -> VelvetApp.downloads.fileFor(id) != null }
+
+        // Interleave by distance so immediate Next (N+1) and Prev (N-1) warm first
+        val orderedTargets = mutableListOf<String>()
+        val maxLen = maxOf(nextIds.size, prevIds.size)
+        for (i in 0 until maxLen) {
+            nextIds.getOrNull(i)?.let(orderedTargets::add)
+            prevIds.getOrNull(i)?.let(orderedTargets::add)
+        }
+        val targetSet = orderedTargets.toSet()
+
+        // Cancel stale jobs outside the active ±5 window so bandwidth isn't wasted
+        prewarmJobs.entries.removeIf { (id, job) ->
+            if (id !in targetSet) {
+                job.cancel()
+                true
+            } else {
+                job.isCompleted
+            }
+        }
+
+        for (id in orderedTargets.distinct()) {
+            if (VelvetApp.downloads.fileFor(id) != null) continue
+            if (id in prewarmDone || prewarmJobs.containsKey(id)) continue
+            val job = prewarmScope.launch {
+                try {
+                    prewarmTrackBytes(id)
+                } finally {
+                    prewarmJobs.remove(id)
+                }
+            }
+            prewarmJobs[id] = job
+        }
+    }
+
+    /** Downloads opening 512 KB into SimpleCache; heals 403/410 silently via client rotation. */
+    private fun prewarmTrackBytes(videoId: String) {
+        val mediaCache = cache(this)
+        val buffer = ByteArray(16 * 1024)
+        repeat(2) { attempt ->
+            val stream = runCatching {
+                StreamResolver.resolveInternal(videoId, isPrefetch = true)
+            }.getOrNull() ?: return
+            val cacheKey = "$CACHE_KEY_VERSION:$videoId:${stream.rendition}"
+            if (mediaCache.getCachedBytes(cacheKey, 0L, PREWARM_BYTES) >= PREWARM_BYTES) {
+                prewarmDone.add(videoId)
+                return
+            }
+            val ds = mediaCacheDataSourceFactory.createDataSource()
+            try {
+                val sep = if ('?' in stream.url) "&" else "?"
+                val specBuilder = DataSpec.Builder()
+                    .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())
+                    .setLength(PREWARM_BYTES)
+                    .setHttpRequestHeaders(stream.headers)
+                    .setKey(cacheKey)
+                if (stream.clientId == "NEWPIPE") {
+                    specBuilder.setHttpMethod(DataSpec.HTTP_METHOD_POST).setHttpBody(POST_BODY)
+                }
+                ds.open(specBuilder.build())
+                var totalRead = 0L
+                while (totalRead < PREWARM_BYTES) {
+                    val toRead = minOf(buffer.size.toLong(), PREWARM_BYTES - totalRead).toInt()
+                    val read = ds.read(buffer, 0, toRead)
+                    if (read == C.RESULT_END_OF_INPUT || read < 0) break
+                    totalRead += read
+                }
+                if (totalRead > 0L) {
+                    prewarmDone.add(videoId)
+                    if (attempt > 0) {
+                        android.util.Log.i("AudioPreWarm", "403 HEALED videoId=$videoId client=${stream.clientId} cached=${totalRead / 1024}KB")
+                    } else {
+                        android.util.Log.d("AudioPreWarm", "READY videoId=$videoId client=${stream.clientId} cached=${totalRead / 1024}KB")
+                    }
+                    return
+                }
+            } catch (e: Exception) {
+                runCatching { ds.close() }
+                if (attempt == 0) {
+                    android.util.Log.w("AudioPreWarm", "Prefetch failed ($videoId client=${stream.clientId}: ${e.javaClass.simpleName}); healing & rotating")
+                    evictCacheForVideoBlocking(videoId)
+                    StreamResolver.invalidate(videoId)
+                } else {
+                    android.util.Log.w("AudioPreWarm", "Prefetch retry exhausted ($videoId client=${stream.clientId}: ${e.message?.take(60)})")
+                }
+            } finally {
+                runCatching { ds.close() }
+            }
+        }
     }
 
     /** Keeps at most [HISTORY_KEPT] already-played songs in the queue so long sessions stay light. */
@@ -731,6 +840,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private val POST_BODY = byteArrayOf(0x78, 0)
+        private const val PREWARM_BYTES = 512L * 1024L // Opening 512 KB (~25-30s of Opus audio)
         private const val HISTORY_KEPT = 50
         private const val MAX_FAILURES_IN_A_ROW = 3
         private const val CACHE_KEY_VERSION = "v2"

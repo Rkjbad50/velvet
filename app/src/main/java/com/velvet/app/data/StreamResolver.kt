@@ -78,7 +78,8 @@ object StreamResolver {
     private val upcomingTargetIds = AtomicReference<List<String>>(emptyList())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    const val UPCOMING_PREFETCH_COUNT = 3
+    const val UPCOMING_PREFETCH_COUNT = 5
+    const val PREVIOUS_PREFETCH_COUNT = 5
     const val STREAM_RESOLVE_STALL_THRESHOLD_MS = 250L
 
     @Volatile
@@ -361,29 +362,34 @@ object StreamResolver {
             } else {
                 val failedClients = failedClientsFor(videoId)
                 val isFastAllowed = fastPathAllowed(videoId) && CLIENT_VISIONOS !in failedClients
-                // Order by lowest HTTP 403 rate with proper n-parameter deobfuscation on all 3 clients:
-                // 1) NewPipeExtractor (Full) -> 2) VisionOS (Fast) -> 3) InnerTube (ANDROID_VR, n-deobfuscated)
-                (if (CLIENT_NEWPIPE !in failedClients) {
-                    clientName = "NewPipeExtractor (Full)"
-                    runCatching { fetchFull(videoId, saver) }
-                        .onFailure { fullError = it }
-                        .getOrNull()
-                } else null) ?: (if (isFastAllowed) {
+                // Live phone logs (Builds 296–297) proved VISIONOS (clean HTTP GET) is ~5x faster than
+                // NewPipe (~300-500ms vs ~2.5s) and both recover cleanly via SelfHealing (P1 keeps VISIONOS alive).
+                // Order: 1) VisionOS (Fast) -> 2) InnerTube (ANDROID_VR, n-deobfuscated) -> 3) NewPipeExtractor (Full)
+                (if (isFastAllowed) {
                     clientName = "VisionOS (Fast)"
                     fetchFastOrNull(videoId, saver)
                 } else null) ?: (if (CLIENT_ANDROID_VR !in failedClients) {
                     clientName = "InnerTube (ANDROID_VR)"
                     runCatching { fetchInnertubeFallback(videoId, saver) }.getOrNull()
+                } else null) ?: (if (CLIENT_NEWPIPE !in failedClients) {
+                    clientName = "NewPipeExtractor (Full)"
+                    runCatching { fetchFull(videoId, saver) }
+                        .onFailure { fullError = it }
+                        .getOrNull()
                 } else null) ?: (run {
                     if (failedClients.isNotEmpty()) {
                         failedClientsByVideo.remove(videoId)
-                        clientName = "NewPipeExtractor (Retry)"
-                        runCatching { fetchFull(videoId, saver) }.onFailure { fullError = it }.getOrNull()
+                        clientName = "VisionOS/NewPipe (Retry)"
+                        fetchFastOrNull(videoId, saver)
+                            ?: runCatching { fetchFull(videoId, saver) }
+                                .onFailure { fullError = it }
+                                .getOrNull()
                     } else null
                 }) ?: throw (fullError ?: IOException("No playable audio stream for $videoId"))
             }
             cache[k] = resolved
             val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
+            android.util.Log.i("StreamResolver", "Resolved videoId=$videoId client=${resolved.clientId} quality=${resolved.quality} ms=$duration")
             LastErrorTracker.lastResolvedVideoId = videoId
             LastErrorTracker.lastResolvedClient = clientName
             LastErrorTracker.lastResolveDurationMs = duration
@@ -628,9 +634,11 @@ object StreamResolver {
         prefetchStatusById.remove(videoId)
         publishPrefetchSnapshot()
         failed.forEach { markClientFailed(videoId, it.clientId) }
-        if (fullOnly[videoId] == null) {
+        // Only disable the fast (VisionOS) path when a fast stream actually failed — a NewPipe
+        // failure must never lock out VisionOS for the rest of the session (P1 fix).
+        if (failed.any { it.fast } && fullOnly[videoId] == null) {
             fullOnly[videoId] = true
-            if (failed.any { it.fast } && fastPlaybackFailures.incrementAndGet() >= 2) pauseFastPath()
+            if (fastPlaybackFailures.incrementAndGet() >= 2) pauseFastPath()
         }
     }
 
