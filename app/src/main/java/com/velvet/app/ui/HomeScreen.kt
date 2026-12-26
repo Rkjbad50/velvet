@@ -1778,10 +1778,9 @@ private fun SpinningCdArtwork(
     isPlaying: Boolean = false,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val reduceAnimations = LocalReduceAnimations.current
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(isPlaying, lifecycleOwner, reduceAnimations) {
-        if (!isPlaying || reduceAnimations) return@LaunchedEffect
+    LaunchedEffect(isPlaying, lifecycleOwner) {
+        if (!isPlaying) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 rotation.animateTo(
