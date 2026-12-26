@@ -136,100 +136,102 @@ fun EqualizerScreen(onBack: () -> Unit) {
     ) {
         SettingsHeading("Sound & EQ", onBack)
 
-        // 1. ULT Bass hero toggle card
-        Column(
-            Modifier
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(
-                    if (eq.ultra) {
-                        Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), velvetColors.surface))
-                    } else {
-                        Brush.linearGradient(listOf(velvetColors.surface, velvetColors.surface))
-                    },
-                )
-                .border(1.dp, if (eq.ultra) accent.copy(alpha = 0.65f) else velvetColors.glassBorder, RoundedCornerShape(20.dp))
-                .toggleable(value = eq.ultra, role = Role.Switch) { on -> library.updateEq { it.copy(ultra = on) } }
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("ULT Bass", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
-                    Text("Deep sub-bass, clear vocals & wider stage", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted)
-                }
-                Switch(
-                    checked = eq.ultra,
-                    onCheckedChange = null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = velvetColors.onAccent),
-                )
-            }
-            ConsoleMeter(if (eq.ultra) 1f else 0f, Modifier.fillMaxWidth())
-        }
-
-        // 1b. UHQ Upscaler with sleek 3-mode selector (Off · Bit & Air · Studio Vivid — Chunk E1 / F7)
+        // 1. Unified minimal Sound Mode card (Off · ULT Bass · UHQ · Both)
         val activeUhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
         val uhqEnabled = activeUhqMode != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF
         val currentSongId = PlayerConnection.current?.id
         val currentQuality = remember(currentSongId) {
             currentSongId?.let { com.velvet.app.data.StreamResolver.peek(it)?.quality }
         }
+        val activeComboIndex = when {
+            eq.ultra && uhqEnabled -> 3
+            uhqEnabled -> 2
+            eq.ultra -> 1
+            else -> 0
+        }
+        val lastUhqId = if (uhqEnabled) activeUhqMode.id else com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR.id
         Column(
             Modifier
-                .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .background(
-                    if (uhqEnabled) {
-                        Brush.linearGradient(listOf(accent.copy(alpha = 0.22f), velvetColors.surface))
+                    if (activeComboIndex > 0) {
+                        Brush.linearGradient(listOf(accent.copy(alpha = 0.20f), velvetColors.surface))
                     } else {
                         Brush.linearGradient(listOf(velvetColors.surface, velvetColors.surface))
                     },
                 )
                 .border(
                     1.dp,
-                    if (uhqEnabled) accent.copy(alpha = 0.55f) else velvetColors.glassBorder,
+                    if (activeComboIndex > 0) accent.copy(alpha = 0.45f) else velvetColors.glassBorder,
                     RoundedCornerShape(20.dp),
                 )
                 .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.fillMaxWidth()) {
-                Text("UHQ Upscaler", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = velvetColors.text)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    when {
-                        uhqEnabled && !currentQuality.isNullOrBlank() ->
-                            "$currentQuality · ${activeUhqMode.label} · 32-bit float"
-                        uhqEnabled -> "${activeUhqMode.label} · 32-bit float headroom"
-                        else -> "Off · Standard raw playback"
+                    "Sound Mode",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = velvetColors.text,
+                )
+                Text(
+                    when (activeComboIndex) {
+                        3 -> buildString {
+                            append("ULT Bass + ${activeUhqMode.label}")
+                            if (!currentQuality.isNullOrBlank()) append(" · $currentQuality")
+                        }
+                        2 -> buildString {
+                            append("${activeUhqMode.label} · 32-bit float")
+                            if (!currentQuality.isNullOrBlank()) append(" · $currentQuality")
+                        }
+                        1 -> "Deep sub-bass & vocal punch"
+                        else -> "Off · Untouched raw playback"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = velvetColors.muted,
                 )
             }
+
+            // Clean 4-segment selector inside a calm tonal rail
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(velvetColors.raised.copy(alpha = 0.72f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                com.velvet.app.playback.UhqUpscalerProcessor.Mode.entries.forEach { mode ->
-                    val selected = activeUhqMode == mode
+                listOf("Off", "ULT Bass", "UHQ", "Both").forEachIndexed { idx, label ->
+                    val selected = activeComboIndex == idx
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) accent.copy(alpha = 0.20f) else velvetColors.raised)
-                            .border(
-                                1.dp,
-                                if (selected) accent.copy(alpha = 0.65f) else velvetColors.glassBorder,
-                                RoundedCornerShape(10.dp),
-                            )
-                            .clickable { library.updateEq { it.copy(uhqMode = mode.id) } }
-                            .padding(vertical = 8.dp),
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable {
+                                when (idx) {
+                                    0 -> library.updateEq {
+                                        it.copy(ultra = false, uhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF.id)
+                                    }
+                                    1 -> library.updateEq {
+                                        it.copy(ultra = true, uhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF.id)
+                                    }
+                                    2 -> library.updateEq {
+                                        it.copy(ultra = false, uhqMode = lastUhqId)
+                                    }
+                                    3 -> library.updateEq {
+                                        it.copy(ultra = true, uhqMode = lastUhqId)
+                                    }
+                                }
+                            }
+                            .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            mode.label,
+                            label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) velvetColors.accentText else velvetColors.muted,
@@ -238,6 +240,52 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     }
                 }
             }
+
+            // Soft profile sub-row shown only when UHQ or Both is active
+            if (uhqEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "UHQ Profile",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = velvetColors.muted,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    listOf(
+                        com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR,
+                        com.velvet.app.playback.UhqUpscalerProcessor.Mode.STUDIO_VIVID,
+                    ).forEach { profile ->
+                        val isPicked = activeUhqMode == profile
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isPicked) accent.copy(alpha = 0.16f) else velvetColors.raised.copy(alpha = 0.55f))
+                                .clickable { library.updateEq { it.copy(uhqMode = profile.id) } }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                profile.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isPicked) velvetColors.accentText else velvetColors.muted,
+                            )
+                        }
+                    }
+                }
+            }
+
+            ConsoleMeter(
+                progress = when (activeComboIndex) {
+                    3 -> 1f
+                    1, 2 -> 0.65f
+                    else -> 0f
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         // 2. Modern 10-Band Equalizer Console

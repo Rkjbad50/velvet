@@ -758,6 +758,7 @@ fun NowPlayingScreen(
     val settings by VelvetApp.library.data.collectAsStateWithLifecycle()
     val hiRes = !settings.dataSaver
     val ultra = settings.eq.ultra
+    val uhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(settings.eq.uhqMode)
     val quality = rememberQuality(song, hiRes)
     var lyricsAttempt by remember(song.id) { mutableIntStateOf(0) }
     val lyrics = key(song.id) { rememberLyrics(song, settings.autoLyrics, lyricsAttempt) }
@@ -1361,13 +1362,16 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(gap))
 
-                // Bottom 3 Action Cards (ULT Bass, Queue, Sleep Timer)
+                // Bottom 3 Action Cards (Sound Mode, Queue, Sleep Timer)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
                     PlayerBottomCards(
                         ultra = ultra,
+                        uhqMode = uhqMode,
                         sleep = sleep,
                         accent = accent,
-                        onUltraToggle = { VelvetApp.library.updateEq { it.copy(ultra = !it.ultra) } },
+                        onSoundModeSelected = { nextUltra, nextUhqId ->
+                            VelvetApp.library.updateEq { it.copy(ultra = nextUltra, uhqMode = nextUhqId) }
+                        },
                         onQueue = { showQueue = true },
                         onSleep = { showSleep = true },
                     )
@@ -1746,13 +1750,25 @@ private fun ModernControlDock(accent: Color) {
 @Composable
 private fun PlayerBottomCards(
     ultra: Boolean,
+    uhqMode: com.velvet.app.playback.UhqUpscalerProcessor.Mode,
     sleep: SleepTimer.State,
     accent: Color,
-    onUltraToggle: () -> Unit,
+    onSoundModeSelected: (Boolean, String) -> Unit,
     onQueue: () -> Unit,
     onSleep: () -> Unit,
 ) {
     val sleepActive = sleep != SleepTimer.State.Off
+    val uhqEnabled = uhqMode != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF
+    val soundModeActive = ultra || uhqEnabled
+    val soundModeIndex = when {
+        ultra && uhqEnabled -> 3
+        uhqEnabled -> 2
+        ultra -> 1
+        else -> 0
+    }
+    val preferredUhqId = if (uhqEnabled) uhqMode.id else com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR.id
+    val offUhqId = com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF.id
+    var showSoundMenu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val isDark = velvetColors.surface.luminance() < 0.5f
 
@@ -1798,7 +1814,7 @@ private fun PlayerBottomCards(
                 .padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Button 1: ULT Bass
+            // Button 1: Sound Mode (Off · ULT Bass · UHQ · Both)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1812,16 +1828,91 @@ private fun PlayerBottomCards(
                         try {
                             haptic.tapFeedback()
                         } catch (_: Exception) {}
-                        onUltraToggle()
+                        showSoundMenu = true
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    AppIcons.UltBass,
-                    contentDescription = "ULT Bass",
-                    tint = if (ultra) accent else velvetColors.muted,
-                    modifier = Modifier.size(24.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        AppIcons.UltBass,
+                        contentDescription = "Sound Mode",
+                        tint = if (soundModeActive) accent else velvetColors.muted,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    if (soundModeActive) {
+                        Text(
+                            text = when (soundModeIndex) {
+                                3 -> "BOTH"
+                                2 -> "UHQ"
+                                else -> "ULT"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showSoundMenu,
+                    onDismissRequest = { showSoundMenu = false },
+                    modifier = Modifier.background(velvetColors.raised),
+                ) {
+                    val options = listOf(
+                        Triple(0, "Off", "Neutral playback"),
+                        Triple(1, "ULT Bass", "Deep sub-bass & punch"),
+                        Triple(2, "UHQ Upscaler", "Crisper air & wider stage"),
+                        Triple(3, "Both", "ULT Bass + UHQ together"),
+                    )
+                    options.forEach { (idx, title, subtitle) ->
+                        val selected = idx == soundModeIndex
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .background(
+                                                if (selected) accent else velvetColors.muted.copy(alpha = 0.25f),
+                                                CircleShape,
+                                            ),
+                                    )
+                                    Column {
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) accent else velvetColors.text,
+                                        )
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = velvetColors.muted,
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                showSoundMenu = false
+                                try {
+                                    haptic.tapFeedback()
+                                } catch (_: Exception) {}
+                                when (idx) {
+                                    0 -> onSoundModeSelected(false, offUhqId)
+                                    1 -> onSoundModeSelected(true, offUhqId)
+                                    2 -> onSoundModeSelected(false, preferredUhqId)
+                                    else -> onSoundModeSelected(true, preferredUhqId)
+                                }
+                            },
+                        )
+                    }
+                }
             }
 
             Box(
