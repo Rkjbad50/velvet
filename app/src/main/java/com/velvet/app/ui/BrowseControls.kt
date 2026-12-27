@@ -221,56 +221,56 @@ internal fun CategoryHeroCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (canPlay) Color.White else Color.White.copy(alpha = 0.45f),
-                    enabled = canPlay,
-                    onClick = onPlay,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (canPlay) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        onClick = onPlay,
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.Black.copy(alpha = if (canPlay) 1f else 0.55f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Play",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black.copy(alpha = if (canPlay) 1f else 0.55f),
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Play",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black,
+                            )
+                        }
                     }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = if (canPlay) 0.28f else 0.16f),
-                    enabled = canPlay,
-                    onClick = onShuffle,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.28f),
+                        onClick = onShuffle,
                     ) {
-                        Icon(
-                            imageVector = AppIcons.Shuffle,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = if (canPlay) 1f else 0.55f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Shuffle",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = if (canPlay) 1f else 0.55f),
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Shuffle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Shuffle",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }

@@ -329,8 +329,20 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
         (content?.trendingTracks.orEmpty() + content?.moreTracks.orEmpty()).distinctBy { it.id }
     }
     val sessionId = "genre:${spec.id}"
-    val playbackContext = remember(spec.id, spec.title) {
-        PlaybackContext(id = sessionId, type = RecentType.REMOTE_PLAYLIST, title = spec.title, subtitle = "Genre", artworkUrl = null)
+    val genreArtworkUrl = remember(allSongs, content) {
+        allSongs.firstOrNull { !it.thumb.isNullOrBlank() }?.thumb
+            ?: content?.latestAlbums?.firstOrNull { !it.thumb.isNullOrBlank() }?.thumb
+            ?: content?.curatedPlaylists?.firstOrNull { !it.thumb.isNullOrBlank() }?.thumb
+            ?: content?.artists?.firstOrNull { !it.thumb.isNullOrBlank() }?.thumb
+    }
+    val playbackContext = remember(spec.id, spec.title, genreArtworkUrl) {
+        PlaybackContext(
+            id = sessionId,
+            type = RecentType.REMOTE_PLAYLIST,
+            title = spec.title,
+            subtitle = "Genre",
+            artworkUrl = genreArtworkUrl,
+        )
     }
 
     fun openCard(card: YtmRsCard, shelfSongs: List<Song> = emptyList()) {
@@ -343,12 +355,13 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                     else -> listOf(t.song)
                 }.distinctBy { it.id }
                 val idx = pool.indexOfFirst { it.id == t.song.id }.coerceAtLeast(0)
+                val ctx = playbackContext.copy(artworkUrl = t.song.thumb?.takeIf { it.isNotBlank() } ?: genreArtworkUrl)
                 PlayerConnection.play(
                     songs = pool,
                     startIndex = idx,
                     radio = pool.size <= 1,
                     playlistId = sessionId,
-                    context = playbackContext,
+                    context = ctx,
                 )
             }
             is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))

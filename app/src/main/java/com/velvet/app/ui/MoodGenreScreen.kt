@@ -184,13 +184,29 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
             .distinctBy { it.id }
     }
     val sessionId = remember(params) { "mood:${params.take(48)}" }
-    val playbackContext = remember(sessionId, resolvedTitle) {
+    val categoryArtworkUrl = remember(allPageSongs, page) {
+        allPageSongs.firstOrNull { !it.thumb.isNullOrBlank() }?.thumb
+            ?: page?.shelves
+                .orEmpty()
+                .asSequence()
+                .flatMap { it.cards.asSequence() }
+                .mapNotNull { card ->
+                    when (val t = card.target) {
+                        is YtmRsTarget.AlbumTarget -> t.album.thumb
+                        is YtmRsTarget.PlaylistTarget -> t.playlist.thumb
+                        is YtmRsTarget.SongTarget -> t.song.thumb
+                        is YtmRsTarget.ArtistTarget -> t.artist.thumb
+                    } ?: card.thumb
+                }
+                .firstOrNull { it.isNotBlank() }
+    }
+    val playbackContext = remember(sessionId, resolvedTitle, categoryArtworkUrl) {
         PlaybackContext(
             id = sessionId,
             type = RecentType.REMOTE_PLAYLIST,
             title = resolvedTitle,
             subtitle = "Moods & Genres",
-            artworkUrl = null,
+            artworkUrl = categoryArtworkUrl,
         )
     }
 
@@ -202,13 +218,14 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
             else -> listOf(tapped)
         }.distinctBy { it.id }
         val startIdx = pool.indexOfFirst { it.id == tapped.id }.coerceAtLeast(0)
+        val ctx = playbackContext.copy(artworkUrl = tapped.thumb?.takeIf { it.isNotBlank() } ?: categoryArtworkUrl)
         // If only a single track exists on the page, start radio so queue is never dead-empty.
         PlayerConnection.play(
             songs = pool,
             startIndex = startIdx,
             radio = pool.size <= 1,
             playlistId = sessionId,
-            context = playbackContext,
+            context = ctx,
         )
     }
 
