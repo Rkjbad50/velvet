@@ -1280,17 +1280,17 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(gap * 0.7f))
+                Spacer(Modifier.height(gap * 0.8f))
 
-                // Display-only live synced lyric line centered symmetrically between cover art & title
-                // with dynamic fixed slot height so cover art NEVER shifts or resizes.
+                // Display-only left-aligned live synced lyric line with karaoke/lipsync word highlight
+                // positioned close to the title inside a fixed dynamic slot (zero cover art jump).
                 LiveSyncedLyricLine(
                     lyrics = lyrics,
                     textColor = npText,
                     slotHeight = lyricSlotHeight,
                 )
 
-                Spacer(Modifier.height(gap * 0.7f))
+                Spacer(Modifier.height(gap * 0.45f))
 
                 // Track Info & Favorite Row
                 Row(
@@ -1524,15 +1524,21 @@ private fun LiveSyncedLyricLine(
     slotHeight: androidx.compose.ui.unit.Dp,
 ) {
     val result = (lyrics as? LyricsState.Found)?.result
-    val position = if (result != null && result.synced) rememberPosition(160) else 0L
-    val activeLine = remember(result, position / 160L) {
-        if (result == null || !result.synced) return@remember ""
+    val position = if (result != null && result.synced) rememberPosition(80) else 0L
+    val lineWindow = remember(result, position / 80L) {
+        if (result == null || !result.synced) return@remember Triple("", 0f, -1)
         val lines = result.lines
         var idx = -1
         for (i in lines.indices) {
             if (lines[i].timeMs <= position) idx = i else break
         }
-        if (idx >= 0) lines[idx].text.trim() else ""
+        if (idx < 0) return@remember Triple("", 0f, -1)
+        val text = lines[idx].text.trim()
+        val startMs = lines[idx].timeMs
+        val endMs = lines.getOrNull(idx + 1)?.timeMs ?: (startMs + 3_500L)
+        val dur = (endMs - startMs).coerceAtLeast(400L)
+        val frac = ((position - startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+        Triple(text, frac, idx)
     }
     // Always reserve exact dynamic slot height so cover art NEVER resizes or jumps.
     Box(
@@ -1540,30 +1546,37 @@ private fun LiveSyncedLyricLine(
             .fillMaxWidth()
             .height(slotHeight)
             .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        AnimatedContent(
-            targetState = activeLine,
-            transitionSpec = {
-                fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
-            },
-            label = "npLiveLyricLine",
-        ) { line ->
-            if (line.isNotBlank()) {
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Light,
-                        fontSize = 14.5.sp,
-                        lineHeight = 19.sp,
-                        letterSpacing = 0.1.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    ),
-                    color = textColor.copy(alpha = 0.72f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        val (lineText, progress, _) = lineWindow
+        if (lineText.isNotBlank()) {
+            val words = remember(lineText) { lineText.split(' ').filter { it.isNotEmpty() } }
+            val highlightCount = (kotlin.math.ceil(words.size * progress.toDouble()).toInt()).coerceIn(0, words.size)
+            val annotated = androidx.compose.ui.text.buildAnnotatedString {
+                words.forEachIndexed { wIdx, word ->
+                    if (wIdx > 0) append(' ')
+                    val sung = wIdx < highlightCount
+                    pushStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            color = textColor.copy(alpha = if (sung) 0.94f else 0.42f),
+                            fontWeight = if (sung) FontWeight.Medium else FontWeight.Light,
+                        ),
+                    )
+                    append(word)
+                    pop()
+                }
             }
+            Text(
+                text = annotated,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    letterSpacing = 0.05.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
