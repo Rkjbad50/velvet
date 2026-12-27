@@ -369,8 +369,8 @@ fun WavySeekBar(
 
         when (style.uppercase()) {
             "WIDE" -> {
-                // Sleek capsule slider with crisp circular accent thumb matching reference Now Playing UI
-                val trackHeight = 6.dp.toPx()
+                // M3 expressive wider capsule slider with dynamic height-proportional track & thumb
+                val trackHeight = (height * 0.26f)
                 val pillRadius = trackHeight / 2f
                 // Unplayed background capsule
                 drawRoundRect(
@@ -388,12 +388,12 @@ fun WavySeekBar(
                         cornerRadius = CornerRadius(pillRadius, pillRadius),
                     )
                 }
-                // Crisp circular accent handle with subtle glow halo
-                val thumbRadius = 7.dp.toPx() * (0.94f + 0.12f * thumbScale)
+                // Crisp circular accent handle scaled dynamically with track thickness
+                val thumbRadius = (trackHeight * 0.88f) * (0.94f + 0.12f * thumbScale)
                 val thumbCenter = Offset(playheadX, centerY)
                 drawCircle(
                     color = playheadColor.copy(alpha = haloAlpha * 0.72f),
-                    radius = thumbRadius + (if (isDragging) 6.dp.toPx() else 3.dp.toPx()),
+                    radius = thumbRadius + (trackHeight * (if (isDragging) 0.55f else 0.28f)),
                     center = thumbCenter,
                 )
                 drawCircle(

@@ -839,8 +839,10 @@ fun NowPlayingScreen(
                     ),
             )
 
-            val gap = if (maxHeight < 720.dp) 6.dp else 10.dp
-            val bottomPadding = if (maxHeight < 720.dp) 14.dp else 22.dp
+            // Fully dynamic spacing derived from available viewport height (zero hardcoded layout gaps)
+            val gap = maxHeight * 0.017f
+            val lyricSlotHeight = maxHeight * 0.056f
+            val bottomPadding = maxHeight * 0.036f
             var dragPullPx by remember { mutableFloatStateOf(0f) }
             val nextSong = PlayerConnection.upcomingNextSong
             val prevSong = PlayerConnection.previousTrackSong
@@ -1051,13 +1053,12 @@ fun NowPlayingScreen(
                         .weight(1f)
                         .fillMaxWidth()
                         .clipToBounds(),
-                    contentAlignment = Alignment.BottomCenter,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    // Responsive Spotify-proportional square cover art with crisp 8dp corners.
-                    // Anchored to BottomCenter inside the flex slot so tall phones never create a void above lyrics.
-                    val artworkSize = minOf(maxWidth - 4.dp, maxHeight - 20.dp, 540.dp)
+                    // Naturally centered square cover art sized proportionally to available slot
+                    val artworkSize = minOf(maxWidth * 0.96f, maxHeight * 0.94f)
                     if (artworkSize > 16.dp) {
-                        val artworkCorner = 8.dp
+                        val artworkCorner = artworkSize * 0.024f
                         val artPlayScale by animateFloatAsState(
                             targetValue = if (isPlaying) 1f else 0.92f,
                             animationSpec = spring(dampingRatio = 0.76f, stiffness = 260f),
@@ -1082,10 +1083,8 @@ fun NowPlayingScreen(
                         val absProgress = (abs(offset) / stridePx).coerceIn(0f, 1f)
 
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = 12.dp, bottom = 10.dp),
-                            contentAlignment = Alignment.BottomCenter,
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1281,16 +1280,17 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(gap * 0.6f))
 
-                // Spotify-style display-only live synced lyric line with FIXED height slot
+                // Display-only live synced lyric line with dynamic FIXED height slot
                 // so cover art NEVER shifts or resizes when lyrics appear, wrap, or clear.
                 LiveSyncedLyricLine(
                     lyrics = lyrics,
                     textColor = npText,
+                    slotHeight = lyricSlotHeight,
                 )
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(gap * 0.45f))
 
                 // Track Info & Favorite Row
                 Row(
@@ -1354,7 +1354,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(gap * 1.15f))
 
                 // Dynamic Seekbar & Timers (decoupled composable so live ticks never recompose full player)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
@@ -1367,14 +1367,14 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(gap * 0.85f))
 
-                // Playback Controls Dock (Clicky, Spring-Responsive & Accent Themed)
+                // Playback Controls Dock (dynamic proportional Play/Pause radius & spacing)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
                     ModernControlDock(accent = accent)
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(gap * 1.65f))
 
                 // Bottom 3 Action Cards (Sound Mode, Queue, Sleep Timer)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
@@ -1521,6 +1521,7 @@ private fun SyncedLyricsOverlay(
 private fun LiveSyncedLyricLine(
     lyrics: LyricsState,
     textColor: Color,
+    slotHeight: androidx.compose.ui.unit.Dp,
 ) {
     val result = (lyrics as? LyricsState.Found)?.result
     val position = if (result != null && result.synced) rememberPosition(160) else 0L
@@ -1533,11 +1534,11 @@ private fun LiveSyncedLyricLine(
         }
         if (idx >= 0) lines[idx].text.trim() else ""
     }
-    // Always reserve exact fixed slot height so cover art NEVER resizes or jumps.
+    // Always reserve exact dynamic slot height so cover art NEVER resizes or jumps.
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(slotHeight)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.BottomStart,
     ) {
@@ -1570,13 +1571,20 @@ private fun LiveSyncedLyricLine(
 private fun ModernControlDock(accent: Color) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    Row(
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
+        val playCircleSize = maxWidth * 0.21f
+        val playGlyphSize = playCircleSize * 0.48f
+        val skipIconSize = maxWidth * 0.095f
+        val sideIconSize = maxWidth * 0.068f
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         val shuffleMode = PlayerConnection.shuffleMode
         val shuffleInteractionSource = remember { MutableInteractionSource() }
         val isShufflePressed by shuffleInteractionSource.collectIsPressedAsState()
@@ -1612,7 +1620,7 @@ private fun ModernControlDock(accent: Color) {
                         ShuffleMode.SMART -> "Smart Shuffle on"
                     },
                     tint = if (shuffleMode == ShuffleMode.OFF) velvetColors.muted else accent,
-                    modifier = Modifier.size(if (isSmart) 25.dp else 24.dp),
+                    modifier = Modifier.size(sideIconSize),
                 )
                 if (shuffleMode != ShuffleMode.OFF) {
                     Spacer(Modifier.height(3.dp))
@@ -1662,7 +1670,7 @@ private fun ModernControlDock(accent: Color) {
                 AppIcons.SkipPrevious,
                 contentDescription = "Previous",
                 tint = velvetColors.text,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(skipIconSize),
             )
         }
 
@@ -1684,7 +1692,7 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(playPauseScale)
-                .size(64.dp)
+                .size(playCircleSize)
                 .shadow(
                     elevation = if (isPressed) 4.dp else 12.dp,
                     shape = CircleShape,
@@ -1714,7 +1722,7 @@ private fun ModernControlDock(accent: Color) {
             ) { state ->
                 when (state) {
                     2 -> CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(playGlyphSize * 0.82f),
                         color = playPauseIconColor,
                         strokeWidth = 2.8.dp,
                     )
@@ -1722,13 +1730,13 @@ private fun ModernControlDock(accent: Color) {
                         AppIcons.Pause,
                         contentDescription = "Pause",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(playGlyphSize),
                     )
                     else -> Icon(
                         AppIcons.Play,
                         contentDescription = "Play",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(playGlyphSize),
                     )
                 }
             }
@@ -1762,7 +1770,7 @@ private fun ModernControlDock(accent: Color) {
                 AppIcons.SkipNext,
                 contentDescription = "Next",
                 tint = velvetColors.text,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(skipIconSize),
             )
         }
 
@@ -1796,7 +1804,7 @@ private fun ModernControlDock(accent: Color) {
                     if (repeatMode == Player.REPEAT_MODE_ONE) AppIcons.RepeatOne else AppIcons.Repeat,
                     contentDescription = "Repeat",
                     tint = if (repeatMode == Player.REPEAT_MODE_OFF) velvetColors.muted else accent,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(sideIconSize),
                 )
                 if (repeatMode != Player.REPEAT_MODE_OFF) {
                     Spacer(Modifier.height(3.dp))
@@ -1807,6 +1815,7 @@ private fun ModernControlDock(accent: Color) {
                     )
                 }
             }
+        }
         }
     }
 }
