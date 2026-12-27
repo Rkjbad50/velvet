@@ -2003,53 +2003,8 @@ object PlayerConnection {
         endlessRefillInFlightForSeed = targetSeed.id
         endlessRefillJob = runwayBgScope.launch {
             try {
-                // If seed is a native JioSaavn id (`js_<id>`), resolve a related seed via JioSaavn/YTM search
-                val isSaavnSeed = com.velvet.app.data.JioSaavnSource.isJioSaavnId(targetSeed.id)
-                val radioVideoId = if (isSaavnSeed) {
-                    val saavnRelated = runCatching {
-                        com.velvet.app.data.JioSaavnSource.searchSongs(
-                            "${targetSeed.artist.substringBefore(',')} ${targetSeed.title}".trim(),
-                            limit = 20,
-                        )
-                    }.getOrDefault(emptyList())
-                    if (saavnRelated.size >= 4) {
-                        val nextToken: String? = null
-                        withContext(Dispatchers.Main) {
-                            val existingIds = buildSet {
-                                current?.id?.let(::add)
-                                queueManager.current?.id?.let(::add)
-                                queueManager.upNext.forEach { add(it.song.id) }
-                                queueManager.userQueue.forEach { add(it.song.id) }
-                                queueManager.history.takeLast(12).forEach { add(it.id) }
-                            }
-                            val fresh = saavnRelated.filter { it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it) }.distinctBy { it.id }.take(20)
-                            if (fresh.isNotEmpty()) {
-                                val wasEmpty = queueManager.upNext.isEmpty() && queueManager.userQueue.isEmpty()
-                                queueManager.appendAutoplay(fresh)
-                                if (autoPlayNext && wasEmpty) {
-                                    recordCurrentPlaybackEnd(endReason = null)
-                                    queueManager.advance(manual = true)
-                                }
-                                syncQueueState()
-                                syncToExoPlayer()
-                                android.util.Log.i("EndlessQueue", "JioSaavn appended ${fresh.size} tracks (total upNext=${queueManager.upNext.size})")
-                            }
-                            isAutoplayLoading = false
-                            endlessRefillInFlightForSeed = null
-                        }
-                        return@launch
-                    }
-                    null
-                } else {
-                    targetSeed.id
-                }
-                if (radioVideoId == null) {
-                    withContext(Dispatchers.Main) {
-                        isAutoplayLoading = false
-                        endlessRefillInFlightForSeed = null
-                    }
-                    return@launch
-                }
+                // Pure YTM Car: always discover endless queue & autoplay from YouTube Music /next radio!
+                val radioVideoId = targetSeed.id
                 // Direct ytm-rs / vivi-music pattern: one single /next call returns 40-50 ordered audio tracks + continuation
                 var page = runCatching {
                     com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
