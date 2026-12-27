@@ -1280,17 +1280,17 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(gap * 0.25f))
+                Spacer(Modifier.height(gap * 0.7f))
 
-                // Display-only live synced lyric line with dynamic FIXED height slot
-                // so cover art NEVER shifts or resizes when lyrics appear, wrap, or clear.
+                // Display-only live synced lyric line centered symmetrically between cover art & title
+                // with dynamic fixed slot height so cover art NEVER shifts or resizes.
                 LiveSyncedLyricLine(
                     lyrics = lyrics,
                     textColor = npText,
                     slotHeight = lyricSlotHeight,
                 )
 
-                Spacer(Modifier.height(gap * 1.15f))
+                Spacer(Modifier.height(gap * 0.7f))
 
                 // Track Info & Favorite Row
                 Row(
@@ -1540,7 +1540,7 @@ private fun LiveSyncedLyricLine(
             .fillMaxWidth()
             .height(slotHeight)
             .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
             targetState = activeLine,
@@ -1553,12 +1553,13 @@ private fun LiveSyncedLyricLine(
                 Text(
                     text = line,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 15.5.sp,
-                        lineHeight = 20.sp,
-                        letterSpacing = 0.sp,
+                        fontWeight = FontWeight.Light,
+                        fontSize = 14.5.sp,
+                        lineHeight = 19.sp,
+                        letterSpacing = 0.1.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     ),
-                    color = textColor.copy(alpha = 0.86f),
+                    color = textColor.copy(alpha = 0.72f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
