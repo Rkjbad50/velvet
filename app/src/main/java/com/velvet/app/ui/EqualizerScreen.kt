@@ -149,7 +149,10 @@ fun EqualizerScreen(onBack: () -> Unit) {
             eq.ultra -> 1
             else -> 0
         }
-        val lastUhqId = if (uhqEnabled) activeUhqMode.id else com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR.id
+        val rememberedUhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.lastUhqProfile)
+            .takeIf { it != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF }
+            ?: com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR
+        val lastUhqId = if (uhqEnabled) activeUhqMode.id else rememberedUhqMode.id
         Column(
             Modifier
                 .padding(horizontal = 20.dp, vertical = 14.dp)
@@ -263,7 +266,9 @@ fun EqualizerScreen(onBack: () -> Unit) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isPicked) accent.copy(alpha = 0.16f) else velvetColors.raised.copy(alpha = 0.55f))
-                                .clickable { library.updateEq { it.copy(uhqMode = profile.id) } }
+                                .clickable {
+                                    library.updateEq { it.copy(uhqMode = profile.id, lastUhqProfile = profile.id) }
+                                }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center,
                         ) {

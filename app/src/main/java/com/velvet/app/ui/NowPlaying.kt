@@ -759,6 +759,9 @@ fun NowPlayingScreen(
     val hiRes = !settings.dataSaver
     val ultra = settings.eq.ultra
     val uhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(settings.eq.uhqMode)
+    val lastUhqProfile = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(settings.eq.lastUhqProfile)
+        .takeIf { it != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF }
+        ?: com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR
     val quality = rememberQuality(song, hiRes)
     var lyricsAttempt by remember(song.id) { mutableIntStateOf(0) }
     val lyrics = key(song.id) { rememberLyrics(song, settings.autoLyrics, lyricsAttempt) }
@@ -1367,6 +1370,7 @@ fun NowPlayingScreen(
                     PlayerBottomCards(
                         ultra = ultra,
                         uhqMode = uhqMode,
+                        lastUhqProfile = lastUhqProfile,
                         sleep = sleep,
                         accent = accent,
                         onSoundModeSelected = { nextUltra, nextUhqId ->
@@ -1751,6 +1755,7 @@ private fun ModernControlDock(accent: Color) {
 private fun PlayerBottomCards(
     ultra: Boolean,
     uhqMode: com.velvet.app.playback.UhqUpscalerProcessor.Mode,
+    lastUhqProfile: com.velvet.app.playback.UhqUpscalerProcessor.Mode,
     sleep: SleepTimer.State,
     accent: Color,
     onSoundModeSelected: (Boolean, String) -> Unit,
@@ -1766,7 +1771,8 @@ private fun PlayerBottomCards(
         ultra -> 1
         else -> 0
     }
-    val preferredUhqId = if (uhqEnabled) uhqMode.id else com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR.id
+    val preferredUhqMode = if (uhqEnabled) uhqMode else lastUhqProfile
+    val preferredUhqId = preferredUhqMode.id
     val offUhqId = com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF.id
     var showSoundMenu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
@@ -1864,8 +1870,8 @@ private fun PlayerBottomCards(
                     val options = listOf(
                         Triple(0, "Off", "Neutral playback"),
                         Triple(1, "ULT Bass", "Deep sub-bass & punch"),
-                        Triple(2, "UHQ Upscaler", "Crisper air & wider stage"),
-                        Triple(3, "Both", "ULT Bass + UHQ together"),
+                        Triple(2, "UHQ Upscaler", preferredUhqMode.label),
+                        Triple(3, "Both", "ULT Bass + ${preferredUhqMode.label}"),
                     )
                     options.forEach { (idx, title, subtitle) ->
                         val selected = idx == soundModeIndex

@@ -36,6 +36,7 @@ data class EqSettings(
     val loudness: Int = 0,
     val ultra: Boolean = false,
     val uhqMode: String = "OFF",
+    val lastUhqProfile: String = "BIT_AIR",
     val crossfadeSeconds: Int = 0,
     val crossfadeStyle: String = "SMOOTH",
 )
