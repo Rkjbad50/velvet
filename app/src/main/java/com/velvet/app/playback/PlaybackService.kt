@@ -301,8 +301,12 @@ class PlaybackService : MediaSessionService() {
         if (spec.uri.scheme != SONG_SCHEME) return spec
         val id = spec.uri.lastPathSegment?.takeIf(::isValidVideoId) ?: throw IOException("Invalid song")
 
+        val hint = PlayerConnection.current?.takeIf { it.id == id }
+            ?: PlayerConnection.queueManager.upNext.find { it.song.id == id }?.song
+            ?: PlayerConnection.queueManager.userQueue.find { it.song.id == id }?.song
+            ?: PlayerConnection.queueManager.history.find { it.id == id }
         val stream = try {
-            StreamResolver.resolve(id)
+            StreamResolver.resolve(id, hint)
         } catch (e: IOException) {
             throw e
         } catch (e: Exception) {
@@ -508,6 +512,7 @@ class PlaybackService : MediaSessionService() {
                 else -> "OFF"
             }
             val newSong = mediaItem.toSong()
+            StreamResolver.rememberSongHint(newSong)
             VelvetApp.eventRecorderOrNull()?.onMediaItemTransitionInService(
                 newSong = newSong,
                 transitionReason = transitionName,
@@ -607,6 +612,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun handleError(error: PlaybackException) {
+        if (crossfadeActive) {
+            cancelCrossfade(restoreVolume = true, reason = "playerError")
+        }
         val id = exo.currentMediaItem?.mediaId ?: return
         VelvetApp.eventRecorderOrNull()?.onTrackPlaybackError(id)
         healingLadder.selfHealingEnabled = VelvetApp.library.data.value.selfHealingEnabled
@@ -887,11 +895,13 @@ class PlaybackService : MediaSessionService() {
         val total = exo.mediaItemCount
         if (curIdx < 0 || total <= 1) return
 
-        val nextIds = ((curIdx + 1) until minOf(total, curIdx + 1 + StreamResolver.UPCOMING_PREFETCH_COUNT))
-            .map { exo.getMediaItemAt(it).mediaId }
-            .filter { it.isNotBlank() }
-        if (nextIds.isEmpty()) return
+        val nextSongs = ((curIdx + 1) until minOf(total, curIdx + 1 + StreamResolver.UPCOMING_PREFETCH_COUNT))
+            .map { exo.getMediaItemAt(it).toSong() }
+            .filter { it.id.isNotBlank() }
+        if (nextSongs.isEmpty()) return
+        StreamResolver.rememberSongHints(nextSongs)
 
+        val nextIds = nextSongs.map { it.id }
         StreamResolver.prefetchUpcoming(
             videoIds = nextIds,
             count = StreamResolver.UPCOMING_PREFETCH_COUNT,

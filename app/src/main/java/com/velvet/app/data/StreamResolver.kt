@@ -91,7 +91,19 @@ object StreamResolver {
     // Fast-path health + Vivi Music-style per-video failed client blacklist (5-min TTL)
     private data class FailedClients(val clients: Set<String>, val failedAtMs: Long)
     private val failedClientsByVideo = BoundedCache<String, FailedClients>(200)
+    private val songHintsById = BoundedCache<String, Song>(400)
     private val fullOnly = BoundedCache<String, Boolean>(500)
+
+    /** Stores lightweight Song metadata so Tier-1 JioSaavn matching can complement YouTube cleanly. */
+    fun rememberSongHint(song: Song) {
+        if (song.id.isNotBlank() && song.title.isNotBlank()) {
+            songHintsById[song.id] = song
+        }
+    }
+
+    fun rememberSongHints(songs: List<Song>) {
+        songs.forEach(::rememberSongHint)
+    }
     private val fastPlaybackFailures = AtomicInteger()
     private val fastLookupFailuresInARow = AtomicInteger()
     @Volatile
@@ -299,6 +311,11 @@ object StreamResolver {
      */
     fun resolve(videoId: String): Resolved = resolveInternal(videoId, isPrefetch = false)
 
+    fun resolve(videoId: String, songHint: Song?): Resolved {
+        if (songHint != null) rememberSongHint(songHint)
+        return resolveInternal(videoId, isPrefetch = false)
+    }
+
     internal fun resolveInternal(videoId: String, isPrefetch: Boolean): Resolved {
         if (!isValidVideoId(videoId)) throw IOException("Invalid video id")
         val saver = dataSaver
@@ -361,11 +378,23 @@ object StreamResolver {
                 testProvider(videoId)
             } else {
                 val failedClients = failedClientsFor(videoId)
+                val hint = songHintsById[videoId]
                 val isFastAllowed = fastPathAllowed(videoId) && CLIENT_VISIONOS !in failedClients
-                // Live phone logs (Builds 296–297) proved VISIONOS (clean HTTP GET) is ~5x faster than
-                // NewPipe (~300-500ms vs ~2.5s) and both recover cleanly via SelfHealing (P1 keeps VISIONOS alive).
-                // Order: 1) VisionOS (Fast) -> 2) InnerTube (ANDROID_VR, n-deobfuscated) -> 3) NewPipeExtractor (Full)
-                (if (isFastAllowed) {
+                // Unified complementary order (zero conflict, zero racing):
+                //   Tier 1: JioSaavn direct 320 kbps CDN (exact title+artist+duration match; 0% YouTube 403)
+                //   Tier 2: YouTube fallback (VisionOS -> ANDROID_VR -> NewPipeExtractor)
+                (if (hint != null && JioSaavnSource.CLIENT_JIOSAAVN !in failedClients) {
+                    clientName = "JioSaavn (320K)"
+                    runCatching {
+                        JioSaavnSource.resolve(
+                            videoId = videoId,
+                            title = hint.title,
+                            artist = hint.artist,
+                            durationSec = hint.durationSec.toInt(),
+                            dataSaver = saver,
+                        )
+                    }.getOrNull()
+                } else null) ?: (if (isFastAllowed) {
                     clientName = "VisionOS (Fast)"
                     fetchFastOrNull(videoId, saver)
                 } else null) ?: (if (CLIENT_ANDROID_VR !in failedClients) {
