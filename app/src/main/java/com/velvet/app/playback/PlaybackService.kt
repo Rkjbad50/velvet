@@ -77,14 +77,18 @@ class PlaybackService : MediaSessionService() {
     private lateinit var sharedMediaSourceFactory: DefaultMediaSourceFactory
     private val requestNumber = AtomicLong()
 
-    // Clean v1.6 single-clock Crossfade state: operates purely on the primary `exo` deck.
-    // Zero dual-AudioTrack race, zero repeated words, 100% ULT Bass & UHQ compatible.
+    // True overlapping dual-deck Crossfade sharing primary `exo.audioSessionId` so
+    // ULT Bass, EQ, Virtualizer, LoudnessEnhancer & UHQ stay 100% active on BOTH decks.
+    // The secondary deck is pre-warmed 4.5s early and released immediately after handoff (0 idle RAM).
     @Volatile private var crossfadeSeconds: Int = 0
     @Volatile private var crossfadeStyle: CrossfadeStyle = CrossfadeStyle.SMOOTH
     private var crossfadeWatchJob: Job? = null
     private var crossfadeRampJob: Job? = null
+    private var crossfadeDeck: ExoPlayer? = null
+    private var crossfadeDeckMediaId: String? = null
     private var crossfadeArmedForMediaId: String? = null
     @Volatile private var crossfadeActive: Boolean = false
+    @Volatile private var crossfadeHandingOff: Boolean = false
 
     private var failuresInARow = 0
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
@@ -218,7 +222,7 @@ class PlaybackService : MediaSessionService() {
         gaplessPauseJob = null
         crossfadeWatchJob?.cancel()
         crossfadeWatchJob = null
-        cancelCrossfade(restoreVolume = false)
+        cancelCrossfade(restoreVolume = false, reason = "onDestroy")
         val destroyedSessionId = announcedSessionId
         scope.cancel()
         audioFxScope.cancel()
@@ -779,18 +783,80 @@ class PlaybackService : MediaSessionService() {
      * Any HTTP 403/410 encountered during pre-warming is healed silently in the background by
      * invalidating the failed client and re-warming with the next client before the user taps Next/Prev.
      */
+    private fun buildCrossfadeDeckPlayer(mediaSourceFactory: DefaultMediaSourceFactory): ExoPlayer {
+        val deckUhq = UhqUpscalerProcessor().apply {
+            mode = UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
+            sourceBitrateKbps = uhqUpscaler.sourceBitrateKbps
+        }
+        val audioSession = if (::exo.isInitialized) exo.audioSessionId else C.AUDIO_SESSION_ID_UNSET
+        val p = ExoPlayer.Builder(this, toneRenderersFactory(deckUhq))
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                // Never steal audio focus from primary `exo`!
+                false,
+            )
+            .setHandleAudioBecomingNoisy(false)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(2_500, 18_000, 500, 1_200)
+                    .setTargetBufferBytes(4 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
+            )
+            .build()
+        if (audioSession != C.AUDIO_SESSION_ID_UNSET && audioSession > 0) {
+            runCatching { p.audioSessionId = audioSession }
+        }
+        p.volume = 0f
+        return p
+    }
+
+    private fun releaseCrossfadeDeck() {
+        val d = crossfadeDeck ?: return
+        crossfadeDeck = null
+        crossfadeDeckMediaId = null
+        runCatching {
+            d.playWhenReady = false
+            d.stop()
+            d.clearMediaItems()
+            d.release()
+        }
+    }
+
+    private fun ensureCrossfadeDeckPrepared(nextItem: androidx.media3.common.MediaItem) {
+        if (!::sharedMediaSourceFactory.isInitialized) return
+        if (crossfadeDeck != null && crossfadeDeckMediaId == nextItem.mediaId) return
+        releaseCrossfadeDeck()
+        val deck = buildCrossfadeDeckPlayer(sharedMediaSourceFactory)
+        crossfadeDeck = deck
+        crossfadeDeckMediaId = nextItem.mediaId
+        deck.setMediaItem(nextItem)
+        deck.volume = 0f
+        deck.playWhenReady = false
+        deck.prepare()
+        android.util.Log.i("Crossfade", "Pre-warming incoming deck for ${nextItem.mediaId} (sharedSession=${deck.audioSessionId})")
+    }
+
     private fun startCrossfadeWatcher() {
         crossfadeWatchJob?.cancel()
         crossfadeWatchJob = scope.launch {
             while (isActive) {
-                delay(120L)
+                delay(100L)
                 val sec = crossfadeSeconds
                 if (sec <= 0 || crossfadeActive || !::exo.isInitialized) continue
                 if (!exo.isPlaying || exo.playbackState != Player.STATE_READY) continue
                 if (SleepTimer.state.value is SleepTimer.State.EndOfSong) continue
                 if (exo.repeatMode == Player.REPEAT_MODE_ONE) continue
                 val nextIdx = exo.nextMediaItemIndex
-                if (nextIdx == C.INDEX_UNSET) continue
+                if (nextIdx == C.INDEX_UNSET) {
+                    if (crossfadeDeck != null) releaseCrossfadeDeck()
+                    continue
+                }
                 val dur = exo.duration
                 if (dur <= 0L || dur == C.TIME_UNSET) continue
                 val pos = exo.currentPosition
@@ -798,110 +864,139 @@ class PlaybackService : MediaSessionService() {
                 val fadeMs = sec * 1000L
                 val curItem = exo.currentMediaItem ?: continue
                 if (curItem.mediaId == crossfadeArmedForMediaId) continue
-                // Guard against songs shorter than 2× fade window
-                val effectiveFadeMs = minOf(fadeMs, dur / 2L).coerceAtLeast(1_000L)
-                // Trigger cleanly inside the FULL effectiveFadeMs window (no halfFade/400ms dead zone!)
-                if (remaining in 80L..effectiveFadeMs) {
+                val effectiveFadeMs = minOf(fadeMs, dur / 2L).coerceAtLeast(1_500L)
+                val prewarmLeadMs = effectiveFadeMs + 4_500L
+                val nextItem = runCatching { exo.getMediaItemAt(nextIdx) }.getOrNull() ?: continue
+
+                // 1) Pre-buffer Song B silently 4.5s before the overlap window opens
+                if (remaining in (effectiveFadeMs + 1L)..prewarmLeadMs) {
+                    ensureCrossfadeDeckPrepared(nextItem)
+                }
+
+                // 2) Start TRUE overlapping dual-deck crossfade at exact remaining <= effectiveFadeMs
+                if (remaining in 120L..effectiveFadeMs) {
                     crossfadeArmedForMediaId = curItem.mediaId
+                    ensureCrossfadeDeckPrepared(nextItem)
                     android.util.Log.i(
                         "Crossfade",
-                        "Armed ${curItem.mediaId} remaining=${remaining}ms fadeMs=${effectiveFadeMs}ms style=${crossfadeStyle.id}",
+                        "Armed dual-deck ${curItem.mediaId} -> ${nextItem.mediaId} remaining=${remaining}ms fadeMs=${effectiveFadeMs}ms style=${crossfadeStyle.id}",
                     )
-                    beginCrossfade(curItem, pos, effectiveFadeMs, crossfadeStyle)
+                    beginCrossfade(curItem, nextItem, effectiveFadeMs, crossfadeStyle)
                 }
             }
         }
     }
 
     /**
-     * Clean single-clock crossfade:
-     * Smoothly fades OUT the outgoing track's tail across the user-selected window, performs a
-     * gapless transition on the single AudioTrack (keeping ULT Bass, EQ, and UHQ 100% attached
-     * with zero repeated last word), waits for the incoming track to become READY, then smoothly
-     * fades IN from 0 -> 1.
+     * Real overlapping dual-deck Crossfade sharing primary `exo.audioSessionId`:
+     * Song A (`exo`) and Song B (`crossfadeDeck`) blend simultaneously across [fadeDurationMs]
+     * using equal-power/linear/bass-swap curves, with ULT Bass / EQ / UHQ active on both.
      */
     private fun beginCrossfade(
         outgoingItem: androidx.media3.common.MediaItem,
-        outgoingPosMs: Long,
+        incomingItem: androidx.media3.common.MediaItem,
         fadeDurationMs: Long,
         style: CrossfadeStyle,
     ) {
         crossfadeRampJob?.cancel()
         crossfadeActive = true
-        val fadeOutMs = (fadeDurationMs * 0.55f).toLong().coerceAtLeast(450L)
-        val fadeInMs = (fadeDurationMs * 0.55f).toLong().coerceAtLeast(450L)
+        crossfadeHandingOff = false
 
         crossfadeRampJob = scope.launch {
             try {
-                // Phase 1: smooth, clearly audible fade-out of the outgoing track
-                val outStartMs = android.os.SystemClock.elapsedRealtime()
-                while (isActive && crossfadeActive) {
-                    if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) break
-                    val elapsed = (android.os.SystemClock.elapsedRealtime() - outStartMs).coerceAtLeast(0L)
-                    val progress = (elapsed.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
-                    val gains = CrossfadeCurve.gains(progress, style)
-                    exo.volume = gains.outgoing.coerceIn(0f, 1f)
-                    if (progress >= 1f) break
-                    delay(16L)
+                val deck = crossfadeDeck
+                if (deck == null || crossfadeDeckMediaId != incomingItem.mediaId) {
+                    android.util.Log.w("Crossfade", "Incoming deck missing for ${incomingItem.mediaId}")
+                    return@launch
+                }
+
+                // Give pre-warmed deck up to 2s to reach STATE_READY if network was slow
+                var waitedMs = 0L
+                while (isActive && crossfadeActive && waitedMs < 2_000L && deck.playbackState == Player.STATE_BUFFERING) {
+                    delay(20L)
+                    waitedMs += 20L
                 }
                 if (!isActive || !crossfadeActive) return@launch
+                if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) return@launch
 
-                // Transition cleanly to the next track if ExoPlayer hasn't already crossed gaplessly
-                if (exo.currentMediaItem?.mediaId == outgoingItem.mediaId) {
-                    if (exo.hasNextMediaItem()) {
-                        exo.volume = 0f
-                        exo.seekToNextMediaItem()
-                        exo.prepare()
-                        exo.play()
-                    } else {
-                        return@launch
-                    }
-                }
-                val incomingId = exo.currentMediaItem?.mediaId
+                // Start Song B simultaneously at volume 0 while Song A is still playing at 1.0
+                deck.volume = 0f
+                deck.playWhenReady = true
+                deck.play()
+
+                val remAtStart = (exo.duration - exo.currentPosition).coerceAtLeast(600L)
+                val actualBlendMs = minOf(fadeDurationMs, remAtStart).coerceAtLeast(600L)
                 android.util.Log.i(
                     "Crossfade",
-                    "Transition ${fadeDurationMs}ms (${style.id}) ${outgoingItem.mediaId} -> $incomingId",
+                    "Blending OVERLAP ${actualBlendMs}ms (${style.id}) ${outgoingItem.mediaId} -> ${incomingItem.mediaId}",
                 )
 
-                // Wait for incoming track to be READY & playing so buffering doesn't consume fade-in
-                var waitedReadyMs = 0L
-                while (isActive && crossfadeActive && waitedReadyMs < 4_000L && (!exo.isPlaying || exo.playbackState != Player.STATE_READY)) {
-                    delay(25L)
-                    waitedReadyMs += 25L
-                }
-                if (!isActive || !crossfadeActive) return@launch
-
-                // Phase 2: smooth fade-in of the incoming track starting from silence
-                exo.volume = 0f
-                val inStartMs = android.os.SystemClock.elapsedRealtime()
+                val blendStartMs = android.os.SystemClock.elapsedRealtime()
                 while (isActive && crossfadeActive) {
-                    if (incomingId != null && exo.currentMediaItem?.mediaId != incomingId) break
-                    val elapsed = (android.os.SystemClock.elapsedRealtime() - inStartMs).coerceAtLeast(0L)
-                    val progress = (elapsed.toFloat() / fadeInMs.toFloat()).coerceIn(0f, 1f)
+                    if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) break
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - blendStartMs).coerceAtLeast(0L)
+                    val progress = (elapsed.toFloat() / actualBlendMs.toFloat()).coerceIn(0f, 1f)
                     val gains = CrossfadeCurve.gains(progress, style)
-                    exo.volume = gains.incoming.coerceIn(0f, 1f)
+                    exo.volume = gains.outgoing.coerceIn(0f, 1f)
+                    deck.volume = gains.incoming.coerceIn(0f, 1f)
                     if (progress >= 1f) break
                     delay(16L)
                 }
-                android.util.Log.i("Crossfade", "Completed fade-in for $incomingId")
+                if (!isActive || !crossfadeActive) return@launch
+
+                // Seamless handoff: keep `crossfadeDeck` singing at 1.0 while `exo` seeks to match its exact position
+                crossfadeHandingOff = true
+                val handoffPosMs = deck.currentPosition.coerceAtLeast(0L)
+                android.util.Log.i("Crossfade", "Handoff ${incomingItem.mediaId} at pos=${handoffPosMs}ms")
+
+                if (exo.currentMediaItem?.mediaId == outgoingItem.mediaId && exo.hasNextMediaItem()) {
+                    exo.volume = 0f
+                    exo.seekToNextMediaItem()
+                    exo.seekTo(handoffPosMs)
+                    exo.prepare()
+                    exo.play()
+                } else {
+                    exo.volume = 1f
+                    return@launch
+                }
+
+                // Wait briefly until `exo` is ready & playing at the exact handoff position, then quick 60ms cross-switch
+                var waitExoMs = 0L
+                while (isActive && crossfadeActive && waitExoMs < 1_500L && (!exo.isPlaying || exo.playbackState != Player.STATE_READY)) {
+                    delay(16L)
+                    waitExoMs += 16L
+                }
+                val switchSteps = 4
+                for (i in 1..switchSteps) {
+                    val t = i.toFloat() / switchSteps.toFloat()
+                    exo.volume = t
+                    deck.volume = 1f - t
+                    delay(15L)
+                }
+                exo.volume = 1f
+                android.util.Log.i("Crossfade", "Completed dual-deck blend into ${incomingItem.mediaId}")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("Crossfade", "Crossfade aborted cleanly", e)
+                android.util.Log.w("Crossfade", "Dual-deck crossfade aborted cleanly", e)
             } finally {
+                crossfadeHandingOff = false
                 if (::exo.isInitialized) exo.volume = 1f
+                releaseCrossfadeDeck()
                 crossfadeActive = false
             }
         }
     }
 
     private fun cancelCrossfade(restoreVolume: Boolean, reason: String = "manual") {
-        if (crossfadeActive || crossfadeRampJob?.isActive == true) {
+        if (crossfadeActive || crossfadeRampJob?.isActive == true || crossfadeDeck != null) {
             android.util.Log.i("Crossfade", "Cancelled ($reason)")
         }
         crossfadeRampJob?.cancel()
         crossfadeRampJob = null
         crossfadeActive = false
+        crossfadeHandingOff = false
+        releaseCrossfadeDeck()
         if (restoreVolume && ::exo.isInitialized) {
             exo.volume = 1f
         }
