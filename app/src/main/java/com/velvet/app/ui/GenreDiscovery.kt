@@ -333,9 +333,24 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
         PlaybackContext(id = sessionId, type = RecentType.REMOTE_PLAYLIST, title = spec.title, subtitle = "Genre", artworkUrl = null)
     }
 
-    fun openCard(card: YtmRsCard) {
+    fun openCard(card: YtmRsCard, shelfSongs: List<Song> = emptyList()) {
         when (val t = card.target) {
-            is YtmRsTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
+            is YtmRsTarget.SongTarget -> {
+                if (!com.velvet.app.data.isValidVideoId(t.song.id)) return
+                val pool = when {
+                    shelfSongs.size > 1 -> shelfSongs
+                    allSongs.size > 1 -> allSongs
+                    else -> listOf(t.song)
+                }.distinctBy { it.id }
+                val idx = pool.indexOfFirst { it.id == t.song.id }.coerceAtLeast(0)
+                PlayerConnection.play(
+                    songs = pool,
+                    startIndex = idx,
+                    radio = pool.size <= 1,
+                    playlistId = sessionId,
+                    context = playbackContext,
+                )
+            }
             is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
             is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
             is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
@@ -527,18 +542,34 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                         }
                     }
                     item(key = "g_ms_row_$sIdx") {
+                        val uniqueShelfCards = remember(shelf.cards) { shelf.cards.distinctBy { it.stableKey } }
+                        val shelfSongs = remember(uniqueShelfCards) {
+                            uniqueShelfCards
+                                .mapNotNull { (it.target as? YtmRsTarget.SongTarget)?.song }
+                                .filter { com.velvet.app.data.isValidVideoId(it.id) }
+                                .distinctBy { it.id }
+                        }
                         LazyRow(
                             modifier = Modifier.fillMaxWidth().clipToBounds(),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(shelf.cards, key = { "gms_${sIdx}_${it.stableKey}" }) { card ->
-                                val album = when (val t = card.target) {
-                                    is YtmRsTarget.AlbumTarget -> t.album
-                                    is YtmRsTarget.PlaylistTarget -> t.playlist
-                                    else -> return@items
+                            items(uniqueShelfCards, key = { "gms_${sIdx}_${it.stableKey}" }) { card ->
+                                when (val t = card.target) {
+                                    is YtmRsTarget.AlbumTarget -> AlbumCard(album = t.album, size = 150.dp) { openCard(card, shelfSongs) }
+                                    is YtmRsTarget.PlaylistTarget -> AlbumCard(album = t.playlist, size = 150.dp) { openCard(card, shelfSongs) }
+                                    is YtmRsTarget.SongTarget -> AlbumCard(
+                                        album = AlbumRef(
+                                            url = t.song.id,
+                                            title = t.song.title,
+                                            subtitle = t.song.artist.ifBlank { card.subtitle },
+                                            thumb = t.song.thumb ?: card.thumb,
+                                            isAlbum = false,
+                                        ),
+                                        size = 156.dp,
+                                    ) { openCard(card, shelfSongs) }
+                                    is YtmRsTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 124.dp) { openCard(card, shelfSongs) }
                                 }
-                                AlbumCard(album = album, size = 150.dp) { openCard(card) }
                             }
                         }
                     }
@@ -561,7 +592,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(content.latestAlbums, key = { "ga_${it.url}" }) { album ->
+                            items(content.latestAlbums.distinctBy { it.url }, key = { "ga_${it.url}" }) { album ->
                                 AlbumCard(album = album, size = 150.dp) { nav.open(Route.Album(album)) }
                             }
                         }
@@ -585,7 +616,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(content.curatedPlaylists, key = { "gp_${it.url}" }) { pl ->
+                            items(content.curatedPlaylists.distinctBy { it.url }, key = { "gp_${it.url}" }) { pl ->
                                 AlbumCard(album = pl, size = 150.dp) { nav.open(Route.Album(pl)) }
                             }
                         }
@@ -609,7 +640,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            items(content.artists, key = { "gart_${it.stableKey}" }) { card ->
+                            items(content.artists.distinctBy { it.stableKey }, key = { "gart_${it.stableKey}" }) { card ->
                                 val artist = (card.target as? YtmRsTarget.ArtistTarget)?.artist ?: return@items
                                 ArtistCircle(artist = artist) { openCard(card) }
                             }

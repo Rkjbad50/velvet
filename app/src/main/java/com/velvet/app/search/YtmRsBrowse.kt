@@ -407,7 +407,7 @@ object YtmRsBrowse {
                 moods.add(YtmRsMood(title = label, params = params, colorArgb = color))
             }
             if (moods.isNotEmpty()) {
-                groups.add(YtmRsMoodGroup(title = title, moods = moods))
+                groups.add(YtmRsMoodGroup(title = title, moods = moods.distinctBy { it.params }))
             }
         }
         return groups
@@ -433,14 +433,23 @@ object YtmRsBrowse {
                 val st = runsText(
                     carousel.getObject("header").getObject("musicCarouselShelfBasicHeaderRenderer").getObject("title").getArray("runs"),
                 ).orEmpty()
-                val cards = parseTwoRowCards(carousel.getArray("contents"))
+                val contents = carousel.getArray("contents")
+                val cards = (parseTwoRowCards(contents) + parseMoodListItemCards(contents)).distinctBy { it.stableKey }
+                if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = st, cards = cards))
+                continue
+            }
+            val listShelf = sec.getObject("musicShelfRenderer")
+            if (listShelf.isNotEmpty()) {
+                val st = runsText(listShelf.getObject("title").getArray("runs")).orEmpty()
+                val contents = listShelf.getArray("contents")
+                val cards = (parseMoodListItemCards(contents) + parseTwoRowCards(contents)).distinctBy { it.stableKey }
                 if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = st, cards = cards))
                 continue
             }
             val grid = sec.getObject("gridRenderer")
             if (grid.isNotEmpty()) {
                 val st = runsText(grid.getObject("header").getObject("gridHeaderRenderer").getObject("title").getArray("runs")).orEmpty()
-                val cards = parseTwoRowCards(grid.getArray("items"))
+                val cards = parseTwoRowCards(grid.getArray("items")).distinctBy { it.stableKey }
                 if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = st, cards = cards))
             }
         }
@@ -598,6 +607,46 @@ object YtmRsBrowse {
                 else -> continue
             }
             out.add(YtmRsCard(title = title, subtitle = subtitle, thumb = thumb, round = target is YtmRsTarget.ArtistTarget, target = target))
+        }
+        return out
+    }
+
+    private fun parseMoodListItemCards(arr: JsonArray?): List<YtmRsCard> {
+        if (arr == null || arr.isEmpty()) return emptyList()
+        val out = mutableListOf<YtmRsCard>()
+        for (i in 0 until arr.size) {
+            val r = arr.getObject(i)?.getObject("musicResponsiveListItemRenderer") ?: continue
+            if (r.isEmpty()) continue
+            val videoId = r.getObject("playlistItemData").getString("videoId")?.takeIf(::isValidVideoId)
+                ?: flexRuns(r, 0)?.getObject(0)?.getObject("navigationEndpoint")?.getObject("watchEndpoint")?.getString("videoId")?.takeIf(::isValidVideoId)
+                ?: r.getObject("navigationEndpoint").getObject("watchEndpoint").getString("videoId")?.takeIf(::isValidVideoId)
+                ?: continue
+            val title = runsText(flexRuns(r, 0)) ?: continue
+            val subRuns = flexRuns(r, 1)
+            val subtitle = runsText(subRuns).orEmpty()
+            val (parsedArtist, plays, dur) = parseSimpleMeta(subRuns)
+            val thumb = extractBestThumb(
+                r.getObject("thumbnail").getObject("musicThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"),
+            ) ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            val song = Song(
+                id = videoId,
+                title = title,
+                artist = parsedArtist.ifBlank { "YouTube Music" },
+                durationSec = dur,
+                thumb = thumb,
+                hasSquareArtwork = thumb.contains("googleusercontent.com"),
+                isYouTubeMusicCatalog = true,
+                viewCount = plays,
+            )
+            out.add(
+                YtmRsCard(
+                    title = title,
+                    subtitle = subtitle.ifBlank { song.artist },
+                    thumb = thumb,
+                    round = false,
+                    target = YtmRsTarget.SongTarget(song),
+                ),
+            )
         }
         return out
     }

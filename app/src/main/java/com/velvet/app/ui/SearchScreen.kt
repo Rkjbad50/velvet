@@ -223,20 +223,12 @@ class SearchViewModel : ViewModel() {
     var showingResults by mutableStateOf(false)
         private set
 
-    var activeMoodTitle by mutableStateOf<String?>(null)
-        private set
-    var activeMoodLoading by mutableStateOf(false)
-        private set
-    var activeMoodPage by mutableStateOf<YtmRsMoodPage?>(null)
-        private set
-
     var homeResetNonce by mutableIntStateOf(0)
         private set
 
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
     private var loadMoreJob: Job? = null
-    private var moodJob: Job? = null
     private var genreArtJob: Job? = null
     private var searchSeq: Long = 0L
 
@@ -381,7 +373,6 @@ class SearchViewModel : ViewModel() {
     fun submit(searchQuery: String = query, remember: Boolean = true) {
         val q = searchQuery.trim()
         if (q.isEmpty()) return
-        closeMood()
 
         // Direct YouTube / YouTube Music song link support (ytm-rs / Vivi parity)
         val linkedVideoId = YouTube.videoIdFromText(q)
@@ -476,28 +467,6 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    fun openMood(mood: YtmRsMood) {
-        moodJob?.cancel()
-        activeMoodTitle = mood.title
-        activeMoodPage = null
-        activeMoodLoading = true
-        moodJob = viewModelScope.launch {
-            val page = runCatching { YtmRsBrowse.moodPage(mood.params) }.getOrNull()
-            activeMoodPage = page
-            activeMoodLoading = false
-            if (page != null) {
-                ensureCardCollages(page.shelves.flatMap { it.cards })
-            }
-        }
-    }
-
-    fun closeMood() {
-        moodJob?.cancel()
-        activeMoodTitle = null
-        activeMoodPage = null
-        activeMoodLoading = false
-    }
-
     fun clear() {
         suggestJob?.cancel()
         searchJob?.cancel()
@@ -514,7 +483,6 @@ class SearchViewModel : ViewModel() {
 
     fun resetToHome() {
         clear()
-        closeMood()
         homeResetNonce += 1
     }
 }
@@ -582,11 +550,10 @@ fun SearchScreen(vm: SearchViewModel) {
             nav.currentEntries.isEmpty() &&
             !nav.nowPlayingOpen &&
             !languageSheetOpen &&
-            (vm.showAllSection != null || vm.activeMoodTitle != null || isSearchFocused || vm.showingResults || vm.query.isNotBlank()),
+            (vm.showAllSection != null || isSearchFocused || vm.showingResults || vm.query.isNotBlank()),
     ) {
         when {
             vm.showAllSection != null -> vm.closeShowAll()
-            vm.activeMoodTitle != null -> vm.closeMood()
             else -> exitSearch()
         }
     }
@@ -1245,7 +1212,7 @@ private fun YtmRsCardRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        items(cards, key = { it.stableKey }) { card ->
+        items(cards.distinctBy { it.stableKey }, key = { it.stableKey }) { card ->
             when (val t = card.target) {
                 is YtmRsTarget.AlbumTarget -> {
                     val browseId = extractBrowseIdFromUrl(t.album.url)
@@ -1515,7 +1482,7 @@ private fun SearchHome(
                     modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
                 )
             }
-            gridItems(items = group.moods, key = { "mood_${groupIdx}_${it.params}" }) { mood ->
+            gridItems(items = group.moods.distinctBy { it.params }, key = { "mood_${groupIdx}_${it.params}" }) { mood ->
                 val spec = remember(mood) {
                     val primary = (mood.colorArgb.toInt() or 0xFF000000.toInt()).let { argb ->
                         if (argb == 0xFF000000.toInt()) 0xFF6366F1.toInt() else argb
@@ -1538,113 +1505,6 @@ private fun SearchHome(
                     )
                 }
                 SpotifyGenreTile(spec = spec, artworkUrl = null, onClick = { onMoodClick(mood) })
-            }
-        }
-    }
-}
-
-/**
- * Full-screen Mood / Genre Category screen opened via [Route.Mood] so it shares the EXACT
- * same OriginTransformBox open/close animation and back-stack scroll preservation as Browse genres.
- */
-@Composable
-fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
-    val nav = LocalNav.current
-    var page by remember(params) { mutableStateOf<YtmRsMoodPage?>(null) }
-    var loading by remember(params) { mutableStateOf(true) }
-
-    LaunchedEffect(params) {
-        loading = true
-        page = runCatching { YtmRsBrowse.moodPage(params) }.getOrNull()
-        loading = false
-    }
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(velvetColors.background)
-            .statusBarsPadding(),
-    ) {
-        YtmRsMoodDetailView(
-            title = title,
-            loading = loading,
-            page = page,
-            collageThumbs = emptyMap(),
-            onBack = onBack,
-            onCardClick = { card ->
-                when (val t = card.target) {
-                    is YtmRsTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
-                    is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
-                    is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
-                    is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun YtmRsMoodDetailView(
-    title: String,
-    loading: Boolean,
-    page: YtmRsMoodPage?,
-    collageThumbs: Map<String, List<String>>,
-    onBack: () -> Unit,
-    onCardClick: (YtmRsCard) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().clipToBounds(),
-        contentPadding = PaddingValues(bottom = 28.dp),
-    ) {
-        item(key = "mood_detail_hdr") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = velvetColors.text)
-                }
-                Column(Modifier.padding(start = 4.dp)) {
-                    Text(
-                        text = page?.title?.ifBlank { title } ?: title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = velvetColors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "YouTube Music",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = velvetColors.muted,
-                    )
-                }
-            }
-        }
-        when {
-            loading -> item(key = "mood_loading") { LoadingBox() }
-            page == null || page.shelves.isEmpty() -> item(key = "mood_empty") {
-                EmptyHint("Couldn't load \"$title\" right now. Try again shortly.")
-            }
-            else -> page.shelves.forEachIndexed { shelfIdx, shelf ->
-                if (shelf.title.isNotBlank()) {
-                    item(key = "mood_sh_hdr_$shelfIdx") {
-                        Text(
-                            text = shelf.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = velvetColors.text,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp),
-                        )
-                    }
-                }
-                item(key = "mood_sh_row_$shelfIdx") {
-                    YtmRsCardRow(
-                        cards = shelf.cards,
-                        collageThumbs = collageThumbs,
-                        onCardClick = onCardClick,
-                    )
-                }
             }
         }
     }
