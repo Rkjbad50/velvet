@@ -1055,8 +1055,8 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Naturally centered square cover art sized proportionally to fill slot cleanly
-                    val artworkSize = minOf(maxWidth * 0.98f, maxHeight * 0.97f)
+                    // Square cover art matched exactly to the Seekbar/Title horizontal edge (14dp inset each side)
+                    val artworkSize = minOf((maxWidth - 28.dp).coerceAtLeast(16.dp), maxHeight * 0.94f)
                     if (artworkSize > 16.dp) {
                         val artworkCorner = artworkSize * 0.024f
                         val artPlayScale by animateFloatAsState(
