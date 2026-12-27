@@ -182,7 +182,7 @@ object AudioFx {
         val info = _bands.value ?: eq?.let(::extractBandInfo)?.also { _bands.value = it }
         val profile = resolveTargetProfile(settings, info)
         // Chunk F (F1–F3): avoid double stereo widening & loudness stacking when UHQ DSP is active.
-        val uhqActive = !settings.uhqMode.equals("OFF", ignoreCase = true) && settings.uhqMode.isNotBlank()
+        val uhqActive = UhqUpscalerProcessor.Mode.fromId(settings.uhqMode) != UhqUpscalerProcessor.Mode.OFF
         val enableBass = profile.active && profile.bassStrength > 0
         val enableVirt = profile.active && profile.virtualizerStrength > 0 && !uhqActive
         val enableLoud = profile.active && profile.loudnessGainMb > 0 && !uhqActive

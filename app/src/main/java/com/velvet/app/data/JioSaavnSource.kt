@@ -207,11 +207,21 @@ object JioSaavnSource {
     )
 
     private val stripRegex = Regex(
-        """\((?:from|feat\.?|ft\.?|official|video|audio|lyrical|lyrics|full\s+song|hd|4k)[^)]*\)|\[(?:official|video|audio|lyrical|lyrics|hd|4k)[^\]]*]|\|.*$""",
+        """\((?:from|feat\.?|ft\.?|official|video|audio|lyrical|lyrics|full\s+song|full\s+audio|title\s+track|reprise|male|female|duet|ost|hindi|punjabi|tamil|telugu|malayalam|bengali|marathi|hd|4k)[^)]*\)|\[(?:from|feat\.?|ft\.?|official|video|audio|lyrical|lyrics|hd|4k)[^\]]*]|\|.*$""",
         RegexOption.IGNORE_CASE,
     )
-    private val nonAlnumRegex = Regex("""[^\p{L}\p{N}\s]+""")
+    private val nonAlnumRegex = Regex("""[^\p{L}\p{N}\p{M}\s]+""")
     private val multiSpaceRegex = Regex("""\s+""")
+
+    fun invalidate(videoId: String) {
+        negativeCache.remove(videoId)
+        mediaBySongId.remove(videoId)
+    }
+
+    fun clearCache() {
+        negativeCache.clear()
+        mediaBySongId.clear()
+    }
 
     fun resolve(
         videoId: String,
@@ -258,7 +268,11 @@ object JioSaavnSource {
             targetDurationSec = durationSec,
         )
         if (match == null) {
-            negativeCache[videoId] = System.currentTimeMillis()
+            // Only cache a negative miss when JSON parsed cleanly with a valid results array
+            val hasValidResults = runCatching { JsonParser.`object`().from(body).getArray("results") != null }.getOrDefault(false)
+            if (hasValidResults) {
+                negativeCache[videoId] = System.currentTimeMillis()
+            }
             return null
         }
 
@@ -302,7 +316,7 @@ object JioSaavnSource {
         if (wantedTitleNorm.isBlank()) return null
         val wantedTitleTokens = wantedTitleNorm.split(' ').filter { it.length >= 2 }.toSet()
         val wantedArtistTokens = normalize(targetArtist.replace(" - Topic", "", ignoreCase = true))
-            .split(' ').filter { it.length >= 3 }.toSet()
+            .split(' ').filter { it.length >= 2 }.toSet()
         val wantedVariants = wantedTitleTokens.intersect(variantTokens)
 
         var best: CandidateMatch? = null
@@ -318,11 +332,6 @@ object JioSaavnSource {
             val has320 = more.getString("320kbps")?.equals("true", ignoreCase = true) == true
             val candArtists = extractArtists(more, obj)
 
-            // Reject strict duration mismatches when both durations are known
-            if (targetDurationSec > 30 && dur > 30 && abs(dur - targetDurationSec) > MATCH_DURATION_TOLERANCE_SEC) {
-                continue
-            }
-
             val candTitleNorm = normalize(cleanTitle(candTitle))
             val candTitleTokens = candTitleNorm.split(' ').filter { it.length >= 2 }.toSet()
             val candVariants = candTitleTokens.intersect(variantTokens)
@@ -336,10 +345,15 @@ object JioSaavnSource {
             val exactTitle = candTitleNorm == wantedTitleNorm
             if (!exactTitle && titleOverlap < 0.70) continue
 
-            val candArtistTokens = normalize(candArtists).split(' ').filter { it.length >= 3 }.toSet()
+            val candArtistTokens = normalize(candArtists).split(' ').filter { it.length >= 2 }.toSet()
             val artistOverlap = if (wantedArtistTokens.isEmpty()) 0.5 else {
                 val common = wantedArtistTokens.intersect(candArtistTokens).size
                 if (common == 0) 0.0 else common.toDouble() / minOf(wantedArtistTokens.size, 2).toDouble()
+            }
+            // Allow up to 22s duration tolerance for exact title+artist matches (YTM music video intros/outros)
+            val maxAllowedDurDiff = if (exactTitle && artistOverlap >= 0.5) 22 else MATCH_DURATION_TOLERANCE_SEC
+            if (targetDurationSec > 30 && dur > 30 && abs(dur - targetDurationSec) > maxAllowedDurDiff) {
+                continue
             }
             if (wantedArtistTokens.isNotEmpty() && artistOverlap == 0.0 && !exactTitle) continue
             if (wantedArtistTokens.isNotEmpty() && artistOverlap == 0.0 && targetDurationSec <= 0) continue
@@ -383,7 +397,7 @@ object JioSaavnSource {
     }.getOrNull()
 
     internal fun applyBitrate(url: String, bitrateKbps: Int): String =
-        url.replace(Regex("""_(?:96|160|320)\.mp4$"""), "_${bitrateKbps}.mp4")
+        url.replace(Regex("""_(?:96|160|320)\.mp4(?=$|\?)"""), "_${bitrateKbps}.mp4")
 
     internal fun cleanTitle(raw: String): String =
         decodeHtml(raw)

@@ -2015,8 +2015,11 @@ object PlayerConnection {
                 }.getOrNull()
 
                 // If continuation page returned empty, start a fresh RDAMVM radio page from the last upcoming song (or current seed)
+                var effectiveSeedId = targetSeed.id
                 if (page == null || page.songs.isEmpty()) {
-                    val freshSeedId = queueManager.upNext.lastOrNull()?.song?.id ?: targetSeed.id
+                    val freshSeedId = withContext(Dispatchers.Main) {
+                        queueManager.upNext.lastOrNull()?.song?.id ?: targetSeed.id
+                    }
                     page = runCatching {
                         com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
                             videoId = freshSeedId,
@@ -2024,6 +2027,9 @@ object PlayerConnection {
                             relaxed = true,
                         )
                     }.getOrNull()
+                    if (page != null && page.songs.isNotEmpty()) {
+                        effectiveSeedId = freshSeedId
+                    }
                 }
 
                 // Snapshot existing IDs so we can detect duplicate-heavy /next panels and rotate seeds off-main
@@ -2041,7 +2047,6 @@ object PlayerConnection {
                 }
 
                 // Final fallback if /next returns empty: StreamResolver.related()
-                var effectiveSeedId = targetSeed.id
                 var rawSongs = page?.songs?.takeIf { it.isNotEmpty() }
                     ?: runCatching {
                         StreamResolver.related(targetSeed.id, seedHint = targetSeed)

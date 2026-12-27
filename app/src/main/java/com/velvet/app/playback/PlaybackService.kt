@@ -250,6 +250,8 @@ class PlaybackService : MediaSessionService() {
             history = reconciled.history.map { it.song },
             sourceList = reconciled.sourceList.map { it.song },
             playlistId = PlayerConnection.currentPlaylistId,
+            contextTitle = PlayerConnection.currentPlaybackContext?.title,
+            contextType = PlayerConnection.currentPlaybackContext?.type?.name,
             isRadio = PlayerConnection.isRadioActive,
             isArtistRadio = PlayerConnection.isArtistRadioActive,
             radioSeedSong = PlayerConnection.radioSeedSong,
@@ -489,10 +491,8 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             mediaItem ?: return
-            // Reset armed crossfade id when a new track arrives so repeating the same song crossfades again (C2)
-            if (mediaItem.mediaId != crossfadeArmedForMediaId) {
-                crossfadeArmedForMediaId = null
-            }
+            // Unconditionally reset armed crossfade id on every track transition (repeat / duplicate / scrub-back safe)
+            crossfadeArmedForMediaId = null
             playbackGeneration++
             transientRetryJob?.cancel()
             transientRetryJob = null
@@ -800,7 +800,8 @@ class PlaybackService : MediaSessionService() {
                 if (curItem.mediaId == crossfadeArmedForMediaId) continue
                 // Guard against songs shorter than 2× fade window
                 val effectiveFadeMs = minOf(fadeMs, dur / 2L).coerceAtLeast(500L)
-                if (remaining in 400L..effectiveFadeMs) {
+                val halfFadeMs = (effectiveFadeMs / 2L).coerceAtLeast(350L)
+                if (remaining in 400L..halfFadeMs) {
                     crossfadeArmedForMediaId = curItem.mediaId
                     beginCrossfade(curItem, pos, effectiveFadeMs, crossfadeStyle)
                 }
@@ -853,6 +854,14 @@ class PlaybackService : MediaSessionService() {
                     "Crossfade",
                     "Single-clock fade ${fadeDurationMs}ms ${style.id} ${outgoingItem.mediaId} -> $incomingId",
                 )
+
+                // Wait briefly for incoming track to be READY & playing so buffering doesn't consume fade-in
+                var waitedReadyMs = 0L
+                while (isActive && crossfadeActive && waitedReadyMs < 1_800L && (!exo.isPlaying || exo.playbackState != Player.STATE_READY)) {
+                    delay(20L)
+                    waitedReadyMs += 20L
+                }
+                if (!isActive || !crossfadeActive) return@launch
 
                 // Phase 2: smooth fade-in of the incoming track
                 val inStartMs = android.os.SystemClock.elapsedRealtime()
@@ -1010,12 +1019,13 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        /** Invalidate current song stream and reload/retry playback immediately. */
+        /** Invalidate current song stream + evict corrupt cache chunks and reload/retry playback immediately. */
         fun reResolveAndRetryCurrent() {
             val p = player ?: return
             val currentId = p.currentMediaItem?.mediaId
             if (currentId != null) {
                 StreamResolver.invalidate(currentId)
+                evictCacheForVideo(currentId)
             }
             reloadQueue(p, resume = true)
         }

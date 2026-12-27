@@ -139,6 +139,7 @@ object StreamResolver {
     /** Clears all in-memory stream URLs and related metadata caches. */
     fun clearCache() {
         cache.clear()
+        JioSaavnSource.clearCache()
         relatedCache.clear()
         nextContinuationTokens.clear()
         prefetchInFlight.clear()
@@ -667,12 +668,12 @@ object StreamResolver {
     /** Drops a stream that failed to play (both qualities) and marks its client failed for 5 min (Vivi Music pattern). */
     fun invalidate(videoId: String) {
         val failed = listOfNotNull(cache.remove(key(videoId, false)), cache.remove(key(videoId, true)))
+        JioSaavnSource.invalidate(videoId)
         prefetchStatusById.remove(videoId)
         publishPrefetchSnapshot()
         failed.forEach { markClientFailed(videoId, it.clientId) }
-        // Only disable the fast (VisionOS) path when a fast stream actually failed — a NewPipe
-        // failure must never lock out VisionOS for the rest of the session (P1 fix).
-        if (failed.any { it.fast } && fullOnly[videoId] == null) {
+        // Only disable/pause VISIONOS when a VISIONOS stream actually failed — NEVER on a JioSaavn or NewPipe failure!
+        if (failed.any { it.clientId == CLIENT_VISIONOS } && fullOnly[videoId] == null) {
             fullOnly[videoId] = true
             if (fastPlaybackFailures.incrementAndGet() >= 2) pauseFastPath()
         }
