@@ -944,20 +944,39 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (!isActive || !crossfadeActive) return@launch
 
-                // Seamless handoff: keep `crossfadeDeck` singing at 1.0 while `exo` seeks to match its exact position
+                // Seamless atomic handoff: keep `crossfadeDeck` singing at 1.0 while `exo` jumps to
+                // `incomingItem` at its exact `handoffPosMs` (covers BOTH still-on-outgoing AND
+                // already-auto-advanced-to-0:00 cases so Song B NEVER restarts from 0:00!).
                 crossfadeHandingOff = true
                 val handoffPosMs = deck.currentPosition.coerceAtLeast(0L)
-                android.util.Log.i("Crossfade", "Handoff ${incomingItem.mediaId} at pos=${handoffPosMs}ms")
+                val curId = exo.currentMediaItem?.mediaId
+                val incomingIdx = (0 until exo.mediaItemCount).firstOrNull {
+                    runCatching { exo.getMediaItemAt(it).mediaId }.getOrNull() == incomingItem.mediaId
+                }
+                android.util.Log.i("Crossfade", "Handoff ${incomingItem.mediaId} curId=$curId idx=$incomingIdx at pos=${handoffPosMs}ms")
 
-                if (exo.currentMediaItem?.mediaId == outgoingItem.mediaId && exo.hasNextMediaItem()) {
-                    exo.volume = 0f
-                    exo.seekToNextMediaItem()
-                    exo.seekTo(handoffPosMs)
-                    exo.prepare()
-                    exo.play()
-                } else {
-                    exo.volume = 1f
-                    return@launch
+                when {
+                    curId == outgoingItem.mediaId && incomingIdx != null -> {
+                        exo.volume = 0f
+                        exo.seekTo(incomingIdx, handoffPosMs)
+                        exo.prepare()
+                        exo.play()
+                    }
+                    curId == incomingItem.mediaId && handoffPosMs > 250L -> {
+                        exo.volume = 0f
+                        exo.seekTo(handoffPosMs)
+                        exo.play()
+                    }
+                    curId == outgoingItem.mediaId && exo.hasNextMediaItem() -> {
+                        exo.volume = 0f
+                        exo.seekTo(exo.nextMediaItemIndex, handoffPosMs)
+                        exo.prepare()
+                        exo.play()
+                    }
+                    else -> {
+                        exo.volume = 1f
+                        return@launch
+                    }
                 }
 
                 // Wait briefly until `exo` is ready & playing at the exact handoff position, then quick 60ms cross-switch
