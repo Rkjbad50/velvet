@@ -1524,8 +1524,8 @@ private fun LiveSyncedLyricLine(
     slotHeight: androidx.compose.ui.unit.Dp,
 ) {
     val result = (lyrics as? LyricsState.Found)?.result
-    val position = if (result != null && result.synced) rememberPosition(80) else 0L
-    val lineWindow = remember(result, position / 80L) {
+    val position = if (result != null && result.synced) rememberPosition(120) else 0L
+    val lineWindow = remember(result, position / 120L) {
         if (result == null || !result.synced) return@remember Triple("", 0f, -1)
         val lines = result.lines
         var idx = -1
@@ -1540,6 +1540,20 @@ private fun LiveSyncedLyricLine(
         val frac = ((position - startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
         Triple(text, frac, idx)
     }
+    val (lineText, targetProgress, lineIdx) = lineWindow
+    val smoothProgress = remember(lineIdx) { Animatable(0f) }
+    LaunchedEffect(lineIdx, targetProgress) {
+        if (lineIdx < 0 || lineText.isBlank()) {
+            smoothProgress.snapTo(0f)
+        } else if (targetProgress < smoothProgress.value - 0.15f) {
+            smoothProgress.snapTo(targetProgress)
+        } else {
+            smoothProgress.animateTo(
+                targetProgress,
+                animationSpec = tween(durationMillis = 120, easing = LinearEasing),
+            )
+        }
+    }
     // Always reserve exact dynamic slot height so cover art NEVER resizes or jumps.
     Box(
         modifier = Modifier
@@ -1548,27 +1562,24 @@ private fun LiveSyncedLyricLine(
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val (lineText, progress, _) = lineWindow
         if (lineText.isNotBlank()) {
-            val words = remember(lineText) { lineText.split(' ').filter { it.isNotEmpty() } }
-            val highlightCount = (kotlin.math.ceil(words.size * progress.toDouble()).toInt()).coerceIn(0, words.size)
-            val annotated = androidx.compose.ui.text.buildAnnotatedString {
-                words.forEachIndexed { wIdx, word ->
-                    if (wIdx > 0) append(' ')
-                    val sung = wIdx < highlightCount
-                    pushStyle(
-                        androidx.compose.ui.text.SpanStyle(
-                            color = textColor.copy(alpha = if (sung) 0.94f else 0.42f),
-                            fontWeight = if (sung) FontWeight.Medium else FontWeight.Light,
-                        ),
-                    )
-                    append(word)
-                    pop()
-                }
-            }
+            val p = smoothProgress.value.coerceIn(0f, 1f)
+            val feather = 0.12f
+            val stopA = (p - feather).coerceIn(0f, 1f)
+            val stopB = (p + feather).coerceIn(0f, 1f)
+            val sweepBrush = Brush.horizontalGradient(
+                colorStops = arrayOf(
+                    0f to textColor.copy(alpha = 0.96f),
+                    stopA to textColor.copy(alpha = 0.96f),
+                    stopB to textColor.copy(alpha = 0.36f),
+                    1f to textColor.copy(alpha = 0.36f),
+                ),
+            )
             Text(
-                text = annotated,
+                text = lineText,
                 style = MaterialTheme.typography.titleMedium.copy(
+                    brush = sweepBrush,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 15.sp,
                     lineHeight = 19.sp,
                     letterSpacing = 0.05.sp,
