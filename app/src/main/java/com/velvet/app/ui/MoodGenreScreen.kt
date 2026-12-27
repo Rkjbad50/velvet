@@ -225,7 +225,7 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
             startIndex = startIdx,
             radio = pool.size <= 1,
             playlistId = sessionId,
-            context = ctx,
+            context = null,
         )
     }
 
@@ -274,11 +274,11 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                         startIndex = 0,
                         radio = allPageSongs.size <= 1,
                         playlistId = sessionId,
-                        context = playbackContext,
+                        context = null,
                     )
                 },
                 onShuffle = {
-                    PlayerConnection.shufflePlayOrToggle(sessionId, allPageSongs, playbackContext)
+                    PlayerConnection.shufflePlayOrToggle(sessionId, allPageSongs, context = null)
                 },
             )
         }

@@ -841,7 +841,7 @@ fun NowPlayingScreen(
 
             // Fully dynamic spacing derived from available viewport height (zero hardcoded layout gaps)
             val gap = maxHeight * 0.017f
-            val lyricSlotHeight = maxHeight * 0.056f
+            val lyricSlotHeight = maxHeight * 0.044f
             val bottomPadding = maxHeight * 0.036f
             var dragPullPx by remember { mutableFloatStateOf(0f) }
             val nextSong = PlayerConnection.upcomingNextSong
@@ -1055,8 +1055,8 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Naturally centered square cover art sized proportionally to available slot
-                    val artworkSize = minOf(maxWidth * 0.96f, maxHeight * 0.94f)
+                    // Naturally centered square cover art sized proportionally to fill slot cleanly
+                    val artworkSize = minOf(maxWidth * 0.98f, maxHeight * 0.97f)
                     if (artworkSize > 16.dp) {
                         val artworkCorner = artworkSize * 0.024f
                         val artPlayScale by animateFloatAsState(
@@ -1280,7 +1280,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(gap * 0.6f))
+                Spacer(Modifier.height(gap * 0.25f))
 
                 // Display-only live synced lyric line with dynamic FIXED height slot
                 // so cover art NEVER shifts or resizes when lyrics appear, wrap, or clear.
@@ -1290,7 +1290,7 @@ fun NowPlayingScreen(
                     slotHeight = lyricSlotHeight,
                 )
 
-                Spacer(Modifier.height(gap * 0.45f))
+                Spacer(Modifier.height(gap * 1.15f))
 
                 // Track Info & Favorite Row
                 Row(
@@ -1540,7 +1540,7 @@ private fun LiveSyncedLyricLine(
             .fillMaxWidth()
             .height(slotHeight)
             .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.BottomStart,
+        contentAlignment = Alignment.CenterStart,
     ) {
         AnimatedContent(
             targetState = activeLine,
@@ -1553,12 +1553,12 @@ private fun LiveSyncedLyricLine(
                 Text(
                     text = line,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        lineHeight = 21.sp,
-                        letterSpacing = (-0.2).sp,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 15.5.sp,
+                        lineHeight = 20.sp,
+                        letterSpacing = 0.sp,
                     ),
-                    color = textColor,
+                    color = textColor.copy(alpha = 0.86f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -361,7 +361,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                     startIndex = idx,
                     radio = pool.size <= 1,
                     playlistId = sessionId,
-                    context = ctx,
+                    context = null,
                 )
             }
             is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
@@ -396,8 +396,8 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                 sourceLabel = "YouTube Music",
                 canPlay = allSongs.isNotEmpty(),
                 onRefresh = { vm.load(name, force = true) },
-                onPlay = { PlayerConnection.play(allSongs, 0, playlistId = sessionId, context = playbackContext) },
-                onShuffle = { PlayerConnection.shufflePlayOrToggle(sessionId, allSongs, playbackContext) },
+                onPlay = { PlayerConnection.play(allSongs, 0, playlistId = sessionId, context = null) },
+                onShuffle = { PlayerConnection.shufflePlayOrToggle(sessionId, allSongs, context = null) },
             )
         }
 
@@ -432,7 +432,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                             song = shown,
                             sourceHint = null,
                             artistSubtitleClickable = false,
-                            onClick = { PlayerConnection.play(allSongs, idx, playlistId = sessionId, context = playbackContext) },
+                            onClick = { PlayerConnection.play(allSongs, idx, playlistId = sessionId, context = null) },
                         )
                     }
                 }
@@ -579,7 +579,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                             song = shown,
                             sourceHint = null,
                             artistSubtitleClickable = false,
-                            onClick = { PlayerConnection.play(allSongs, content.trendingTracks.size + idx, playlistId = sessionId, context = playbackContext) },
+                            onClick = { PlayerConnection.play(allSongs, content.trendingTracks.size + idx, playlistId = sessionId, context = null) },
                         )
                     }
                 }

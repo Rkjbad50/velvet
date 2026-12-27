@@ -276,7 +276,10 @@ class LibraryStore(private val dir: File) {
                 current = current.copy(contextRecents = migrated)
             }
         }
-        return current.copy(contextRecents = ContextRecentsManager.filterDeletedPlaylists(current.contextRecents, current.playlists))
+        return current.copy(
+            contextRecents = ContextRecentsManager.filterDeletedPlaylists(current.contextRecents, current.playlists)
+                .filterNot { it.type == RecentType.REMOTE_PLAYLIST && (it.id.startsWith("mood:") || it.id.startsWith("genre:")) },
+        )
     }
 }
 
@@ -647,6 +650,11 @@ class Library(dir: File) {
     fun clearRecent() = update { it.copy(recent = emptyList()) }
 
     fun addContextRecent(context: PlaybackContext) = update { d ->
+        // Never record synthetic un-openable mood:/genre: browse hub IDs in Recently Played;
+        // real songs & real albums/playlists are tracked directly with their own artwork.
+        if (context.type == RecentType.REMOTE_PLAYLIST && (context.id.startsWith("mood:") || context.id.startsWith("genre:"))) {
+            return@update d
+        }
         val updatedContextRecents = ContextRecentsManager.record(d.contextRecents, context, now())
         if (context.type == RecentType.LOCAL_PLAYLIST) {
             d.copy(
