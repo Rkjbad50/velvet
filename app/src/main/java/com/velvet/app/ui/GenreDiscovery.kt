@@ -364,132 +364,28 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
             .clipToBounds(),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        // 1. Clean Top Bar
+        // 1. Unified Top Bar
         item(key = "genre_topbar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(velvetColors.surface)
-                        .border(1.dp, velvetColors.glassBorder, CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = velvetColors.text, modifier = Modifier.size(20.dp))
-                }
-                Text(
-                    text = spec.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = velvetColors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                )
-                if (state.languageSummary.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(velvetColors.surface)
-                            .border(1.dp, velvetColors.glassBorder, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text(state.languageSummary, style = MaterialTheme.typography.labelSmall, color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
+            CategoryTopBar(
+                title = spec.title,
+                chipText = state.languageSummary.ifBlank { null },
+                onBack = onBack,
+            )
         }
 
-        // 2. Rich Gradient Hero Card
+        // 2. Unified Gradient Hero Card (identical size & shape across all Browse sections)
         item(key = "genre_hero") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(primaryColor, secondaryColor)))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-                    .padding(20.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.24f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text("YouTube Music", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.22f))
-                                .clickable { vm.load(name, force = true) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Text(
-                        text = spec.title,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, fontSize = 30.sp),
-                        color = Color.White,
-                    )
-                    Text(
-                        text = spec.subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White,
-                            enabled = allSongs.isNotEmpty(),
-                            onClick = { PlayerConnection.play(allSongs, 0, playlistId = sessionId, context = playbackContext) },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                                Text("Play", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.Black)
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.28f),
-                            enabled = allSongs.isNotEmpty(),
-                            onClick = { PlayerConnection.shufflePlayOrToggle(sessionId, allSongs, playbackContext) },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(AppIcons.Shuffle, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Text("Shuffle", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White)
-                            }
-                        }
-                    }
-                }
-            }
+            CategoryHeroCard(
+                title = spec.title,
+                subtitle = spec.subtitle,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
+                sourceLabel = "YouTube Music",
+                canPlay = allSongs.isNotEmpty(),
+                onRefresh = { vm.load(name, force = true) },
+                onPlay = { PlayerConnection.play(allSongs, 0, playlistId = sessionId, context = playbackContext) },
+                onShuffle = { PlayerConnection.shufflePlayOrToggle(sessionId, allSongs, playbackContext) },
+            )
         }
 
         when {
