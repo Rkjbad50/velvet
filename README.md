@@ -1,10 +1,37 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v1.5.5-lime.svg)](https://github.com/Rkjbad50/velvet/releases/latest)
+[![Version](https://img.shields.io/badge/version-v2.0.0--beta.1-orange.svg)](https://github.com/Rkjbad50/velvet/releases/tag/v2.0.0-beta.1)
 [![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 An ad-free, open-source Android music streaming and offline playback client built with Jetpack Compose and Media3.
+
+---
+
+## What's New in v2.0.0-beta.1 (Beta — Build 338)
+
+> **Beta Release**: Public beta of VELVET's rebuilt **YouTube Music Car + JioSaavn `320K AAC` Engine** architecture, **Zero-Seek Dual-Deck Crossfade**, **Browse Moods & Genres rebuild**, and **Spotify-inspired Now Playing**.
+
+### Car + Engine Architecture
+- **100% YouTube Music "Car"**: Home feed, Search, Browse, Queue, and Endless `/next` Radio/Autoplay are driven purely by YouTube Music for authentic discovery and consistent track recommendations.
+- **JioSaavn `320K AAC` Primary "Engine"**: Fast direct-CDN `320K AAC` playback with `0%` YouTube `403` errors and instant start. Automatically falls back to YTM (`VISIONOS` → `ANDROID_VR` → `NEWPIPE`) only for YouTube-exclusive/rare tracks.
+- **Verified Stability**: Fixed `OkHttpClient` thread/connection pool leaks, guarded IO collectors, added API-31 safe bounded reads (`ReleaseCheck.kt`), deduplicated `RegionTrendingRail` & all Browse lazy keys, and stripped `• plays` suffixes from JioSaavn artist matching.
+
+### Zero-Seek Dual-Deck Overlapping Crossfade
+- **True Overlapping Blend**: Rebuilt Crossfade with a pre-warmed secondary `ExoPlayer` deck (`handleAudioFocus = false`) that starts `4.5s` early and blends simultaneously with the outgoing track across `Smooth` (equal-power), `Linear`, and `Bass Swap` curves.
+- **Zero-Seek Deck Swap**: At the end of the blend, `exo` and `MediaSession.player` swap seamlessly to the live incoming deck with zero `seekTo()`, eliminating restarts at `0:00`, micro-pauses, and repeated words.
+- **Shared Audio Session**: Both decks share the primary `audioSessionId`, keeping **ULT Bass, EQ, Virtualizer, LoudnessEnhancer, and UHQ Upscaler** locked on both tracks throughout the transition.
+
+### Browse — Moods & Moments + Genres Rebuilt
+- **Full-Shelf Queue on Song / MV Tap**: Tapping any song or music video inside a Mood or Genre tile queues the entire shelf (or full page fallback with auto `radio = true` for single tracks) — no more empty queues on Next.
+- **Complete Innertube Parsing**: `YtmRsBrowse.parseMoodPage()` now parses `musicShelfRenderer` and `musicResponsiveListItemRenderer` items alongside `musicCarouselShelfRenderer` and `gridRenderer`.
+- **Unified Dynamic UI**: Shared `CategoryTopBar` and `CategoryHeroCard` across **Browse genres**, **Moods & moments**, and **Genres** — consistent shape/size (`minHeight = 196.dp`) with Play/Shuffle shown only when direct playable tracks exist.
+- **Clean Recently Played**: Stopped saving broken synthetic `mood:` / `genre:` hub entries (`Album • 0 songs`) and auto-filtered legacy ones on load so only real songs and playlists appear with real artwork.
+
+### Now Playing Polish
+- **Proportional Alignment**: Dynamic Spotify-inspired layout with crisp `8dp` artwork corners matched exactly to the seekbar/title horizontal edges (`14dp` inset each side) and zero hardcoded layout gaps.
+- **Poetic Flowing Live Lyrics**: Display-only, left-aligned synced lyric line in **italic serif** with a continuous feathered horizontal-gradient karaoke sweep (`Animatable` + `LinearEasing`), seated inside a fixed dynamic slot so cover art never shifts.
+- **M3 Wider Seekbar & Crisp Transport Dock**: Wider height-proportional `WIDE` seekbar capsule, larger dynamic Play/Pause circle, and sharp Spotify-style SkipPrevious / SkipNext / Shuffle / Repeat / RepeatOne icons.
 
 ---
 
