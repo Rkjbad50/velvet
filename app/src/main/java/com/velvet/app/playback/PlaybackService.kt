@@ -1008,6 +1008,10 @@ class PlaybackService : MediaSessionService() {
 
     /** Downloads opening 512 KB into SimpleCache; heals 403/410 silently via client rotation. */
     private suspend fun prewarmTrackBytes(videoId: String) {
+        val activeId = runCatching {
+            if (::exo.isInitialized) exo.currentMediaItem?.mediaId else null
+        }.getOrNull()
+        if (videoId == activeId) return
         val mediaCache = cache(this)
         val buffer = ByteArray(16 * 1024)
         repeat(2) { attempt ->
@@ -1052,10 +1056,16 @@ class PlaybackService : MediaSessionService() {
                 throw e
             } catch (e: Exception) {
                 runCatching { ds.close() }
+                // Evict any partial/corrupt chunk written under this cacheKey BEFORE rotating URL/client,
+                // otherwise ExoPlayer reads 0..N from cache and sends a mismatched Range to a new URL.
+                val stillActive = runCatching {
+                    if (::exo.isInitialized) exo.currentMediaItem?.mediaId else null
+                }.getOrNull()
+                if (videoId != stillActive) {
+                    evictCacheForVideoBlocking(videoId)
+                }
                 if (attempt == 0) {
-                    android.util.Log.w("AudioPreWarm", "Prefetch failed ($videoId client=${stream.clientId}: ${e.javaClass.simpleName}); healing & rotating")
-                    // Only invalidate the resolver entry on real network/403 errors (never on cancel,
-                    // and never evict SimpleCache while ExoPlayer may already be reading that span).
+                    android.util.Log.w("AudioPreWarm", "Prefetch failed ($videoId client=${stream.clientId}: ${e.javaClass.simpleName}); evicted partial cache & rotating")
                     StreamResolver.invalidate(videoId)
                 } else {
                     android.util.Log.w("AudioPreWarm", "Prefetch retry exhausted ($videoId client=${stream.clientId}: ${e.message?.take(60)})")
@@ -1179,16 +1189,27 @@ class PlaybackService : MediaSessionService() {
             reloadQueue(p, resume = true)
         }
 
-        // a fresh media source for the current song, at the same position
+        // Replace ONLY the failing media item at the same position so the rest of the queue/timeline stays intact.
         private fun reloadQueue(p: ExoPlayer, resume: Boolean) {
             if (p.mediaItemCount == 0) return
+            val index = p.currentMediaItemIndex
+            if (index in 0 until p.mediaItemCount) {
+                val position = p.currentPosition.coerceAtLeast(0L)
+                val currentItem = p.getMediaItemAt(index)
+                runCatching {
+                    p.replaceMediaItem(index, currentItem)
+                    p.seekTo(index, position)
+                    p.prepare()
+                    p.playWhenReady = resume
+                }.onFailure { err ->
+                    DiagnosticsLogger.w("PlaybackService", "reloadQueue (single-item) failed: ${err.message}")
+                }
+                return
+            }
             val items = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
             if (items.isEmpty()) return
-            val rawIndex = p.currentMediaItemIndex
-            val index = if (rawIndex in items.indices) rawIndex else 0
-            val position = if (index == rawIndex) p.currentPosition.coerceAtLeast(0L) else 0L
             runCatching {
-                p.setMediaItems(items, index, position)
+                p.setMediaItems(items, 0, 0L)
                 p.prepare()
                 p.playWhenReady = resume
             }.onFailure { err ->

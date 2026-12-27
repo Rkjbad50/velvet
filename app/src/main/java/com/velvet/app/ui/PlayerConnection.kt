@@ -839,27 +839,6 @@ object PlayerConnection {
             syncQueueState(resetPositionOnTrackChange = true)
             syncToExoPlayer(autoPlay = p.playWhenReady)
             requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
-            if (queueManager.upNext.size < RunwayPolicy.REFILL_BELOW) {
-                (queueManager.upNext.lastOrNull()?.song ?: queueManager.current)?.let {
-                    StreamResolver.prefetchRelated(it)
-                }
-            }
-            if (prevCurrent != null && (VelvetApp.library.data.value.autoplay || isRadioActive)) {
-                runwayBgScope.launch {
-                    val chained = runCatching {
-                        StreamResolver.relatedWithContinuation(
-                            videoId = prevCurrent.id,
-                            seedHint = prevCurrent,
-                            loadNextPage = false,
-                        )
-                    }.getOrDefault(emptyList())
-                    if (chained.isNotEmpty()) {
-                        runCatching {
-                            VelvetApp.autoplayRefillCoordinator.mergeIntoRollingPool(chained)
-                        }
-                    }
-                }
-            }
         }
         return result
     }
@@ -996,7 +975,9 @@ object PlayerConnection {
                 }
                 SessionConsistency.buildContract(seed, mode, featureRepo, artistMap, saved.savedAt)
             } else null
-            val sanitizedSaved = SessionConsistency.sanitizeRestored(saved, contractForSaved, featureRepo, artistMap)
+            // Restore the user's persisted queue verbatim — do NOT let SessionConsistency.sanitizeRestored
+            // silently delete saved upNext/userQueue tracks on app restart.
+            val sanitizedSaved = saved
             applySessionContract(
                 if (sanitizedSaved.isRadio) sanitizedSaved.sessionContract ?: contractForSaved else contractForSaved,
             )
