@@ -2024,15 +2024,52 @@ object PlayerConnection {
                     }.getOrNull()
                 }
 
+                // Snapshot existing IDs so we can detect duplicate-heavy /next panels and rotate seeds off-main
+                val existingIdsSnapshot = withContext(Dispatchers.Main) {
+                    buildSet {
+                        current?.id?.let(::add)
+                        queueManager.current?.id?.let(::add)
+                        queueManager.upNext.forEach { add(it.song.id) }
+                        queueManager.userQueue.forEach { add(it.song.id) }
+                        queueManager.history.takeLast(12).forEach { add(it.id) }
+                    }
+                }
+                val tailSeedId = withContext(Dispatchers.Main) {
+                    queueManager.upNext.lastOrNull()?.song?.id
+                }
+
                 // Final fallback if /next returns empty: StreamResolver.related()
-                val rawSongs = page?.songs?.takeIf { it.isNotEmpty() }
+                var effectiveSeedId = targetSeed.id
+                var rawSongs = page?.songs?.takeIf { it.isNotEmpty() }
                     ?: runCatching {
                         StreamResolver.related(targetSeed.id, seedHint = targetSeed)
                     }.getOrDefault(emptyList())
 
-                val nextToken = page?.continuationToken
+                var nextToken = page?.continuationToken
+                val initialFreshCount = rawSongs.count {
+                    it.id.isNotBlank() && it.id !in existingIdsSnapshot && !DismissedTrackRegistry.isDismissed(it)
+                }
+                // Rotate to the tail track's fresh /next radio panel when the current seed mostly returns duplicates
+                if (initialFreshCount < 5 && !tailSeedId.isNullOrBlank() && tailSeedId != targetSeed.id) {
+                    val rotatedPage = runCatching {
+                        com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
+                            videoId = tailSeedId,
+                            continuationToken = null,
+                            relaxed = true,
+                        )
+                    }.getOrNull()
+                    if (rotatedPage != null && rotatedPage.songs.isNotEmpty()) {
+                        rawSongs = (rawSongs + rotatedPage.songs).distinctBy { it.id }
+                        effectiveSeedId = tailSeedId
+                        nextToken = rotatedPage.continuationToken
+                    }
+                }
+
                 withContext(Dispatchers.Main) {
-                    if (endlessSeedId == targetSeed.id) {
+                    if (effectiveSeedId != targetSeed.id) {
+                        endlessSeedId = effectiveSeedId
+                        endlessContinuationToken = nextToken
+                    } else if (endlessSeedId == targetSeed.id) {
                         endlessContinuationToken = nextToken
                     }
                     val existingIds = buildSet {
