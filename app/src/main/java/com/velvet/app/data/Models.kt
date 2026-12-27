@@ -228,9 +228,9 @@ fun thumbSized(url: String?, px: Int): String? {
     }
 }
 
-private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
+private val VIDEO_ID = Regex("^(?:[A-Za-z0-9_-]{11}|js_[A-Za-z0-9_-]{4,24})$")
 
-/** YouTube video ids are exactly 11 characters from this alphabet; anything else is rejected. */
+/** Accepts 11-character YouTube video ids and native JioSaavn ids (`js_<id>`); anything else is rejected. */
 fun isValidVideoId(id: String?): Boolean = id != null && VIDEO_ID.matches(id)
 
 /**

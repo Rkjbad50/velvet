@@ -379,6 +379,12 @@ object StreamResolver {
             } else {
                 val failedClients = failedClientsFor(videoId)
                 val hint = songHintsById[videoId]
+                // Native JioSaavn song id (`js_<id>`): direct instant 320 kbps stream, zero YouTube 403!
+                if (JioSaavnSource.isJioSaavnId(videoId)) {
+                    clientName = "JioSaavn (Direct 320K)"
+                    JioSaavnSource.resolveById(videoId, dataSaver = saver)
+                        ?: throw IOException("JioSaavn stream unavailable for $videoId")
+                } else {
                 val isFastAllowed = fastPathAllowed(videoId) && CLIENT_VISIONOS !in failedClients
                 // Unified complementary order (zero conflict, zero racing):
                 //   Tier 1: JioSaavn direct 320 kbps CDN (exact title+artist+duration match; 0% YouTube 403)
@@ -415,6 +421,7 @@ object StreamResolver {
                                 .getOrNull()
                     } else null
                 }) ?: throw (fullError ?: IOException("No playable audio stream for $videoId"))
+                }
             }
             cache[k] = resolved
             val duration = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)

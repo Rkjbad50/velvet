@@ -87,7 +87,7 @@ class ImportViewModel : ViewModel() {
                 val found = source.alreadyMatched?.let { songs ->
                     songs.map { PlaylistImport.Match(PlaylistImport.SourceTrack(it.title, it.artist), it, confident = true) }
                 } ?: PlaylistImport.match(source.tracks) { done, total ->
-                    step = Step.Working("Finding songs on YouTube Music…", done, total)
+                    step = Step.Working("Finding songs…", done, total)
                 }
                 matches.clear()
                 matches += found

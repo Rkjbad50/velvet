@@ -145,7 +145,24 @@ class UnifiedSearchEngine(
                 async { emptyFallback }
             }
 
-            val ytm = primaryJob.await()
+            val saavnJob = async(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    com.velvet.app.data.JioSaavnSource.searchSongs(query, limit = 10)
+                }.getOrDefault(emptyList())
+            }
+            val ytmRaw = primaryJob.await()
+            val saavnSongs = runCatching { withTimeoutOrNull(1_200L) { saavnJob.await() } }.getOrNull().orEmpty()
+            val ytm = if (saavnSongs.isNotEmpty()) {
+                val saavnKeys = saavnSongs.mapTo(HashSet()) {
+                    com.velvet.app.data.JioSaavnSource.normalize("${it.title} ${it.artist.substringBefore(',')}")
+                }
+                val dedupedYtmSongs = ytmRaw.songs.filterNot { yt ->
+                    com.velvet.app.data.JioSaavnSource.normalize("${yt.title} ${yt.artist.substringBefore(',')}") in saavnKeys
+                }
+                ytmRaw.copy(songs = saavnSongs + dedupedYtmSongs)
+            } else {
+                ytmRaw
+            }
             val ytmHasPrimary = ytm.songs.isNotEmpty() || ytm.artists.isNotEmpty() || ytm.collections.isNotEmpty()
             val fastFallback = if (ytmHasPrimary) {
                 withTimeoutOrNull(380L) { secondaryJob.await() }

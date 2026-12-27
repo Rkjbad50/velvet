@@ -42,16 +42,22 @@ object PlaylistImport {
 
     fun isSpotifyLink(text: String) = text.contains("spotify") && spotifyId.containsMatchIn(text)
 
-    /** Reads a Spotify or YouTube / YouTube Music playlist (or album) link. Blocking. */
+    fun isJioSaavnLink(text: String) = JioSaavnSource.isJioSaavnLink(text)
+
+    /** Reads a Spotify, JioSaavn, or YouTube / YouTube Music playlist (or album) link. Blocking. */
     suspend fun fromLink(client: OkHttpClient, link: String): Source = withContext(Dispatchers.IO) {
         val text = link.trim()
         when {
+            isJioSaavnLink(text) -> {
+                val (name, songs) = JioSaavnSource.fetchLink(text)
+                Source(name, songs.map { SourceTrack(it.title, it.artist, it.durationSec) }, songs)
+            }
             isSpotifyLink(text) -> spotify(client, text)
             text.contains("list=") && (text.contains("youtube.com") || text.contains("youtu.be")) -> {
                 val page = YouTube.albumPage(text, null)
                 Source(page.album.title, page.songs.map { SourceTrack(it.title, it.artist, it.durationSec) }, page.songs)
             }
-            else -> throw IOException("Paste a Spotify or YouTube Music playlist link")
+            else -> throw IOException("Paste a Spotify, JioSaavn, or YouTube Music playlist link")
         }
     }
 
@@ -129,12 +135,19 @@ object PlaylistImport {
 
     private fun matchOne(track: SourceTrack): Match {
         val firstArtist = track.artist.split(",", "&", " feat").first().trim()
-        val results = YouTube.Search("${track.title} $firstArtist".trim(), YouTube.FILTER_SONGS).loadNext()
+        val query = "${track.title} $firstArtist".trim()
+        // Prefer native JioSaavn 320 kbps matches first (0% YouTube 403)
+        val saavnResults = runCatching { JioSaavnSource.searchSongs(query, limit = 6) }.getOrDefault(emptyList())
+        val saavnConfident = saavnResults.firstOrNull { isConfidentMatch(track, it) }
+        if (saavnConfident != null) return Match(track, saavnConfident, true)
+
+        val results = YouTube.Search(query, YouTube.FILTER_SONGS).loadNext()
             .filterIsInstance<BrowseItem.SongItem>().map { it.song }
         val confident = results.firstOrNull { isConfidentMatch(track, it) }
         if (confident != null) return Match(track, confident, true)
         val byTitle = results.firstOrNull { titlesMatch(track.title, it.title) }
-        return Match(track, byTitle ?: results.firstOrNull(), false)
+            ?: saavnResults.firstOrNull { titlesMatch(track.title, it.title) }
+        return Match(track, byTitle ?: results.firstOrNull() ?: saavnResults.firstOrNull(), false)
     }
 
     // ---------------------------------------------------------------- helpers

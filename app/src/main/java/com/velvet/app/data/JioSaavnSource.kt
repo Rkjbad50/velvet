@@ -25,9 +25,18 @@ import kotlin.math.abs
  */
 object JioSaavnSource {
     const val CLIENT_JIOSAAVN = "JIOSAAVN"
+    const val ID_PREFIX = "js_"
+
+    fun isJioSaavnId(id: String?): Boolean = id != null && id.startsWith(ID_PREFIX)
 
     private const val API_URL =
         "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=6&q="
+    private const val SEARCH_API_URL =
+        "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0"
+    private const val DETAILS_API_URL =
+        "https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&pids="
+    private const val WEBAPI_GET_URL =
+        "https://www.jiosaavn.com/api.php?__call=webapi.get&_format=json&_marker=0&api_version=4&ctx=web6dot0&includeMetaTags=0&type="
     private const val DES_KEY = "38346591"
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -49,6 +58,148 @@ object JioSaavnSource {
                 size > MAX_CACHE_ENTRIES
         },
     )
+
+    // Pre-decrypted media URL cache populated by search & playlist import so playback starts in 0ms
+    private data class CachedMedia(val encryptedUrl: String, val has320: Boolean, val rawId: String)
+    private val mediaBySongId = Collections.synchronizedMap(
+        object : LinkedHashMap<String, CachedMedia>(500, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMedia>?): Boolean =
+                size > 500
+        },
+    )
+
+    fun resolveById(
+        videoId: String,
+        dataSaver: Boolean = false,
+        httpClient: OkHttpClient = defaultClient,
+    ): StreamResolver.Resolved? {
+        if (!isJioSaavnId(videoId)) return null
+        val rawId = videoId.removePrefix(ID_PREFIX)
+        val cached = mediaBySongId[videoId] ?: fetchDetails(rawId, httpClient)?.also {
+            mediaBySongId[videoId] = it
+        } ?: return null
+        val rawUrl = decryptMediaUrl(cached.encryptedUrl) ?: return null
+        val targetBitrate = if (dataSaver) 96 else if (cached.has320) 320 else 160
+        return StreamResolver.Resolved(
+            url = applyBitrate(rawUrl, targetBitrate),
+            headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "https://www.jiosaavn.com/"),
+            expiresAtMs = System.currentTimeMillis() + 6L * 60L * 60L * 1000L,
+            quality = "AAC ${targetBitrate}K",
+            rendition = "js_${cached.rawId}_$targetBitrate",
+            fast = true,
+            clientId = CLIENT_JIOSAAVN,
+        )
+    }
+
+    fun searchSongs(
+        query: String,
+        limit: Int = 15,
+        httpClient: OkHttpClient = defaultClient,
+    ): List<Song> {
+        val cleanQ = query.trim()
+        if (cleanQ.isBlank()) return emptyList()
+        val encoded = runCatching { URLEncoder.encode(cleanQ, "UTF-8") }.getOrNull() ?: return emptyList()
+        val req = Request.Builder()
+            .url("$SEARCH_API_URL&n=${limit.coerceIn(1, 30)}&q=$encoded")
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        val body = runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body.string()
+            }
+        }.getOrNull() ?: return emptyList()
+        val root = runCatching { JsonParser.`object`().from(body) }.getOrNull() ?: return emptyList()
+        val results = root.getArray("results") ?: return emptyList()
+        return (0 until results.size).mapNotNull { idx -> parseSongObject(results.getObject(idx)) }
+    }
+
+    fun isJioSaavnLink(link: String): Boolean {
+        val l = link.lowercase(Locale.ROOT)
+        return l.contains("jiosaavn.com/") || l.contains("saavn.com/")
+    }
+
+    /** Imports a public JioSaavn playlist or album link directly as native `js_<id>` tracks. */
+    fun fetchLink(
+        link: String,
+        httpClient: OkHttpClient = defaultClient,
+    ): Pair<String, List<Song>> {
+        val tokenMatch = Regex("""/(playlist|featured|album)/[^/]+/([A-Za-z0-9_-]+)""").find(link)
+            ?: Regex("""/(playlist|featured|album)/([A-Za-z0-9_-]+)""").find(link)
+            ?: throw java.io.IOException("That doesn't look like a JioSaavn playlist or album link")
+        val rawKind = tokenMatch.groupValues[1].lowercase(Locale.ROOT)
+        val token = tokenMatch.groupValues[2]
+        val type = if (rawKind == "album") "album" else "playlist"
+        val req = Request.Builder()
+            .url("$WEBAPI_GET_URL$type&token=$token")
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw java.io.IOException("JioSaavn returned HTTP ${resp.code}")
+            resp.body.string()
+        }
+        val root = JsonParser.`object`().from(body)
+        val name = decodeHtml(root.getString("title") ?: root.getString("listname") ?: "JioSaavn Import")
+        val list = root.getArray("list")
+            ?: throw java.io.IOException("Couldn't find songs in that JioSaavn link")
+        val songs = (0 until list.size).mapNotNull { idx -> parseSongObject(list.getObject(idx)) }
+        if (songs.isEmpty()) throw java.io.IOException("That JioSaavn playlist looks empty")
+        return name to songs
+    }
+
+    private fun fetchDetails(rawId: String, httpClient: OkHttpClient): CachedMedia? {
+        val req = Request.Builder()
+            .url(DETAILS_API_URL + rawId)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        val body = runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body.string()
+            }
+        }.getOrNull() ?: return null
+        val root = runCatching { JsonParser.`object`().from(body) }.getOrNull() ?: return null
+        val songObj = root.getObject("songs")?.let { null }
+            ?: root.getArray("songs")?.getObject(0)
+            ?: root.getObject(rawId)
+            ?: return null
+        val more = songObj.getObject("more_info") ?: songObj
+        val enc = more.getString("encrypted_media_url")?.takeIf { it.isNotBlank() } ?: return null
+        val has320 = more.getString("320kbps")?.equals("true", ignoreCase = true) == true
+        return CachedMedia(enc, has320, rawId)
+    }
+
+    private fun parseSongObject(obj: JsonObject?): Song? {
+        obj ?: return null
+        val rawId = obj.getString("id")?.takeIf { it.isNotBlank() } ?: return null
+        val title = decodeHtml(obj.getString("title").orEmpty()).takeIf { it.isNotBlank() } ?: return null
+        val more = obj.getObject("more_info") ?: return null
+        val enc = more.getString("encrypted_media_url")?.takeIf { it.isNotBlank() } ?: return null
+        val has320 = more.getString("320kbps")?.equals("true", ignoreCase = true) == true
+        val dur = (more.getString("duration")?.toLongOrNull() ?: more.getLong("duration", 0L)).coerceAtLeast(0L)
+        val artists = extractArtists(more, obj).ifBlank { "Unknown" }
+        val album = decodeHtml(more.getString("album").orEmpty()).takeIf { it.isNotBlank() }
+        val art = obj.getString("image")
+            ?.replace("150x150", "500x500")
+            ?.replace("50x50", "500x500")
+            ?.takeIf { it.isNotBlank() }
+        val songId = "$ID_PREFIX$rawId"
+        mediaBySongId[songId] = CachedMedia(enc, has320, rawId)
+        return Song(
+            id = songId,
+            title = title,
+            artist = artists,
+            durationSec = dur,
+            thumb = art,
+            album = album,
+            isYouTubeMusicCatalog = true,
+            preferredMusicSource = true,
+            hasSquareArtwork = true,
+        )
+    }
 
     private val variantTokens = setOf(
         "remix", "lofi", "lo-fi", "slowed", "reverb", "karaoke", "instrumental",
