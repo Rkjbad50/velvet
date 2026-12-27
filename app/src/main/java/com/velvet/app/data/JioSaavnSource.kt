@@ -240,6 +240,7 @@ object JioSaavnSource {
         }
 
         val cleanArtist = artist
+            .substringBefore(" • ")
             .replace(" - Topic", "", ignoreCase = true)
             .split(',', '&', ';', '/')
             .firstOrNull()

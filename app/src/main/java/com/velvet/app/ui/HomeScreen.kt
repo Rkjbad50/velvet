@@ -2202,7 +2202,7 @@ private fun RegionTrendingRail(
                     preferredLanguageIds = preferredLanguageIds,
                 )
                 if (regional.size >= 6 || fallbackTrending.isEmpty()) {
-                    regional
+                    regional.distinctBy { it.id }
                 } else {
                     val extra = TrendingFeedPolicy.filterAllowedLanguages(
                         songs = fallbackTrending,

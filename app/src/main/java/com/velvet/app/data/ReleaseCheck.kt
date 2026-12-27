@@ -354,7 +354,19 @@ internal object ReleaseCheck {
                 call.timeout().timeout(5, TimeUnit.SECONDS)
                 call.execute().use { resp ->
                     if (resp.isSuccessful) {
-                        val bytes = resp.body.byteStream().use { it.readNBytes(64 * 1024 + 1) }
+                        val bytes = resp.body.byteStream().use { input ->
+                            val maxBytes = 64 * 1024 + 1
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(4096)
+                            var total = 0
+                            while (total < maxBytes) {
+                                val r = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                                if (r <= 0) break
+                                out.write(buf, 0, r)
+                                total += r
+                            }
+                            out.toByteArray()
+                        }
                         if (bytes.size <= 64 * 1024) {
                             updatePayload = json.decodeFromString<UpdatePayload>(bytes.decodeToString())
                         }

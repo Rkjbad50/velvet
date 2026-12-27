@@ -419,12 +419,14 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
         @OptIn(kotlinx.coroutines.FlowPreview::class)
         CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)).launch {
             library.data.debounce(500L).collect { data ->
-                libraryIndex.updateIncremental(data)
-                val langDigest = "${data.liked.size}:${data.playlists.sumOf { it.resolvedSongs.size }}:${data.listenEvents.size}"
-                if (langDigest != lastLangLearningDigest) {
-                    lastLangLearningDigest = langDigest
-                    val updatedMap = com.velvet.app.recommendation.vibe.ArtistLanguageMap.learnFromLibrary(data)
-                    library.updateArtistLanguageMap(updatedMap)
+                runCatching {
+                    libraryIndex.updateIncremental(data)
+                    val langDigest = "${data.liked.size}:${data.playlists.sumOf { it.resolvedSongs.size }}:${data.listenEvents.size}"
+                    if (langDigest != lastLangLearningDigest) {
+                        lastLangLearningDigest = langDigest
+                        val updatedMap = com.velvet.app.recommendation.vibe.ArtistLanguageMap.learnFromLibrary(data)
+                        library.updateArtistLanguageMap(updatedMap)
+                    }
                 }
             }
         }

@@ -238,20 +238,19 @@ object YouTubeMusicInnertube {
         val base = runCatching { VelvetApp.http }.getOrNull() ?: return null
         val cached = cachedFastHttp
         if (cached != null && cachedFastBase === base) return cached
-        val dedicatedDispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 16
-            maxRequestsPerHost = 10
+        return synchronized(this) {
+            val again = cachedFastHttp
+            if (again != null && cachedFastBase === base) return@synchronized again
+            val built = base.newBuilder()
+                .connectTimeout(5000, TimeUnit.MILLISECONDS)
+                // Search response ~200 KB; 15s avoids premature timeouts on mobile data
+                .readTimeout(15000, TimeUnit.MILLISECONDS)
+                .writeTimeout(5000, TimeUnit.MILLISECONDS)
+                .build()
+            cachedFastBase = base
+            cachedFastHttp = built
+            built
         }
-        val built = base.newBuilder()
-            .dispatcher(dedicatedDispatcher)
-            .connectTimeout(5000, TimeUnit.MILLISECONDS)
-            // Search response ~200 KB; 15s avoids premature timeouts on mobile data
-            .readTimeout(15000, TimeUnit.MILLISECONDS)
-            .writeTimeout(5000, TimeUnit.MILLISECONDS)
-            .build()
-        cachedFastBase = base
-        cachedFastHttp = built
-        return built
     }
 
     internal sealed interface HttpOutcome {
@@ -1193,12 +1192,7 @@ object YouTubeMusicInnertube {
      */
     internal fun fetchPlayerAudioFallback(videoId: String): List<FallbackAudioCandidate> {
         if (!isValidVideoId(videoId)) return emptyList()
-        val client = runCatching {
-            VelvetApp.http.newBuilder()
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .build()
-        }.getOrNull() ?: return emptyList()
+        val client = fastHttpClient() ?: return emptyList()
 
         val cpn = runCatching { YoutubeParsingHelper.generateContentPlaybackNonce() }.getOrElse { "" }
         val payload = JsonObject().apply {
