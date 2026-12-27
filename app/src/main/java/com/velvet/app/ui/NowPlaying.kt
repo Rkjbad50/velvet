@@ -1053,9 +1053,8 @@ fun NowPlayingScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Responsive Vivi Music cover art: clean balanced square with sleek 16–22dp corners
-                    val targetWidth = (maxWidth + 20.dp) * 0.92f
-                    val artworkSize = minOf(targetWidth, maxWidth, maxHeight - 8.dp, 540.dp)
+                    // Responsive Spotify-proportional square cover art with crisp 8dp corners
+                    val artworkSize = minOf(maxWidth - 4.dp, maxHeight - 4.dp, 540.dp)
                     if (artworkSize > 16.dp) {
                         val artworkCorner = 8.dp
                         val artPlayScale by animateFloatAsState(
@@ -1279,13 +1278,16 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(gap))
+                Spacer(Modifier.height(8.dp))
 
-                // Spotify-style display-only live synced lyric line (non-clickable — never redirects)
+                // Spotify-style display-only live synced lyric line with FIXED height slot
+                // so cover art NEVER shifts or resizes when lyrics appear, wrap, or clear.
                 LiveSyncedLyricLine(
                     lyrics = lyrics,
                     textColor = npText,
                 )
+
+                Spacer(Modifier.height(4.dp))
 
                 // Track Info & Favorite Row
                 Row(
@@ -1349,7 +1351,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(gap))
+                Spacer(Modifier.height(12.dp))
 
                 // Dynamic Seekbar & Timers (decoupled composable so live ticks never recompose full player)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
@@ -1362,14 +1364,14 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(Modifier.height(gap))
+                Spacer(Modifier.height(8.dp))
 
                 // Playback Controls Dock (Clicky, Spring-Responsive & Accent Themed)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
                     ModernControlDock(accent = accent)
                 }
 
-                Spacer(Modifier.height(gap))
+                Spacer(Modifier.height(14.dp))
 
                 // Bottom 3 Action Cards (Sound Mode, Queue, Sleep Timer)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
@@ -1517,10 +1519,10 @@ private fun LiveSyncedLyricLine(
     lyrics: LyricsState,
     textColor: Color,
 ) {
-    val result = (lyrics as? LyricsState.Found)?.result ?: return
-    if (!result.synced) return
-    val position = rememberPosition(160)
+    val result = (lyrics as? LyricsState.Found)?.result
+    val position = if (result != null && result.synced) rememberPosition(160) else 0L
     val activeLine = remember(result, position / 160L) {
+        if (result == null || !result.synced) return@remember ""
         val lines = result.lines
         var idx = -1
         for (i in lines.indices) {
@@ -1528,12 +1530,12 @@ private fun LiveSyncedLyricLine(
         }
         if (idx >= 0) lines[idx].text.trim() else ""
     }
-    if (activeLine.isBlank()) return
+    // Always reserve exact fixed slot height so cover art NEVER resizes or jumps.
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .padding(bottom = 12.dp),
+            .height(46.dp)
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         AnimatedContent(
@@ -1543,18 +1545,20 @@ private fun LiveSyncedLyricLine(
             },
             label = "npLiveLyricLine",
         ) { line ->
-            Text(
-                text = line,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    lineHeight = 22.sp,
-                    letterSpacing = (-0.2).sp,
-                ),
-                color = textColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (line.isNotBlank()) {
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        lineHeight = 21.sp,
+                        letterSpacing = (-0.2).sp,
+                    ),
+                    color = textColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
