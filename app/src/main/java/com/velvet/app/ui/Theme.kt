@@ -493,11 +493,13 @@ fun VelvetTheme(content: @Composable () -> Unit) {
 object AppIcons {
     val Play = icon("M8 5v14l11-7z")
     val Pause = icon("M6 19h4V5H6v14zm8-14v14h4V5h-4z")
-    val SkipNext = icon("M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
-    val SkipPrevious = icon("M6 6h2v12H6zm3.5 6l8.5 6V6z")
+    // Spotify-exact crisp transport icons (sharp skip-to-bar triangles, sleek curved shuffle & rounded loop)
+    val SkipNext = icon("M5 5.2v13.6c0 .8.9 1.3 1.6.9l9.9-6.8c.5-.4.5-1.4 0-1.8L6.6 4.3C5.9 3.9 5 4.4 5 5.2zM17.5 4.5h2v15h-2z")
+    val SkipPrevious = icon("M4.5 4.5h2v15h-2zM19 5.2c0-.8-.9-1.3-1.6-.9l-9.9 6.8c-.5.4-.5 1.4 0 1.8l9.9 6.8c.7.4 1.6-.1 1.6-.9V5.2z")
     val Shuffle = icon(
-        "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 " +
-            "17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z",
+        "M18.4 4l3.6 3.5-3.6 3.5V8.6h-2.1c-1.1 0-2.1.5-2.7 1.4l-.8 1.2-1.4-2 .5-.7c1-1.5 2.7-2.4 4.4-2.4h2.1V4z" +
+            "M2 8.6h3.2c1.8 0 3.4.9 4.4 2.4l3.9 5.8c.6.9 1.6 1.4 2.7 1.4h2.2V20l3.6-3.5-3.6-3.5v2.7h-2.1c-1.1 0-2.1-.5-2.7-1.4L9.7 8.5C8.7 7 7.1 6.1 5.2 6.1H2v2.5z" +
+            "M2 15.7h3.2c1.1 0 2.1-.5 2.7-1.4l.8-1.2 1.4 2-.5.7c-1 1.5-2.7 2.4-4.4 2.4H2v-2.5z",
     )
     // Distinct Smart Shuffle icon: clean shuffle arrows + crisp 4-point sparkle star badge
     val SmartShuffle = icon(
@@ -507,9 +509,14 @@ object AppIcons {
             "M19.2 1.8l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3z",
     )
     val Sparkles = icon("M12 3l1.5 3.5L17 8l-3.5 1.5L12 13l-1.5-3.5L7 8l3.5-1.5zM19 14l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z")
-    val Repeat = icon("M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z")
+    val Repeat = icon(
+        "M7 6h10.5c1.9 0 3.5 1.6 3.5 3.5v3h-2v-3c0-.8-.7-1.5-1.5-1.5H7v2.4L3 7l4-3.4V6z" +
+            "M17 18H6.5C4.6 18 3 16.4 3 14.5v-3h2v3c0 .8.7 1.5 1.5 1.5H17v-2.4L21 17l-4 3.4V18z",
+    )
     val RepeatOne = icon(
-        "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z",
+        "M7 6h10.5c1.9 0 3.5 1.6 3.5 3.5v3h-2v-3c0-.8-.7-1.5-1.5-1.5H7v2.4L3 7l4-3.4V6z" +
+            "M17 18H6.5C4.6 18 3 16.4 3 14.5v-3h2v3c0 .8.7 1.5 1.5 1.5H17v-2.4L21 17l-4 3.4V18z" +
+            "M12.6 15V9.5h-1.2l-1.6 1v1.1l1.4-.7V15h1.4z",
     )
     val PlayNext = icon("M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
     val QueueMusic = icon(

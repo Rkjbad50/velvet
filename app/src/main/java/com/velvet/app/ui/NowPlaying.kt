@@ -1057,7 +1057,7 @@ fun NowPlayingScreen(
                     val targetWidth = (maxWidth + 20.dp) * 0.92f
                     val artworkSize = minOf(targetWidth, maxWidth, maxHeight - 8.dp, 540.dp)
                     if (artworkSize > 16.dp) {
-                        val artworkCorner = (artworkSize * 0.052f).coerceIn(16.dp, 22.dp)
+                        val artworkCorner = 8.dp
                         val artPlayScale by animateFloatAsState(
                             targetValue = if (isPlaying) 1f else 0.92f,
                             animationSpec = spring(dampingRatio = 0.76f, stiffness = 260f),
@@ -1280,6 +1280,12 @@ fun NowPlayingScreen(
                 }
 
                 Spacer(Modifier.height(gap))
+
+                // Spotify-style display-only live synced lyric line (non-clickable — never redirects)
+                LiveSyncedLyricLine(
+                    lyrics = lyrics,
+                    textColor = npText,
+                )
 
                 // Track Info & Favorite Row
                 Row(
@@ -1507,6 +1513,53 @@ private fun SyncedLyricsOverlay(
 }
 
 @Composable
+private fun LiveSyncedLyricLine(
+    lyrics: LyricsState,
+    textColor: Color,
+) {
+    val result = (lyrics as? LyricsState.Found)?.result ?: return
+    if (!result.synced) return
+    val position = rememberPosition(160)
+    val activeLine = remember(result, position / 160L) {
+        val lines = result.lines
+        var idx = -1
+        for (i in lines.indices) {
+            if (lines[i].timeMs <= position) idx = i else break
+        }
+        if (idx >= 0) lines[idx].text.trim() else ""
+    }
+    if (activeLine.isBlank()) return
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .padding(bottom = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        AnimatedContent(
+            targetState = activeLine,
+            transitionSpec = {
+                fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+            },
+            label = "npLiveLyricLine",
+        ) { line ->
+            Text(
+                text = line,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    letterSpacing = (-0.2).sp,
+                ),
+                color = textColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ModernControlDock(accent: Color) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -1552,7 +1605,7 @@ private fun ModernControlDock(accent: Color) {
                         ShuffleMode.SMART -> "Smart Shuffle on"
                     },
                     tint = if (shuffleMode == ShuffleMode.OFF) velvetColors.muted else accent,
-                    modifier = Modifier.size(if (isSmart) 24.dp else 22.dp),
+                    modifier = Modifier.size(if (isSmart) 25.dp else 24.dp),
                 )
                 if (shuffleMode != ShuffleMode.OFF) {
                     Spacer(Modifier.height(3.dp))
@@ -1624,12 +1677,12 @@ private fun ModernControlDock(accent: Color) {
         Box(
             modifier = Modifier
                 .scale(playPauseScale)
-                .size(76.dp)
+                .size(64.dp)
                 .shadow(
-                    elevation = if (isPressed) 6.dp else 18.dp,
+                    elevation = if (isPressed) 4.dp else 12.dp,
                     shape = CircleShape,
-                    spotColor = accent.copy(alpha = 0.48f),
-                    ambientColor = accent.copy(alpha = 0.28f),
+                    spotColor = accent.copy(alpha = 0.42f),
+                    ambientColor = accent.copy(alpha = 0.22f),
                 )
                 .clip(CircleShape)
                 .background(accent)
@@ -1654,21 +1707,21 @@ private fun ModernControlDock(accent: Color) {
             ) { state ->
                 when (state) {
                     2 -> CircularProgressIndicator(
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(26.dp),
                         color = playPauseIconColor,
-                        strokeWidth = 3.dp,
+                        strokeWidth = 2.8.dp,
                     )
                     1 -> Icon(
                         AppIcons.Pause,
                         contentDescription = "Pause",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(32.dp),
                     )
                     else -> Icon(
                         AppIcons.Play,
                         contentDescription = "Play",
                         tint = playPauseIconColor,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(32.dp),
                     )
                 }
             }
@@ -1736,7 +1789,7 @@ private fun ModernControlDock(accent: Color) {
                     if (repeatMode == Player.REPEAT_MODE_ONE) AppIcons.RepeatOne else AppIcons.Repeat,
                     contentDescription = "Repeat",
                     tint = if (repeatMode == Player.REPEAT_MODE_OFF) velvetColors.muted else accent,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(24.dp),
                 )
                 if (repeatMode != Player.REPEAT_MODE_OFF) {
                     Spacer(Modifier.height(3.dp))
@@ -1846,7 +1899,7 @@ private fun PlayerBottomCards(
                         AppIcons.UltBass,
                         contentDescription = "Sound Mode",
                         tint = if (soundModeActive) accent else velvetColors.muted,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                     if (soundModeActive) {
                         Text(

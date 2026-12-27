@@ -601,7 +601,7 @@ class PlaybackService : MediaSessionService() {
             if (!playWhenReady) {
                 transientRetryJob?.cancel()
                 transientRetryJob = null
-                if (crossfadeActive) {
+                if (crossfadeActive && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     cancelCrossfade(restoreVolume = true, reason = "playWhenReady=false($reason)")
                 }
             }
@@ -799,10 +799,14 @@ class PlaybackService : MediaSessionService() {
                 val curItem = exo.currentMediaItem ?: continue
                 if (curItem.mediaId == crossfadeArmedForMediaId) continue
                 // Guard against songs shorter than 2× fade window
-                val effectiveFadeMs = minOf(fadeMs, dur / 2L).coerceAtLeast(500L)
-                val halfFadeMs = (effectiveFadeMs / 2L).coerceAtLeast(350L)
-                if (remaining in 400L..halfFadeMs) {
+                val effectiveFadeMs = minOf(fadeMs, dur / 2L).coerceAtLeast(1_000L)
+                // Trigger cleanly inside the FULL effectiveFadeMs window (no halfFade/400ms dead zone!)
+                if (remaining in 80L..effectiveFadeMs) {
                     crossfadeArmedForMediaId = curItem.mediaId
+                    android.util.Log.i(
+                        "Crossfade",
+                        "Armed ${curItem.mediaId} remaining=${remaining}ms fadeMs=${effectiveFadeMs}ms style=${crossfadeStyle.id}",
+                    )
                     beginCrossfade(curItem, pos, effectiveFadeMs, crossfadeStyle)
                 }
             }
@@ -810,10 +814,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * Clean v1.6 single-clock crossfade (Option A):
-     * Smoothly fades OUT the outgoing track's tail on primary `exo`, performs an exact gapless
-     * transition with zero dual-AudioTrack latency (no repeated last word!), then fades IN the
-     * incoming track. ULT Bass, EQ, and UHQ Upscaler stay 100% active on one audio session.
+     * Clean single-clock crossfade:
+     * Smoothly fades OUT the outgoing track's tail across the user-selected window, performs a
+     * gapless transition on the single AudioTrack (keeping ULT Bass, EQ, and UHQ 100% attached
+     * with zero repeated last word), waits for the incoming track to become READY, then smoothly
+     * fades IN from 0 -> 1.
      */
     private fun beginCrossfade(
         outgoingItem: androidx.media3.common.MediaItem,
@@ -823,18 +828,19 @@ class PlaybackService : MediaSessionService() {
     ) {
         crossfadeRampJob?.cancel()
         crossfadeActive = true
-        val halfFadeMs = (fadeDurationMs / 2L).coerceAtLeast(350L)
+        val fadeOutMs = (fadeDurationMs * 0.55f).toLong().coerceAtLeast(450L)
+        val fadeInMs = (fadeDurationMs * 0.55f).toLong().coerceAtLeast(450L)
 
         crossfadeRampJob = scope.launch {
             try {
-                // Phase 1: smooth fade-out of the outgoing track on the single clock
+                // Phase 1: smooth, clearly audible fade-out of the outgoing track
                 val outStartMs = android.os.SystemClock.elapsedRealtime()
                 while (isActive && crossfadeActive) {
                     if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) break
                     val elapsed = (android.os.SystemClock.elapsedRealtime() - outStartMs).coerceAtLeast(0L)
-                    val progress = (elapsed.toFloat() / halfFadeMs.toFloat()).coerceIn(0f, 1f)
+                    val progress = (elapsed.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
                     val gains = CrossfadeCurve.gains(progress, style)
-                    exo.volume = gains.outgoing
+                    exo.volume = gains.outgoing.coerceIn(0f, 1f)
                     if (progress >= 1f) break
                     delay(16L)
                 }
@@ -845,6 +851,8 @@ class PlaybackService : MediaSessionService() {
                     if (exo.hasNextMediaItem()) {
                         exo.volume = 0f
                         exo.seekToNextMediaItem()
+                        exo.prepare()
+                        exo.play()
                     } else {
                         return@launch
                     }
@@ -852,28 +860,30 @@ class PlaybackService : MediaSessionService() {
                 val incomingId = exo.currentMediaItem?.mediaId
                 android.util.Log.i(
                     "Crossfade",
-                    "Single-clock fade ${fadeDurationMs}ms ${style.id} ${outgoingItem.mediaId} -> $incomingId",
+                    "Transition ${fadeDurationMs}ms (${style.id}) ${outgoingItem.mediaId} -> $incomingId",
                 )
 
-                // Wait briefly for incoming track to be READY & playing so buffering doesn't consume fade-in
+                // Wait for incoming track to be READY & playing so buffering doesn't consume fade-in
                 var waitedReadyMs = 0L
-                while (isActive && crossfadeActive && waitedReadyMs < 1_800L && (!exo.isPlaying || exo.playbackState != Player.STATE_READY)) {
-                    delay(20L)
-                    waitedReadyMs += 20L
+                while (isActive && crossfadeActive && waitedReadyMs < 4_000L && (!exo.isPlaying || exo.playbackState != Player.STATE_READY)) {
+                    delay(25L)
+                    waitedReadyMs += 25L
                 }
                 if (!isActive || !crossfadeActive) return@launch
 
-                // Phase 2: smooth fade-in of the incoming track
+                // Phase 2: smooth fade-in of the incoming track starting from silence
+                exo.volume = 0f
                 val inStartMs = android.os.SystemClock.elapsedRealtime()
                 while (isActive && crossfadeActive) {
                     if (incomingId != null && exo.currentMediaItem?.mediaId != incomingId) break
                     val elapsed = (android.os.SystemClock.elapsedRealtime() - inStartMs).coerceAtLeast(0L)
-                    val progress = (elapsed.toFloat() / halfFadeMs.toFloat()).coerceIn(0f, 1f)
+                    val progress = (elapsed.toFloat() / fadeInMs.toFloat()).coerceIn(0f, 1f)
                     val gains = CrossfadeCurve.gains(progress, style)
-                    exo.volume = gains.incoming
+                    exo.volume = gains.incoming.coerceIn(0f, 1f)
                     if (progress >= 1f) break
                     delay(16L)
                 }
+                android.util.Log.i("Crossfade", "Completed fade-in for $incomingId")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
