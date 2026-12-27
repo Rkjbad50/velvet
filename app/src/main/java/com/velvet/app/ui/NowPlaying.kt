@@ -1051,10 +1051,11 @@ fun NowPlayingScreen(
                         .weight(1f)
                         .fillMaxWidth()
                         .clipToBounds(),
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    // Responsive Spotify-proportional square cover art with crisp 8dp corners
-                    val artworkSize = minOf(maxWidth - 4.dp, maxHeight - 4.dp, 540.dp)
+                    // Responsive Spotify-proportional square cover art with crisp 8dp corners.
+                    // Anchored to BottomCenter inside the flex slot so tall phones never create a void above lyrics.
+                    val artworkSize = minOf(maxWidth - 4.dp, maxHeight - 20.dp, 540.dp)
                     if (artworkSize > 16.dp) {
                         val artworkCorner = 8.dp
                         val artPlayScale by animateFloatAsState(
@@ -1081,8 +1082,10 @@ fun NowPlayingScreen(
                         val absProgress = (abs(offset) / stridePx).coerceIn(0f, 1f)
 
                         Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 12.dp, bottom = 10.dp),
+                            contentAlignment = Alignment.BottomCenter,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1278,7 +1281,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // Spotify-style display-only live synced lyric line with FIXED height slot
                 // so cover art NEVER shifts or resizes when lyrics appear, wrap, or clear.
@@ -1287,7 +1290,7 @@ fun NowPlayingScreen(
                     textColor = npText,
                 )
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // Track Info & Favorite Row
                 Row(
@@ -1534,9 +1537,9 @@ private fun LiveSyncedLyricLine(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(44.dp)
             .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.BottomStart,
     ) {
         AnimatedContent(
             targetState = activeLine,
