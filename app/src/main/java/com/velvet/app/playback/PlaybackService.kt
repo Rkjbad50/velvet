@@ -73,30 +73,14 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private val audioFxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
-    private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
-    private val prewarmJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
-    private val prewarmDone = java.util.Collections.synchronizedSet(
-        java.util.LinkedHashSet<String>(),
-    )
-
-    private fun markPrewarmDone(videoId: String) {
-        synchronized(prewarmDone) {
-            prewarmDone.add(videoId)
-            if (prewarmDone.size > 300) {
-                prewarmDone.remove(prewarmDone.iterator().next())
-            }
-        }
-    }
     private lateinit var mediaCacheDataSourceFactory: CacheDataSource.Factory
     private lateinit var sharedMediaSourceFactory: DefaultMediaSourceFactory
     private val requestNumber = AtomicLong()
 
-    // Clean ytm-rs style Crossfade state: permanent primary `exo` (never swaps MediaSession.player!)
-    // + lightweight lazy outgoing tail deck (`fadeOutPlayer`, handleAudioFocus = false).
+    // Clean v1.6 single-clock Crossfade state: operates purely on the primary `exo` deck.
+    // Zero dual-AudioTrack race, zero repeated words, 100% ULT Bass & UHQ compatible.
     @Volatile private var crossfadeSeconds: Int = 0
     @Volatile private var crossfadeStyle: CrossfadeStyle = CrossfadeStyle.SMOOTH
-    private var fadeOutPlayer: ExoPlayer? = null
     private var crossfadeWatchJob: Job? = null
     private var crossfadeRampJob: Job? = null
     private var crossfadeArmedForMediaId: String? = null
@@ -106,7 +90,6 @@ class PlaybackService : MediaSessionService() {
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
     private val healingLadder = PlaybackHealingLadder()
     private var uhqUpscaler = UhqUpscalerProcessor()
-    private var tailUhqUpscaler: UhqUpscalerProcessor? = null
     @Volatile private var gaplessEnabled: Boolean = true
     private var gaplessPauseJob: Job? = null
     private var transientRetryJob: Job? = null
@@ -132,17 +115,35 @@ class PlaybackService : MediaSessionService() {
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_velvet_mono) },
         )
 
-        // The stream is resolved first, so the cache key names the exact audio file (rendition);
-        // downloaded songs come back as file:// and skip the streaming cache entirely.
-        // The app's OkHttp client keeps warm HTTP/2 connections to googlevideo.
+        // Vivi Music / InnerTune pipeline:
+        // 1) Outer ResolvingDataSource checks ONLY local downloads (0ms, no network) & assigns stable cache key "v3:$id".
+        // 2) CacheDataSource serves contiguous cached bytes from SimpleCache BEFORE any network call.
+        // 3) Inner ResolvingDataSource resolves the real googlevideo stream URL ONLY on cache miss.
+        val upstreamResolving = ResolvingDataSource.Factory(OkHttpDataSource.Factory(VelvetApp.http)) { spec ->
+            resolveUpstream(spec)
+        }
         val cached = CacheDataSource.Factory()
             .setCache(cache(this))
-            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(VelvetApp.http))
+            .setUpstreamDataSourceFactory(upstreamResolving)
+            .setCacheKeyFactory { spec ->
+                spec.key ?: if (spec.uri.scheme == SONG_SCHEME) {
+                    spec.uri.lastPathSegment?.let { "$CACHE_KEY_VERSION:$it" } ?: spec.uri.toString()
+                } else {
+                    spec.uri.toString()
+                }
+            }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         mediaCacheDataSourceFactory = cached
         val routed = DefaultDataSource.Factory(this, cached)
-        val resolving = ResolvingDataSource.Factory(routed) { spec -> resolve(spec) }
-        val mediaSourceFactory = DefaultMediaSourceFactory(resolving)
+        val localDownloadCheck = ResolvingDataSource.Factory(routed) { spec ->
+            if (spec.uri.scheme != SONG_SCHEME) return@Factory spec
+            val id = spec.uri.lastPathSegment?.takeIf(::isValidVideoId) ?: return@Factory spec
+            VelvetApp.downloads.fileFor(id)?.let {
+                return@Factory spec.buildUpon().setUri(Uri.fromFile(it)).build()
+            }
+            spec.buildUpon().setKey("$CACHE_KEY_VERSION:$id").build()
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(localDownloadCheck)
         sharedMediaSourceFactory = mediaSourceFactory
         val (initialDeck, initialUhq) = buildDeckPlayer(mediaSourceFactory)
         uhqUpscaler = initialUhq
@@ -158,7 +159,6 @@ class PlaybackService : MediaSessionService() {
             VelvetApp.library.data.map { it.eq }.distinctUntilChanged().collect { eq ->
                 val mode = UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
                 uhqUpscaler.mode = mode
-                tailUhqUpscaler?.mode = mode
                 crossfadeSeconds = eq.crossfadeSeconds.coerceIn(0, 12)
                 crossfadeStyle = CrossfadeStyle.fromId(eq.crossfadeStyle)
                 if (crossfadeSeconds == 0 && crossfadeActive) {
@@ -219,13 +219,8 @@ class PlaybackService : MediaSessionService() {
         crossfadeWatchJob?.cancel()
         crossfadeWatchJob = null
         cancelCrossfade(restoreVolume = false)
-        fadeOutPlayer?.release()
-        fadeOutPlayer = null
         val destroyedSessionId = announcedSessionId
         scope.cancel()
-        prewarmScope.cancel()
-        prewarmJobs.clear()
-        prewarmDone.clear()
         audioFxScope.cancel()
         CoroutineScope(Dispatchers.IO).launch { runCatching { AudioFx.releaseIfSession(destroyedSessionId) } }
         SleepTimer.cancel()
@@ -301,12 +296,10 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Runs on ExoPlayer's loader thread, so the blocking lookup is fine here. */
-    private fun resolve(spec: DataSpec): DataSpec {
+    /** Runs on ExoPlayer's loader thread ONLY on SimpleCache miss (cached/offline tracks never call this). */
+    private fun resolveUpstream(spec: DataSpec): DataSpec {
         if (spec.uri.scheme != SONG_SCHEME) return spec
         val id = spec.uri.lastPathSegment?.takeIf(::isValidVideoId) ?: throw IOException("Invalid song")
-
-        VelvetApp.downloads.fileFor(id)?.let { return spec.buildUpon().setUri(Uri.fromFile(it)).build() }
 
         val stream = try {
             StreamResolver.resolve(id)
@@ -323,14 +316,13 @@ class PlaybackService : MediaSessionService() {
             ?.toIntOrNull()
             ?.let { kbps ->
                 uhqUpscaler.sourceBitrateKbps = kbps
-                tailUhqUpscaler?.sourceBitrateKbps = kbps
             }
         // Use POST [0x78, 0] only for NewPipe URLs; ANDROID_VR / VisionOS use plain HTTP GET (Vivi Music pattern)
         val sep = if ('?' in stream.url) "&" else "?"
         val builder = spec.buildUpon()
             .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())
             .setHttpRequestHeaders(spec.httpRequestHeaders + stream.headers)
-            .setKey("$CACHE_KEY_VERSION:$id:${stream.rendition}")
+            .setKey("$CACHE_KEY_VERSION:$id")
         if (stream.clientId == "NEWPIPE") {
             builder
                 .setHttpMethod(DataSpec.HTTP_METHOD_POST)
@@ -374,8 +366,8 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(30_000, 90_000, 2_500, 5_000)
-                    .setTargetBufferBytes(8 * 1024 * 1024)
+                    .setBufferDurationsMs(45_000, 120_000, 1_500, 3_500)
+                    .setTargetBufferBytes(16 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
@@ -809,9 +801,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * Plays the outgoing track's tail on an invisible secondary player (`handleAudioFocus = false`)
-     * while advancing the PERMANENT primary `exo` to the next track — zero `session.player` swap,
-     * zero MediaSession IPC race, zero possibility of restarting the incoming track.
+     * Clean v1.6 single-clock crossfade (Option A):
+     * Smoothly fades OUT the outgoing track's tail on primary `exo`, performs an exact gapless
+     * transition with zero dual-AudioTrack latency (no repeated last word!), then fades IN the
+     * incoming track. ULT Bass, EQ, and UHQ Upscaler stay 100% active on one audio session.
      */
     private fun beginCrossfade(
         outgoingItem: androidx.media3.common.MediaItem,
@@ -819,105 +812,49 @@ class PlaybackService : MediaSessionService() {
         fadeDurationMs: Long,
         style: CrossfadeStyle,
     ) {
-        if (!::sharedMediaSourceFactory.isInitialized) return
         crossfadeRampJob?.cancel()
         crossfadeActive = true
-        val tail = fadeOutPlayer ?: run {
-            val tUhq = UhqUpscalerProcessor().apply {
-                mode = uhqUpscaler.mode
-                sourceBitrateKbps = uhqUpscaler.sourceBitrateKbps
-            }
-            tailUhqUpscaler = tUhq
-            ExoPlayer.Builder(this, toneRenderersFactory(tUhq))
-                .setMediaSourceFactory(sharedMediaSourceFactory)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    /* handleAudioFocus = */ false,
-                )
-                .build()
-                .also { p ->
-                    val primarySid = exo.audioSessionId
-                    if (primarySid != C.AUDIO_SESSION_ID_UNSET) {
-                        runCatching { p.setAudioSessionId(primarySid) }
-                    }
-                    fadeOutPlayer = p
-                }
-        }
+        val halfFadeMs = (fadeDurationMs / 2L).coerceAtLeast(350L)
 
         crossfadeRampJob = scope.launch {
             try {
-                // Keep outgoing tail on the EXACT same audioSessionId as primary `exo` so
-                // ULT Bass / EQ / BassBoost / Virtualizer / Loudness stay 100% active during blend!
-                val primarySid = exo.audioSessionId
-                if (primarySid != C.AUDIO_SESSION_ID_UNSET && tail.audioSessionId != primarySid) {
-                    runCatching { tail.setAudioSessionId(primarySid) }
-                }
-                // Future-anchored handoff: stage `tail` 900ms ahead of `exo` in STATE_READY while paused,
-                // then fire `tail.play()` at the EXACT millisecond `exo` arrives at `anchorPosMs`.
-                // Zero tail.seekTo() flush (no cut!) AND zero startup lag (no repeated phrase!).
-                val anchorPosMs = (outgoingPosMs + 900L).coerceAtLeast(0L)
-                tail.setMediaItem(outgoingItem, anchorPosMs)
-                tail.volume = 0f
-                tail.playWhenReady = false
-                tail.prepare()
-
-                var waitReadyMs = 0L
-                while (waitReadyMs < 750L && tail.playbackState != Player.STATE_READY && isActive && crossfadeActive) {
-                    delay(12L)
-                    waitReadyMs += 12L
-                }
-                if (!isActive || !crossfadeActive) return@launch
-                if (tail.playbackState != Player.STATE_READY) {
-                    android.util.Log.w("Crossfade", "Tail not READY in ${waitReadyMs}ms; aborting fade cleanly")
-                    return@launch
-                }
-
-                // Wait until `exo` hits the exact millisecond anchor `anchorPosMs`
-                while (isActive && crossfadeActive && exo.currentPosition < anchorPosMs) {
-                    delay(8L)
-                }
-                if (!isActive || !crossfadeActive) return@launch
-                // C1.3 safety check: if the user manually skipped while waiting, abort cleanly
-                if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) {
-                    android.util.Log.i("Crossfade", "Aborted: media item changed before blend")
-                    return@launch
-                }
-
-                tail.play()
-                val handoffSteps = 3
-                for (step in 1..handoffSteps) {
-                    if (!isActive || !crossfadeActive) return@launch
-                    val t = step.toFloat() / handoffSteps.toFloat()
-                    tail.volume = t
-                    exo.volume = 1f - t
+                // Phase 1: smooth fade-out of the outgoing track on the single clock
+                val outStartMs = android.os.SystemClock.elapsedRealtime()
+                while (isActive && crossfadeActive) {
+                    if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) break
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - outStartMs).coerceAtLeast(0L)
+                    val progress = (elapsed.toFloat() / halfFadeMs.toFloat()).coerceIn(0f, 1f)
+                    val gains = CrossfadeCurve.gains(progress, style)
+                    exo.volume = gains.outgoing
+                    if (progress >= 1f) break
                     delay(16L)
                 }
-                // C4 race guard: confirm media item didn't change during the 48ms handoff before seeking
-                if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) {
-                    android.util.Log.i("Crossfade", "Aborted: media changed just before seek")
-                    return@launch
+                if (!isActive || !crossfadeActive) return@launch
+
+                // Transition cleanly to the next track if ExoPlayer hasn't already crossed gaplessly
+                if (exo.currentMediaItem?.mediaId == outgoingItem.mediaId) {
+                    if (exo.hasNextMediaItem()) {
+                        exo.volume = 0f
+                        exo.seekToNextMediaItem()
+                    } else {
+                        return@launch
+                    }
                 }
-                exo.volume = 0f
-                exo.seekToNextMediaItem()
+                val incomingId = exo.currentMediaItem?.mediaId
                 android.util.Log.i(
                     "Crossfade",
-                    "Locked ${fadeDurationMs}ms ${style.id} anchor=${anchorPosMs}ms readyIn=${waitReadyMs}ms ${outgoingItem.mediaId} -> ${exo.currentMediaItem?.mediaId}",
+                    "Single-clock fade ${fadeDurationMs}ms ${style.id} ${outgoingItem.mediaId} -> $incomingId",
                 )
 
-                val startMs = android.os.SystemClock.elapsedRealtime()
+                // Phase 2: smooth fade-in of the incoming track
+                val inStartMs = android.os.SystemClock.elapsedRealtime()
                 while (isActive && crossfadeActive) {
-                    val elapsed = (android.os.SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
-                    val progress = (elapsed.toFloat() / fadeDurationMs.toFloat()).coerceIn(0f, 1f)
+                    if (incomingId != null && exo.currentMediaItem?.mediaId != incomingId) break
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - inStartMs).coerceAtLeast(0L)
+                    val progress = (elapsed.toFloat() / halfFadeMs.toFloat()).coerceIn(0f, 1f)
                     val gains = CrossfadeCurve.gains(progress, style)
-                    tail.volume = gains.outgoing
                     exo.volume = gains.incoming
-                    if (progress >= 1f) {
-                        android.util.Log.i("Crossfade", "Completed ${fadeDurationMs}ms ${style.id} cleanly")
-                        break
-                    }
+                    if (progress >= 1f) break
                     delay(16L)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -926,10 +863,6 @@ class PlaybackService : MediaSessionService() {
                 android.util.Log.w("Crossfade", "Crossfade aborted cleanly", e)
             } finally {
                 if (::exo.isInitialized) exo.volume = 1f
-                runCatching {
-                    tail.stop()
-                    tail.clearMediaItems()
-                }
                 crossfadeActive = false
             }
         }
@@ -942,19 +875,14 @@ class PlaybackService : MediaSessionService() {
         crossfadeRampJob?.cancel()
         crossfadeRampJob = null
         crossfadeActive = false
-        fadeOutPlayer?.let { tail ->
-            runCatching {
-                tail.stop()
-                tail.clearMediaItems()
-            }
-        }
         if (restoreVolume && ::exo.isInitialized) {
             exo.volume = 1f
         }
     }
 
+    /** Prefetches ONLY stream URL metadata (zero partial byte seams in SimpleCache). */
     private fun prefetchUpcoming() {
-        if (!::exo.isInitialized || !::mediaCacheDataSourceFactory.isInitialized) return
+        if (!::exo.isInitialized) return
         val curIdx = exo.currentMediaItemIndex
         val total = exo.mediaItemCount
         if (curIdx < 0 || total <= 1) return
@@ -962,118 +890,12 @@ class PlaybackService : MediaSessionService() {
         val nextIds = ((curIdx + 1) until minOf(total, curIdx + 1 + StreamResolver.UPCOMING_PREFETCH_COUNT))
             .map { exo.getMediaItemAt(it).mediaId }
             .filter { it.isNotBlank() }
-        val prevIds = ((curIdx - 1) downTo maxOf(0, curIdx - StreamResolver.PREVIOUS_PREFETCH_COUNT))
-            .map { exo.getMediaItemAt(it).mediaId }
-            .filter { it.isNotBlank() }
-
-        if (nextIds.isEmpty() && prevIds.isEmpty()) return
+        if (nextIds.isEmpty()) return
 
         StreamResolver.prefetchUpcoming(
             videoIds = nextIds,
             count = StreamResolver.UPCOMING_PREFETCH_COUNT,
         ) { id -> VelvetApp.downloads.fileFor(id) != null }
-
-        // Interleave by distance so immediate Next (N+1) and Prev (N-1) warm first
-        val orderedTargets = mutableListOf<String>()
-        val maxLen = maxOf(nextIds.size, prevIds.size)
-        for (i in 0 until maxLen) {
-            nextIds.getOrNull(i)?.let(orderedTargets::add)
-            prevIds.getOrNull(i)?.let(orderedTargets::add)
-        }
-        val targetSet = orderedTargets.toSet()
-
-        // Cancel stale jobs outside the active ±5 window so bandwidth isn't wasted
-        prewarmJobs.entries.removeIf { (id, job) ->
-            if (id !in targetSet) {
-                job.cancel()
-                true
-            } else {
-                job.isCompleted
-            }
-        }
-
-        for (id in orderedTargets.distinct()) {
-            if (VelvetApp.downloads.fileFor(id) != null) continue
-            if (id in prewarmDone || prewarmJobs.containsKey(id)) continue
-            val job = prewarmScope.launch {
-                try {
-                    prewarmTrackBytes(id)
-                } finally {
-                    prewarmJobs.remove(id)
-                }
-            }
-            prewarmJobs[id] = job
-        }
-    }
-
-    /** Downloads opening 512 KB into SimpleCache; heals 403/410 silently via client rotation. */
-    private suspend fun prewarmTrackBytes(videoId: String) {
-        val activeId = runCatching {
-            if (::exo.isInitialized) exo.currentMediaItem?.mediaId else null
-        }.getOrNull()
-        if (videoId == activeId) return
-        val mediaCache = cache(this)
-        val buffer = ByteArray(16 * 1024)
-        repeat(2) { attempt ->
-            val stream = runCatching {
-                StreamResolver.resolveInternal(videoId, isPrefetch = true)
-            }.getOrNull() ?: return
-            val cacheKey = "$CACHE_KEY_VERSION:$videoId:${stream.rendition}"
-            if (mediaCache.getCachedBytes(cacheKey, 0L, PREWARM_BYTES) >= PREWARM_BYTES) {
-                markPrewarmDone(videoId)
-                return
-            }
-            val ds = mediaCacheDataSourceFactory.createDataSource()
-            try {
-                val sep = if ('?' in stream.url) "&" else "?"
-                val specBuilder = DataSpec.Builder()
-                    .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())
-                    .setLength(PREWARM_BYTES)
-                    .setHttpRequestHeaders(stream.headers)
-                    .setKey(cacheKey)
-                if (stream.clientId == "NEWPIPE") {
-                    specBuilder.setHttpMethod(DataSpec.HTTP_METHOD_POST).setHttpBody(POST_BODY)
-                }
-                ds.open(specBuilder.build())
-                var totalRead = 0L
-                while (totalRead < PREWARM_BYTES && kotlinx.coroutines.currentCoroutineContext().isActive) {
-                    val toRead = minOf(buffer.size.toLong(), PREWARM_BYTES - totalRead).toInt()
-                    val read = ds.read(buffer, 0, toRead)
-                    if (read == C.RESULT_END_OF_INPUT || read < 0) break
-                    totalRead += read
-                }
-                if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
-                if (totalRead > 0L) {
-                    markPrewarmDone(videoId)
-                    if (attempt > 0) {
-                        android.util.Log.i("AudioPreWarm", "403 HEALED videoId=$videoId client=${stream.clientId} cached=${totalRead / 1024}KB")
-                    } else {
-                        android.util.Log.d("AudioPreWarm", "READY videoId=$videoId client=${stream.clientId} cached=${totalRead / 1024}KB")
-                    }
-                    return
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                runCatching { ds.close() }
-                // Evict any partial/corrupt chunk written under this cacheKey BEFORE rotating URL/client,
-                // otherwise ExoPlayer reads 0..N from cache and sends a mismatched Range to a new URL.
-                val stillActive = runCatching {
-                    if (::exo.isInitialized) exo.currentMediaItem?.mediaId else null
-                }.getOrNull()
-                if (videoId != stillActive) {
-                    evictCacheForVideoBlocking(videoId)
-                }
-                if (attempt == 0) {
-                    android.util.Log.w("AudioPreWarm", "Prefetch failed ($videoId client=${stream.clientId}: ${e.javaClass.simpleName}); evicted partial cache & rotating")
-                    StreamResolver.invalidate(videoId)
-                } else {
-                    android.util.Log.w("AudioPreWarm", "Prefetch retry exhausted ($videoId client=${stream.clientId}: ${e.message?.take(60)})")
-                }
-            } finally {
-                runCatching { ds.close() }
-            }
-        }
     }
 
     /** Keeps at most [HISTORY_KEPT] already-played songs in the queue so long sessions stay light. */
@@ -1084,10 +906,9 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private val POST_BODY = byteArrayOf(0x78, 0)
-        private const val PREWARM_BYTES = 512L * 1024L // Opening 512 KB (~25-30s of Opus audio)
         private const val HISTORY_KEPT = 50
         private const val MAX_FAILURES_IN_A_ROW = 3
-        private const val CACHE_KEY_VERSION = "v2"
+        private const val CACHE_KEY_VERSION = "v3"
         private const val MIN_CACHE_BYTES = 256L * 1024 * 1024 // 256 MB floor
         private const val MAX_CACHE_BYTES = 4L * 1024 * 1024 * 1024 // Up to 4 GB song cache
 
@@ -1148,10 +969,10 @@ class PlaybackService : MediaSessionService() {
         internal fun evictCacheForVideoBlocking(videoId: String) {
             if (videoId.isBlank()) return
             val cacheRef = sharedCache ?: return
-            val prefix = "$CACHE_KEY_VERSION:$videoId:"
+            val exactKey = "$CACHE_KEY_VERSION:$videoId"
             runCatching {
                 cacheRef.keys.toList()
-                    .filter { it.startsWith(prefix) }
+                    .filter { it == exactKey || it.startsWith("$exactKey:") }
                     .forEach { cacheRef.removeResource(it) }
             }
         }
@@ -1167,13 +988,13 @@ class PlaybackService : MediaSessionService() {
         fun clearStreamCache() {
             StreamResolver.clearCache()
             val cacheRef = sharedCache ?: return
-            val activePrefix = player?.currentMediaItem?.mediaId
+            val activeKey = player?.currentMediaItem?.mediaId
                 ?.takeIf { it.isNotBlank() }
-                ?.let { "$CACHE_KEY_VERSION:$it:" }
+                ?.let { "$CACHE_KEY_VERSION:$it" }
             cacheExecutor.execute {
                 runCatching {
                     cacheRef.keys.toList()
-                        .filter { activePrefix == null || !it.startsWith(activePrefix) }
+                        .filter { activeKey == null || (it != activeKey && !it.startsWith("$activeKey:")) }
                         .forEach { key -> cacheRef.removeResource(key) }
                 }
             }

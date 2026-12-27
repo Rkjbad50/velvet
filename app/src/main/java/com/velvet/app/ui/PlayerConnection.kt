@@ -2050,17 +2050,23 @@ object PlayerConnection {
                     it.id.isNotBlank() && it.id !in existingIdsSnapshot && !DismissedTrackRegistry.isDismissed(it)
                 }
                 // Rotate to the tail track's fresh /next radio panel when the current seed mostly returns duplicates
-                if (initialFreshCount < 5 && !tailSeedId.isNullOrBlank() && tailSeedId != targetSeed.id) {
+                val safeTailSeedId = tailSeedId
+                if (com.velvet.app.playback.YtQueueEngine.shouldRotateSeed(
+                        freshCount = initialFreshCount,
+                        tailSeedId = safeTailSeedId,
+                        currentSeedId = targetSeed.id,
+                    ) && !safeTailSeedId.isNullOrBlank()
+                ) {
                     val rotatedPage = runCatching {
                         com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
-                            videoId = tailSeedId,
+                            videoId = safeTailSeedId,
                             continuationToken = null,
                             relaxed = true,
                         )
                     }.getOrNull()
                     if (rotatedPage != null && rotatedPage.songs.isNotEmpty()) {
                         rawSongs = (rawSongs + rotatedPage.songs).distinctBy { it.id }
-                        effectiveSeedId = tailSeedId
+                        effectiveSeedId = safeTailSeedId
                         nextToken = rotatedPage.continuationToken
                     }
                 }
