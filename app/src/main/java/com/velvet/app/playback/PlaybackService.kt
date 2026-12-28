@@ -561,7 +561,12 @@ class PlaybackService : MediaSessionService() {
                 exo.pause()
                 gaplessPauseJob = scope.launch {
                     delay(250L)
-                    if (::exo.isInitialized && !gaplessEnabled) exo.play()
+                    if (::exo.isInitialized && !gaplessEnabled) {
+                        // If a transient resolve/load error moved the player to IDLE during the
+                        // intentional gap, prepare before resuming so playback doesn't get stuck.
+                        if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+                        exo.play()
+                    }
                 }
             }
             updateLikeButton()
@@ -702,8 +707,15 @@ class PlaybackService : MediaSessionService() {
                     withContext(Dispatchers.Main) {
                         if (!isActive) return@withContext
                         if (!exo.playWhenReady) {
-                            DiagnosticsLogger.i("SelfHealing", "Transient retry aborted: playback was paused by user")
-                            return@withContext
+                            // Gapless-off inserts a short intentional pause on AUTO transitions.
+                            // Don't treat that temporary pause as a user pause, otherwise a
+                            // transient Saavn->YT resolve error can leave playback stuck.
+                            val pausedByGaplessGap = gaplessPauseJob?.isActive == true
+                            if (!pausedByGaplessGap) {
+                                DiagnosticsLogger.i("SelfHealing", "Transient retry aborted: playback was paused by user")
+                                return@withContext
+                            }
+                            DiagnosticsLogger.i("SelfHealing", "Transient retry continuing despite temporary gapless pause")
                         }
                         if (playbackGeneration != retryGeneration || exo.currentMediaItem?.mediaId != failedId) {
                             DiagnosticsLogger.i("SelfHealing", "Transient retry aborted: media item changed during backoff")
