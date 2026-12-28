@@ -954,9 +954,19 @@ class PlaybackService : MediaSessionService() {
                 // ZERO repeated word, and ULT Bass / EQ / UHQ remain 100% locked on the same audioSessionId!
                 crossfadeHandingOff = true
                 val outgoing = exo
-                val incomingIdx = (0 until outgoing.mediaItemCount).firstOrNull {
-                    runCatching { outgoing.getMediaItemAt(it).mediaId }.getOrNull() == incomingItem.mediaId
-                } ?: -1
+                // Prefer exact `outgoing.nextMediaItemIndex` so duplicate songs in userQueue/upNext
+                // NEVER match an earlier slot index.
+                val nextIdx = outgoing.nextMediaItemIndex
+                val incomingIdx = if (
+                    nextIdx != C.INDEX_UNSET &&
+                    runCatching { outgoing.getMediaItemAt(nextIdx).mediaId }.getOrNull() == incomingItem.mediaId
+                ) {
+                    nextIdx
+                } else {
+                    (0 until outgoing.mediaItemCount).firstOrNull {
+                        runCatching { outgoing.getMediaItemAt(it).mediaId }.getOrNull() == incomingItem.mediaId
+                    } ?: -1
+                }
                 val beforeItems = if (incomingIdx > 0) {
                     (0 until incomingIdx).mapNotNull { runCatching { outgoing.getMediaItemAt(it) }.getOrNull() }
                 } else {
@@ -970,12 +980,17 @@ class PlaybackService : MediaSessionService() {
                 val prevRepeat = outgoing.repeatMode
                 val prevShuffle = outgoing.shuffleModeEnabled
 
-                // Populate queue around the LIVE playing incoming item (index 0) with zero interruption
+                // Populate queue around the LIVE playing incoming item (index 0) BEFORE swapping session
                 if (beforeItems.isNotEmpty()) deck.addMediaItems(0, beforeItems)
                 if (afterItems.isNotEmpty()) deck.addMediaItems(afterItems)
                 deck.repeatMode = prevRepeat
                 deck.shuffleModeEnabled = prevShuffle
                 deck.volume = 1f
+
+                // Record swap grace window so downstream QueueExoAdapter NEVER calls setMediaItems(..., 0L)
+                // during MediaController / userQueue reconciliation!
+                lastCrossfadeSwappedId = incomingItem.mediaId
+                lastCrossfadeSwapAtMs = android.os.SystemClock.elapsedRealtime()
 
                 // Detach old deck listener cleanly and swap primary references atomically
                 outgoing.removeListener(listener)
@@ -1002,7 +1017,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 android.util.Log.i(
                     "Crossfade",
-                    "Zero-seek DECK SWAP completed -> ${incomingItem.mediaId} pos=${deck.currentPosition}ms session=${deck.audioSessionId}",
+                    "Zero-seek DECK SWAP completed -> ${incomingItem.mediaId} pos=${deck.currentPosition}ms idx=$incomingIdx session=${deck.audioSessionId}",
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1079,6 +1094,17 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         private var serviceInstance: PlaybackService? = null
+
+        @Volatile private var lastCrossfadeSwappedId: String? = null
+        @Volatile private var lastCrossfadeSwapAtMs: Long = 0L
+
+        /** True briefly after a zero-seek deck swap so downstream sync never restarts the live track at 0:00. */
+        fun isWithinCrossfadeSwapGrace(mediaId: String?): Boolean {
+            if (mediaId.isNullOrBlank()) return false
+            if (mediaId != lastCrossfadeSwappedId) return false
+            val elapsed = android.os.SystemClock.elapsedRealtime() - lastCrossfadeSwapAtMs
+            return elapsed in 0L..2_000L
+        }
 
         /** Cancels any active crossfade cleanly when manual navigation occurs (Chunk G — C1). */
         fun cancelCrossfadeNow(reason: String = "manual") {

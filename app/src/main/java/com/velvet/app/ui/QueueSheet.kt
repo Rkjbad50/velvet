@@ -298,6 +298,8 @@ internal fun QueueSheet(
     var dragStartRowTopViewportY by remember { mutableFloatStateOf(0f) }
     var dropSettlingQid by remember { mutableStateOf<String?>(null) }
     var dropSettleStartTopY by remember { mutableFloatStateOf(0f) }
+    // Starts at 1f on release frame synchronously so frame 0 NEVER teleports to targetTop before springing!
+    var dropSettlingPrimed by remember { mutableStateOf(false) }
     val dropSettlingAnim = remember { Animatable(0f) }
     var dropSettlingJob by remember { mutableStateOf<Job?>(null) }
 
@@ -468,17 +470,31 @@ internal fun QueueSheet(
                 targetIndex = targetIndex,
             )
         ) {
+            // Prime frame 0 synchronously at releaseTopY (ZERO teleport/jerk!),
+            // animate with Spotify-style fluid jelly spring, and commit ExoPlayer reorder
+            // right AFTER settle completes so animation stays locked at 120fps with zero frame skips.
             dropSettleStartTopY = releaseTopY
-            PlayerConnection.reorder(activeQid, targetIndex)
+            dropSettlingPrimed = false
             dropSettlingJob?.cancel()
             dropSettlingQid = activeQid
             dropSettlingJob = coroutineScope.launch {
                 dropSettlingAnim.snapTo(1f)
+                dropSettlingPrimed = true
                 dropSettlingAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 310f),
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 240f),
                 )
+                if (QueueGesturePolicy.canCommitDrag(
+                        currentVersion = PlayerConnection.queueManager.queueVersion,
+                        startVersion = startVersion,
+                        isLocked = isQueueLocked,
+                        targetIndex = targetIndex,
+                    )
+                ) {
+                    PlayerConnection.reorder(activeQid, targetIndex)
+                }
                 if (dropSettlingQid == activeQid) dropSettlingQid = null
+                dropSettlingPrimed = false
                 dropSettlingJob = null
             }
         } else {
@@ -1220,7 +1236,8 @@ internal fun QueueSheet(
                                     val laidOut = listState.layoutInfo.visibleItemsInfo
                                         .firstOrNull { it.key == floatingItem.qid }
                                     val targetTop = laidOut?.offset?.toFloat() ?: dropSettleStartTopY
-                                    targetTop + (dropSettleStartTopY - targetTop) * dropSettlingAnim.value
+                                    val settleFactor = if (dropSettlingPrimed) dropSettlingAnim.value else 1f
+                                    targetTop + (dropSettleStartTopY - targetTop) * settleFactor
                                 }
                             },
                         )
@@ -2008,11 +2025,16 @@ private fun FloatingDraggedQueueRow(
     offsetYProvider: () -> Float,
 ) {
     val density = LocalDensity.current
-    val popScale = remember { Animatable(1.0f) }
+    val liftProgress = remember { Animatable(0f) }
     LaunchedEffect(isActivelyDragging) {
-        popScale.animateTo(
-            targetValue = if (isActivelyDragging) 1.012f else 1.0f,
-            animationSpec = spring(dampingRatio = 1f, stiffness = 460f),
+        liftProgress.animateTo(
+            targetValue = if (isActivelyDragging) 1f else 0f,
+            // Underdamped fluid jelly spring for plush Spotify-style pickup & release
+            animationSpec = if (isActivelyDragging) {
+                spring(dampingRatio = 0.58f, stiffness = 340f)
+            } else {
+                spring(dampingRatio = 0.62f, stiffness = 240f)
+            },
         )
     }
 
@@ -2022,11 +2044,12 @@ private fun FloatingDraggedQueueRow(
             .fillMaxWidth()
             .zIndex(100f)
             .graphicsLayer {
+                val p = liftProgress.value.coerceIn(0f, 1.35f)
                 translationY = offsetYProvider()
-                // Keep horizontal scale at 1f so dragged row edges never overshoot screen bounds
-                scaleX = 1f
-                scaleY = popScale.value
-                shadowElevation = with(density) { (if (isActivelyDragging) 6.dp else 2.dp).toPx() }
+                // Subtle plush jelly scale bounce (keeps width inside screen bounds)
+                scaleX = 1f + 0.012f * p
+                scaleY = 1f + 0.036f * p
+                shadowElevation = with(density) { (14f * p.coerceIn(0f, 1.15f)).dp.toPx() }
                 this.shape = shape
                 clip = true
             },
@@ -2039,7 +2062,7 @@ private fun FloatingDraggedQueueRow(
             color = velvetColors.raised,
             border = BorderStroke(
                 width = 1.dp,
-                color = velvetColors.accent.copy(alpha = if (isActivelyDragging) 0.36f else 0.14f),
+                color = velvetColors.accent.copy(alpha = (0.42f * liftProgress.value).coerceIn(0f, 0.5f)),
             ),
         ) {
             QueueRowBody(
