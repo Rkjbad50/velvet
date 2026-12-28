@@ -101,6 +101,16 @@ class PlaybackService : MediaSessionService() {
     private var playbackGeneration: Long = 0L
     private var lastCustomLayoutSongId: String? = null
     private var lastCustomLayoutLiked: Boolean? = null
+
+    /** Release resources under Android memory pressure */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AudioFx.release()
+        mediaCacheDataSourceFactory.clearCaches()
+        uhqUpscaler.onTrimMemory(level)
+        gaplessPauseJob?.cancel()
+        gaplessPauseJob = null
+    }
     private val serviceCheckpointScheduler = PlaybackCheckpointScheduler(
         scope = scope,
         debounceMs = 300L,
