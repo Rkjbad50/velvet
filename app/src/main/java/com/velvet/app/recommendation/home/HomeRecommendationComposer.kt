@@ -662,9 +662,10 @@ class HomeRecommendationComposer(
     }
 
     /**
-     * Builds "Speed Dial" filling all [limit] (9) cells whenever verified studio audio exists,
-     * dynamically adapting to listening habits (frequency, completion, likes, active genre/mood,
-     * preferred languages, onboarding artists/genres, and fatigue/skips) blended with fresh discovery tracks.
+     * Builds "Speed Dial" filling all [limit] cells (default 9 = one 3x3 page; Home requests 18
+     * for two pages) whenever verified studio audio exists, dynamically adapting to listening
+     * habits (frequency, completion, likes, active genre/mood, preferred languages, onboarding
+     * artists/genres, and fatigue/skips) blended with fresh discovery tracks.
      */
     fun composeSpeedDial(
         recent: List<Song>,

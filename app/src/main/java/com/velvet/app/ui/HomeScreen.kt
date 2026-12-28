@@ -36,6 +36,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -50,6 +51,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
@@ -128,6 +131,11 @@ import kotlinx.serialization.json.Json
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+private const val SPEED_DIAL_COLUMNS = 3
+private const val SPEED_DIAL_PAGE_SIZE = SPEED_DIAL_COLUMNS * SPEED_DIAL_COLUMNS
+private const val SPEED_DIAL_PAGES = 2
+private const val SPEED_DIAL_TOTAL = SPEED_DIAL_PAGE_SIZE * SPEED_DIAL_PAGES
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val listState = LazyListState()
@@ -266,7 +274,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
             if (cached.isNotEmpty()) trending = cached
             if (cachedSurveySeeds.isNotEmpty()) surveySeeds = cachedSurveySeeds
-            if (cachedSpeedDial.isNotEmpty()) speedDial = cachedSpeedDial.take(9)
+            if (cachedSpeedDial.isNotEmpty()) speedDial = cachedSpeedDial.take(SPEED_DIAL_TOTAL)
             if (cachedBundle.jumpBackIn.isNotEmpty()) jumpBackIn = cachedBundle.jumpBackIn
             if (cachedBundle.quickPicks.isNotEmpty()) {
                 quickPicks = cachedBundle.quickPicks
@@ -834,7 +842,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Compute Speed Dial (all 9 cells atomically) and Made For You mix seeds dynamically from listening habits & history. */
+    /** Compute Speed Dial (both 3x3 pages atomically) and Made For You mix seeds dynamically from listening habits & history. */
     fun updateDerivedShelves(
         recent: List<Song>,
         liked: List<Song>,
@@ -889,7 +897,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     liked = liked,
                     quickPicks = (qPicks + seeds).distinctBy { it.id },
                     trending = trend,
-                    limit = 9,
+                    limit = SPEED_DIAL_TOTAL,
                     playlistsSongs = playlistsSongs,
                     preferredLanguageIds = langs,
                     tasteProfile = tasteProfile,
@@ -900,7 +908,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         .filter { ReleaseAudioClassifier.isPureMusicForGeneratedQueue(it) }.take(4)
                     val freshDiscovery = (qPicks + seeds + trend).distinctBy { it.id }
                         .filter { fresh -> ReleaseAudioClassifier.isPureMusicForGeneratedQueue(fresh) && userPicks.none { it.id == fresh.id } }
-                    (userPicks + freshDiscovery).distinctBy { it.id }.take(9)
+                    (userPicks + freshDiscovery).distinctBy { it.id }.take(SPEED_DIAL_TOTAL)
                 }
                 val computedJumpBack = composer?.composeJumpBackIn(
                     recent = recent,
@@ -917,10 +925,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
             mixSeeds = computedMixes
             jumpBackIn = computedJumpBack
-            // Publish atomically so a complete 9/9 grid isn't temporarily replaced by a smaller partial grid mid-fetch
-            if (computedSpeedDial.size >= minOf(9, speedDial.size) || speedDial.isEmpty() || libData.onboardingCompleted) {
+            // Publish atomically so complete 3x3 pages aren't temporarily replaced by a smaller partial grid mid-fetch
+            if (computedSpeedDial.size >= minOf(SPEED_DIAL_TOTAL, speedDial.size) || speedDial.isEmpty() || libData.onboardingCompleted) {
                 speedDial = computedSpeedDial
-                if (computedSpeedDial.size >= 9) {
+                if (computedSpeedDial.size >= SPEED_DIAL_PAGE_SIZE) {
                     val locale = Locale.getDefault().toLanguageTag()
                     val tKey = onboardingTasteKey(libData)
                     withContext(Dispatchers.IO) {
@@ -1286,7 +1294,14 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 1. Trending now (regional YouTube Music chart, filtered against unselected foreign scripts)
+        // 1. Speed Dial
+        if (speedDialSongs.isNotEmpty()) {
+            item(key = "speed-dial") {
+                SpeedDialSection(speedDialSongs, homeVisitRequestId)
+            }
+        }
+
+        // 2. Trending now (regional YouTube Music chart, filtered against unselected foreign scripts)
         item(key = "home-trending-now") {
             RegionTrendingRail(
                 state = regionTrending,
@@ -1296,13 +1311,6 @@ fun HomeScreen(vm: HomeViewModel) {
                 homeVisitRequestId = homeVisitRequestId,
                 onRetry = { vm.loadChart(chartCountry) },
             )
-        }
-
-        // 2. Speed Dial
-        if (speedDialSongs.isNotEmpty()) {
-            item(key = "speed-dial") {
-                SpeedDialSection(speedDialSongs, homeVisitRequestId)
-            }
         }
 
         // 2b. Official YouTube Music featured & recommended shelves (flat top-level items = ZERO scroll jitter)
@@ -1583,11 +1591,20 @@ fun HomeScreen(vm: HomeViewModel) {
     }
 }
 
-/** YouTube Music style Speed Dial grid section */
+/** YouTube Music style Speed Dial grid section with two swipeable 3x3 pages */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpeedDialSection(songs: List<Song>, homeVisitRequestId: String) {
     val openMenu = LocalSongMenu.current
+    val pages = remember(songs) {
+        songs.take(SPEED_DIAL_TOTAL).chunked(SPEED_DIAL_PAGE_SIZE)
+    }
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+    LaunchedEffect(pages.size) {
+        if (pages.isNotEmpty() && pagerState.currentPage >= pages.size) {
+            pagerState.scrollToPage(0)
+        }
+    }
 
     Column(
         Modifier
@@ -1607,58 +1624,103 @@ private fun SpeedDialSection(songs: List<Song>, homeVisitRequestId: String) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "Quick play",
+                if (pages.size > 1) "Quick play · ${pages.size} pages" else "Quick play",
                 style = MaterialTheme.typography.bodySmall,
                 color = velvetColors.accentText,
             )
         }
 
-        // 3x3 Matrix layout: 3 rows of 3 columns, perfectly fitting screen width with no horizontal scroll
-        Column(
+        // Each page is a 3x3 matrix fitting the screen width; swipe horizontally between pages
+        BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val rows = songs.take(9).chunked(3)
-            rows.forEachIndexed { rowIndex, rowSongs ->
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    rowSongs.forEachIndexed { colIndex, song ->
-                        val position = rowIndex * 3 + colIndex
-                        LaunchedEffect(homeVisitRequestId, song.id, position) {
-                            withContext(Dispatchers.Default) {
-                                VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
-                                    homeVisitRequestId = homeVisitRequestId,
-                                    shelfId = "speed_dial",
-                                    surface = RecommendationSurface.HOME_SONG_RAIL,
-                                    position = position,
-                                    song = song,
-                                )
+            val spacing = 10.dp
+            val tileSize = (maxWidth - spacing * (SPEED_DIAL_COLUMNS - 1)) / SPEED_DIAL_COLUMNS
+            val pageHeight = tileSize * SPEED_DIAL_COLUMNS + spacing * (SPEED_DIAL_COLUMNS - 1)
+
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(pageHeight),
+                    pageSpacing = 12.dp,
+                    userScrollEnabled = pages.size > 1,
+                ) { pageIndex ->
+                    val pageSongs = pages[pageIndex]
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(spacing),
+                    ) {
+                        pageSongs.chunked(SPEED_DIAL_COLUMNS).forEachIndexed { rowIndex, rowSongs ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(spacing),
+                            ) {
+                                rowSongs.forEachIndexed { colIndex, song ->
+                                    val position = pageIndex * SPEED_DIAL_PAGE_SIZE +
+                                        rowIndex * SPEED_DIAL_COLUMNS + colIndex
+                                    LaunchedEffect(homeVisitRequestId, song.id, position) {
+                                        withContext(Dispatchers.Default) {
+                                            VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
+                                                homeVisitRequestId = homeVisitRequestId,
+                                                shelfId = "speed_dial",
+                                                surface = RecommendationSurface.HOME_SONG_RAIL,
+                                                position = position,
+                                                song = song,
+                                            )
+                                        }
+                                    }
+                                    SpeedDialSquareTile(
+                                        song = song,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            PlayerConnection.play(
+                                                songs = listOf(song),
+                                                attribution = PlaybackAttribution(
+                                                    surface = RecommendationSurface.HOME_SONG_RAIL,
+                                                    mode = RecommendationMode.HOME_SONGS,
+                                                    requestId = homeVisitRequestId,
+                                                    shelfId = "speed_dial",
+                                                    resultPosition = position,
+                                                ),
+                                            )
+                                        },
+                                        onLongClick = { openMenu(SongMenuRequest(song)) },
+                                    )
+                                }
+                                repeat(SPEED_DIAL_COLUMNS - rowSongs.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
-                        SpeedDialSquareTile(
-                            song = song,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                PlayerConnection.play(
-                                    songs = listOf(song),
-                                    attribution = PlaybackAttribution(
-                                        surface = RecommendationSurface.HOME_SONG_RAIL,
-                                        mode = RecommendationMode.HOME_SONGS,
-                                        requestId = homeVisitRequestId,
-                                        shelfId = "speed_dial",
-                                        resultPosition = position,
-                                    ),
-                                )
-                            },
-                            onLongClick = { openMenu(SongMenuRequest(song)) },
-                        )
                     }
-                    repeat(3 - rowSongs.size) {
-                        Spacer(Modifier.weight(1f))
+                }
+
+                if (pages.size > 1) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        repeat(pages.size) { index ->
+                            val selected = pagerState.currentPage == index
+                            Box(
+                                Modifier
+                                    .padding(horizontal = 3.dp)
+                                    .height(6.dp)
+                                    .width(if (selected) 18.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) velvetColors.accent
+                                        else velvetColors.muted.copy(alpha = 0.35f),
+                                    ),
+                            )
+                        }
                     }
                 }
             }
