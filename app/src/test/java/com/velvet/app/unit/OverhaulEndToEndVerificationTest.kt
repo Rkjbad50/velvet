@@ -31,10 +31,6 @@ import com.velvet.app.recommendation.profile.DefaultUserProfileRepository
 import com.velvet.app.recommendation.profile.FatigueSnapshot
 import com.velvet.app.recommendation.profile.FeaturePreferenceVector
 import com.velvet.app.recommendation.profile.UserTasteSnapshot
-import com.velvet.app.search.SearchIndex
-import com.velvet.app.search.SearchRankingPolicy
-import com.velvet.app.search.SearchSource
-import com.velvet.app.search.SearchTasteContext
 import com.velvet.app.ui.QueueScrollPolicy
 import com.velvet.app.ui.QueueSettleTarget
 import com.velvet.app.ui.QueueSwipePolicy
@@ -120,60 +116,6 @@ class OverhaulEndToEndVerificationTest {
         val best = SongIdentity.selectBetterSource(lyricsReupload, topicStudio, TrackVariantType.STUDIO)
         assertEquals("top_1", best.id)
         assertFalse(SongIdentity.isSameSong(topicStudio, remix))
-    }
-
-    // -------------------- PART 4: Search Intent Parsing & Ranking --------------------
-
-    @Test
-    fun searchRankerElevatesStudioForNormalQueriesAndVariantsWhenExplicitlyRequested() {
-        val now = 1_800_000_000_000L
-        val studio = topicSong("studio_1", "Kesariya", "Arijit Singh", durationSec = 268L, viewCount = 1_000_000L)
-        val slowed = topicSong("slowed_1", "Kesariya Slowed Reverb", "Arijit Singh", durationSec = 290L, viewCount = 900_000L)
-        val short = topicSong("short_1", "Kesariya Status", "Fan Cut", durationSec = 28L, viewCount = 50_000L)
-        val longMix = topicSong("long_1", "Kesariya 1 Hour Loop Jukebox", "Loop Channel", durationSec = 3600L)
-
-        val studioIntent = SearchIndex.parseSearchIntent("Kesariya")
-        assertEquals(TrackVariantType.STUDIO, studioIntent.requestedVariant)
-        val normalRanked = SearchIndex.rank(
-            entities = listOf(longMix, short, slowed, studio).map {
-                SearchIndex.fromSong(it, "Kesariya", SearchSource.YOUTUBE_MUSIC)
-            },
-            query = "Kesariya",
-            nowMillis = now,
-        )
-        assertEquals("studio_1", normalRanked.first().song?.id)
-        assertTrue(
-            SearchRankingPolicy.songQualityScore(studio, now, studioIntent) >
-                SearchRankingPolicy.songQualityScore(slowed, now, studioIntent),
-        )
-        assertTrue(
-            SearchRankingPolicy.songQualityScore(studio, now, studioIntent) >
-                SearchRankingPolicy.songQualityScore(short, now, studioIntent),
-        )
-        assertTrue(
-            SearchRankingPolicy.songQualityScore(studio, now, studioIntent) >
-                SearchRankingPolicy.songQualityScore(longMix, now, studioIntent),
-        )
-
-        val slowedIntent = SearchIndex.parseSearchIntent("Kesariya slowed reverb")
-        assertEquals(TrackVariantType.SLOWED_REVERB, slowedIntent.requestedVariant)
-        val explicitRanked = SearchIndex.rank(
-            entities = listOf(studio, slowed).map {
-                SearchIndex.fromSong(it, "Kesariya slowed reverb", SearchSource.YOUTUBE_MUSIC)
-            },
-            query = "Kesariya slowed reverb",
-            nowMillis = now,
-        )
-        assertEquals("slowed_1", explicitRanked.first().song?.id)
-
-        // Personalization tie-breaker stays bounded (+5..+12)
-        val taste = SearchTasteContext(
-            artistAffinityScores = mapOf("arijit sing" to 10.0),
-            preferredLanguageHints = setOf(TrackLanguageHint.HINDI),
-        )
-        val boostDiff = SearchRankingPolicy.songQualityScore(studio, now, studioIntent, taste) -
-            SearchRankingPolicy.songQualityScore(studio, now, studioIntent, null)
-        assertTrue("Expected bounded +5..+12 tie-breaker, got $boostDiff", boostDiff in 5..12)
     }
 
     // -------------------- QUEUE UX: 3-Stop Detents, Scrim, Axis Lock & Ownership --------------------

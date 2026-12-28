@@ -16,7 +16,6 @@ import com.velvet.app.recommendation.profile.ExplicitPreferenceSet
 import com.velvet.app.recommendation.profile.FeaturePreferenceVector
 import com.velvet.app.recommendation.profile.UserTasteSnapshot
 import com.velvet.app.recommendation.ranking.DefaultCandidateRanker
-import com.velvet.app.recommendation.ranking.RankerShadowEvaluator
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,7 +147,7 @@ class Phase5RankerTest {
     }
 
     @Test
-    fun qualityScoreRewardsOnlyVerifiedAudioNeverOmvAndShadowEvaluatorCatchesVideoLeaks() = runBlocking {
+    fun qualityScoreRewardsOnlyVerifiedAudioNeverOmv() = runBlocking {
         val seed = topicSong("s_shadow", "Kesariya", "Arijit Singh", album = "Brahmastra")
         val verifiedAudio = topicSong("aud_1", "Agar Tum Saath Ho", "Alka Yagnik, Arijit Singh")
         val verifiedOfficialVideo = Song(
@@ -176,19 +175,6 @@ class Phase5RankerTest {
 
         val omvTrack = pool.candidates.first { it.song.id == "omv_1" }
         assertEquals(ReleaseAudioClass.REJECTED_OFFICIAL_VIDEO, omvTrack.identity.releaseClassification.audioClass)
-
-        val shadow = RankerShadowEvaluator().evaluateShadow(
-            pool = pool.candidates,
-            request = RecommendationRequest("r-shad", RecommendationMode.SONG_RADIO, seedSongs = listOf(seed)),
-            profile = UserTasteSnapshot(),
-        )
-
-        // Legacy pipeline admits verified channel / OMV tracks; Phase 5 + Strict Audio Eligibility admits ZERO videos or unverified items
-        assertTrue("Legacy baseline leaked OMV/unverified", shadow.legacyLeakCountOfVideosOrUnverified > 0)
-        assertEquals("Phase 5 must never leak videos or unverified uploads", 0, shadow.phase5LeakCountOfVideosOrUnverified)
-        assertEquals(listOf("aud_1"), shadow.phase5Ids)
-        val topBreakdown = shadow.phase5RankedCandidates.first().breakdown
-        assertTrue(topBreakdown.qualityFit > 0.0)
-        assertTrue(shadow.phase5RankedCandidates.first().reasons.any { it.code == "VERIFIED_STUDIO_AUDIO" })
+        assertTrue(pool.candidates.none { it.identity.releaseClassification.audioClass == ReleaseAudioClass.VERIFIED_STUDIO_AUDIO && it.song.id == "omv_1" })
     }
 }

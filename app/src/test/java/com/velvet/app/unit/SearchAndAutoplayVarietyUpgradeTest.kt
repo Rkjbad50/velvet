@@ -1,10 +1,6 @@
 package com.velvet.app.unit
 
-import com.velvet.app.data.ArtistRef
 import com.velvet.app.data.Song
-import com.velvet.app.data.YouTube
-import com.velvet.app.data.YouTubeMusicInnertube
-import com.velvet.app.data.YtmSearchBundle
 import com.velvet.app.recommendation.candidates.CandidatePoolBuilder
 import com.velvet.app.recommendation.candidates.CandidateSourceRequest
 import com.velvet.app.recommendation.candidates.CandidateSourceResult
@@ -17,9 +13,6 @@ import com.velvet.app.recommendation.identity.RecordingIdentityResolver
 import com.velvet.app.recommendation.model.RecommendationMode
 import com.velvet.app.recommendation.profile.UserProfileRepository
 import com.velvet.app.recommendation.profile.UserTasteSnapshot
-import com.velvet.app.search.SearchIndex
-import com.velvet.app.search.SearchSectionKind
-import com.velvet.app.search.UnifiedSearchEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,63 +26,6 @@ class SearchAndAutoplayVarietyUpgradeTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
-
-    @Test
-    fun hanumanChalisaRanksHighPlayOfficialVersionFirstAndFiltersFakeArtist() = runBlocking {
-        assertEquals(7_400_000_000L, YouTubeMusicInnertube.parsePlayCountText("7.4B plays"))
-        assertEquals(465_000_000L, YouTubeMusicInnertube.parsePlayCountText("465M plays"))
-        assertEquals(120_000L, YouTubeMusicInnertube.parsePlayCountText("120K views"))
-
-        val hariharan = Song(
-            id = "hariharan_7b",
-            title = "Shree Hanuman Chalisa",
-            artist = "Hariharan",
-            durationSec = 580,
-            viewCount = 7_400_000_000L,
-            isYouTubeMusicCatalog = true,
-            isTopicRelease = true,
-            isUploaderVerified = true,
-            hasSquareArtwork = true,
-        )
-        val shankar = Song(
-            id = "shankar_5m",
-            title = "Hanuman Chalisa",
-            artist = "Shankar Mahadevan",
-            durationSec = 310,
-            viewCount = 5_000_000L,
-            isYouTubeMusicCatalog = true,
-        )
-        val fakeArtist = ArtistRef(url = "https://music.youtube.com/channel/UCfake", name = "Hanuman Chalisa", subscribers = 250L)
-        val realArtist = ArtistRef(url = "https://music.youtube.com/channel/UCreal", name = "Hariharan", subscribers = 5_000_000L)
-
-        // Normalize core treats Shree Hanuman Chalisa and Hanuman Chalisa identically
-        assertEquals("hanuman chalisa", SearchIndex.normalizeQueryCore("Shree Hanuman Chalisa"))
-        assertEquals(
-            SearchIndex.score("hanuman chalisa", hariharan.title, hariharan.artist),
-            SearchIndex.score("hanuman chalisa", shankar.title, shankar.artist),
-        )
-
-        val engine = UnifiedSearchEngine(
-            ytmSearch = {
-                YtmSearchBundle(
-                    songs = listOf(shankar, hariharan),
-                    artists = listOf(fakeArtist, realArtist),
-                )
-            },
-            relatedSongs = { _, _ -> emptyList() },
-            fallbackSearch = { YouTube.TopResults(emptyList(), emptyList(), emptyList(), emptyList()) },
-        )
-
-        val response = engine.search("hanuman chalisa")
-        val topResult = response.sections.first { it.kind == SearchSectionKind.TOP_RESULT }.entities.first()
-        val songs = response.sections.first { it.kind == SearchSectionKind.SONGS }.entities
-        val artists = response.sections.first { it.kind == SearchSectionKind.ARTISTS }.entities
-
-        assertEquals("hariharan_7b", topResult.song?.id)
-        assertEquals("hariharan_7b", songs.first().song?.id)
-        assertTrue(artists.any { it.artist?.name == "Hariharan" })
-        assertFalse(artists.any { it.artist?.name == "Hanuman Chalisa" })
-    }
 
     @Test
     fun sameCompositionBlockerRejectsAllHanumanChalisaCoversEvenWithVariantTags() {

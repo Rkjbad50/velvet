@@ -22,7 +22,6 @@ import com.velvet.app.data.Song
 import com.velvet.app.recommendation.engine.ExoSyncSerializer
 import com.velvet.app.recommendation.engine.NextTapCoalescer
 import com.velvet.app.recommendation.engine.QueueRefillSnapshot
-import com.velvet.app.recommendation.engine.RefillDecision
 import com.velvet.app.recommendation.engine.RunwayPolicy
 import com.velvet.app.recommendation.engine.RunwayTrigger
 import com.velvet.app.recommendation.filtering.SessionConsistency
@@ -264,7 +263,7 @@ object PlayerConnection {
      * - If same playlist is already active:
      *   - If shuffle is OFF: enables shuffle mode without interrupting current track, and resumes if paused.
      *   - If shuffle is ALREADY ON: generates a fresh randomized reshuffle of remaining eligible tracks
-     *     and displays visual confirmation ("Reshuffled queue 🔀"), resuming if paused.
+     *     and displays visual confirmation ("Reshuffled queue ðŸ”€"), resuming if paused.
      * - Otherwise starts a new shuffled playback session starting from a randomized track.
      */
     fun shufflePlayOrToggle(
@@ -524,7 +523,7 @@ object PlayerConnection {
         else -> ShuffleMode.OFF
     }
 
-    // ── Connection plumbing ──────────────────────────────────────────────────
+    // â”€â”€ Connection plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     private var appContext: Context? = null
     private var started = false
     private var reconnectAttempts = 0
@@ -975,7 +974,7 @@ object PlayerConnection {
                 }
                 SessionConsistency.buildContract(seed, mode, featureRepo, artistMap, saved.savedAt)
             } else null
-            // Restore the user's persisted queue verbatim — do NOT let SessionConsistency.sanitizeRestored
+            // Restore the user's persisted queue verbatim â€” do NOT let SessionConsistency.sanitizeRestored
             // silently delete saved upNext/userQueue tracks on app restart.
             val sanitizedSaved = saved
             applySessionContract(
@@ -1025,7 +1024,7 @@ object PlayerConnection {
         ensureConnected()
     }
 
-    // ── Playback commands ────────────────────────────────────────────────────
+    // â”€â”€ Playback commands â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private fun currentRepeatLabel(): String = when (queueManager.repeatMode) {
         RepeatMode.ONE -> "ONE"
@@ -2134,139 +2133,6 @@ object PlayerConnection {
         }
     }
 
-    private fun handleRefillDecision(
-        decision: RefillDecision,
-        targetSeed: Song,
-        seedId: String?,
-        autoPlayNext: Boolean,
-    ) {
-        val activeCurrentId = current?.id ?: queueManager.current?.id
-        if (seedId == null && activeCurrentId != null && activeCurrentId != targetSeed.id) {
-            isAutoplayLoading = false
-            refillStallStartedAtMs = null
-            refillStallAnchorId = null
-            return
-        }
-
-        val candidateSongs = when (decision) {
-            is RefillDecision.AppendSongs -> decision.songs
-            else -> emptyList()
-        }
-        val existingIds = buildSet {
-            current?.id?.let(::add)
-            queueManager.current?.id?.let(::add)
-            queueManager.upNext.forEach { add(it.song.id) }
-            queueManager.userQueue.forEach { add(it.song.id) }
-        }
-        val isDirectOrder = decision is RefillDecision.AppendSongs && decision.isDirectProviderOrder
-        val filtered = if (isDirectOrder) {
-            candidateSongs.filter {
-                it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it)
-            }
-        } else {
-            filterGeneratedCandidates(candidateSongs, targetSeed).filter {
-                it.id !in existingIds && !DismissedTrackRegistry.isDismissed(it)
-            }
-        }
-        var committedAppendedCount = 0
-        if (filtered.isNotEmpty()) {
-            if (decision is RefillDecision.AppendSongs) {
-                VelvetApp.eventRecorderOrNull()?.registerAutoplayCandidates(
-                    requestId = decision.requestId,
-                    candidates = filtered,
-                    mode = decision.mode,
-                )
-            }
-            runwayBgScope.launch {
-                com.velvet.app.recommendation.candidates.InstantTrackCatalog.seed(filtered)
-            }
-            val shouldPlayNow = (autoPlayNext ||
-                (decision is RefillDecision.AppendSongs && decision.replaceUpcomingIfEmptyAndPlayNext)) &&
-                queueManager.upNext.isEmpty() &&
-                queueManager.userQueue.isEmpty()
-            if (shouldPlayNow) {
-                var actualAdded = 0
-                if (queueManager.current != null) {
-                    recordCurrentPlaybackEnd(endReason = null)
-                    val beforeAppend = queueManager.upNext.size
-                    queueManager.appendAutoplay(filtered)
-                    actualAdded = (queueManager.upNext.size - beforeAppend).coerceAtLeast(0)
-                    val advanced = queueManager.advance(manual = true)
-                    if (advanced == null) {
-                        queueManager.start(filtered, 0, false)
-                        actualAdded = filtered.size
-                    }
-                } else {
-                    queueManager.start(filtered, 0, false)
-                    actualAdded = filtered.size
-                }
-                committedAppendedCount = actualAdded
-                if (decision is RefillDecision.AppendSongs) {
-                    com.velvet.app.diagnostics.QueueHealthMonitor.updateFunnelAppended(
-                        requestId = decision.requestId,
-                        actualAppended = actualAdded,
-                        queueAheadAfter = queueManager.upNext.size,
-                    )
-                }
-                syncQueueState()
-                syncToExoPlayer()
-            } else {
-                val beforeAppend = queueManager.upNext.size
-                queueManager.appendAutoplay(filtered)
-                val actualAdded = (queueManager.upNext.size - beforeAppend).coerceAtLeast(0)
-                committedAppendedCount = actualAdded
-                if (decision is RefillDecision.AppendSongs) {
-                    com.velvet.app.diagnostics.QueueHealthMonitor.updateFunnelAppended(
-                        requestId = decision.requestId,
-                        actualAppended = actualAdded,
-                        queueAheadAfter = queueManager.upNext.size,
-                    )
-                }
-                syncQueueState()
-                syncToExoPlayer()
-            }
-        } else if (decision is RefillDecision.SafeEmpty) {
-            com.velvet.app.diagnostics.DiagnosticsLogger.i(
-                "Autoplay",
-                "SafeEmpty(${decision.status}): ${decision.reason}",
-            )
-            if (autoPlayNext && queueManager.upNext.isEmpty() && queueManager.userQueue.isEmpty()) {
-                appContext?.let {
-                    runCatching { Toast.makeText(it, "No similar tracks found for this song", Toast.LENGTH_SHORT).show() }
-                }
-            }
-        } else if (autoPlayNext && queueManager.upNext.isEmpty() && queueManager.userQueue.isEmpty()) {
-            appContext?.let {
-                runCatching { Toast.makeText(it, "No similar tracks available right now", Toast.LENGTH_SHORT).show() }
-            }
-        }
-        val stallStart = refillStallStartedAtMs
-        val stallAnchor = refillStallAnchorId
-        refillStallStartedAtMs = null
-        refillStallAnchorId = null
-        if (stallStart != null) {
-            val waitMs = (monoNowMs() - stallStart).coerceAtLeast(0L)
-            if (waitMs >= 100L || decision !is RefillDecision.AppendSongs || committedAppendedCount == 0) {
-                com.velvet.app.diagnostics.QueueHealthMonitor.recordRefillStall(
-                    anchorId = stallAnchor ?: targetSeed.id,
-                    anchorTitle = targetSeed.title,
-                    waitMs = waitMs,
-                    detail = "decision=${decision::class.simpleName} appended=$committedAppendedCount aheadAfter=${queueManager.upNext.size}",
-                )
-            }
-        }
-        isAutoplayLoading = false
-    }
-
-    fun checkAndExtendAutoplay(seedId: String? = null, autoPlayNext: Boolean = false, force: Boolean = false) {
-        requestRunwayRefill(
-            trigger = if (force) RunwayTrigger.MANUAL_RETRY else RunwayTrigger.QUEUE_MUTATION,
-            seedId = seedId,
-            autoPlayNext = autoPlayNext,
-            force = force,
-        )
-    }
-
     fun previous() {
         val activeP = controller ?: PlaybackService.player
         if (activeP != null) {
@@ -2364,7 +2230,7 @@ object PlayerConnection {
         }
     }
 
-    // Legacy compat shims — delegate to qid-based API
+    // Legacy compat shims â€” delegate to qid-based API
     fun jumpTo(i: Int) {
         val item = queue.getOrNull(i) ?: return
         if (item.qid == "current") return
