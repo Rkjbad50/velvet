@@ -333,31 +333,11 @@ class QueueManager(
     }
 
     fun reorderUserQueue(fromIndex: Int, toIndex: Int) {
-        // **DEFERRED**: Reorder scheduled after settle animation completes
-        // Per OpenCV spec: "PlayerConnection.reorder() must defer AFTER settle spring completes"
-        // to avoid Main-thread stall/frame skip during queue drag settle.
-        // Use Main dispatcher with short defer to allow settle animation to complete first.
-        VelvelApp.mainScope?.launch {
-            delay(220L)  // Match settle animation duration (220ms target)
-            Companion.reorderUserQueue(
-                state = VelvetApp.queueManager.state,
-                fromIndex, toIndex
-            )
-        }
+        update { Companion.reorderUserQueue(it, fromIndex, toIndex) }
     }
 
     fun reorderUpNext(fromIndex: Int, toIndex: Int) {
-        // **DEFERRED**: Reorder scheduled after settle animation completes
-        // Per OpenCV spec: "PlayerConnection.reorder() must defer AFTER settle spring completes"
-        // to avoid Main-thread stall/frame skip during queue drag settle.
-        // Use Main dispatcher with short defer to allow settle animation to complete first.
-        VelvelApp.mainScope?.launch {
-            delay(220L)  // Match settle animation duration (220ms target)
-            Companion.reorderUpNext(
-                state = VelvetApp.queueManager.state,
-                fromIndex, toIndex
-            )
-        }
+        update { Companion.reorderUpNext(it, fromIndex, toIndex) }
     }
 
     /**

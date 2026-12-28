@@ -106,8 +106,10 @@ class PlaybackService : MediaSessionService() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         AudioFx.release()
-        mediaCacheDataSourceFactory.clearCaches()
-        uhqUpscaler.onTrimMemory(level)
+        // Disk cache is LRU-bounded (SimpleCache evictor); nothing to clear in memory here.
+        if (gaplessPauseJob?.isActive == true && ::exo.isInitialized) {
+            exo.play()
+        }
         gaplessPauseJob?.cancel()
         gaplessPauseJob = null
     }
