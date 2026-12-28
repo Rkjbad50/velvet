@@ -92,8 +92,8 @@ E. Stop and send the report (section 5). Do not start any feature work after E.
 The owner installs APKs on his phone. Pick the package deliberately:
  - Normal update APK (same app/data): `$env:VELVET_APPLICATION_ID="com.velvet.app"`
  - Side-by-side test APK (his real app untouched): `$env:VELVET_APPLICATION_ID="com.velvet.app.test"`
-Set `$env:BUILD_NUMBER` higher than any build already on his phone (last built: 341;
-use 342 or higher next). Then run `:app:assembleRelease` in its own Gradle call
+Set `$env:BUILD_NUMBER` higher than any build already on his phone (last built: 342;
+use 343 or higher next). Then run `:app:assembleRelease` in its own Gradle call
 (never in the same invocation as tests).
  - The release build requires `keystore/velvet.jks` + `keystore.properties` (or
    `VELVET_KEYSTORE*` env vars) and refuses to build without a real keystore.
