@@ -1624,7 +1624,7 @@ private fun SpeedDialSection(songs: List<Song>, homeVisitRequestId: String) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                if (pages.size > 1) "Quick play · ${pages.size} pages" else "Quick play",
+                "Quick play",
                 style = MaterialTheme.typography.bodySmall,
                 color = velvetColors.accentText,
             )

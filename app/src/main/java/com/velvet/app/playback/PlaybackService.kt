@@ -407,12 +407,18 @@ class PlaybackService : MediaSessionService() {
         lastCustomLayoutSongId = currentSong.id
         lastCustomLayoutLiked = isLiked
         val likeCommand = SessionCommand(ACTION_TOGGLE_LIKE, android.os.Bundle.EMPTY)
-        val likeButton = CommandButton.Builder()
+        val likeButton = CommandButton.Builder(
+            if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+        )
             .setSessionCommand(likeCommand)
             .setIconResId(if (isLiked) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
             .setDisplayName(if (isLiked) "Unlike" else "Like")
             .setEnabled(true)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
             .build()
+        // Android 13+ system media controls read media button preferences; keep custom layout
+        // for older/other controllers and the legacy notification fallback.
+        sess.setMediaButtonPreferences(listOf(likeButton))
         sess.setCustomLayout(listOf(likeButton))
     }
 
