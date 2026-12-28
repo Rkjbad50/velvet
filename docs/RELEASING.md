@@ -1,79 +1,77 @@
 # Releasing & In-App Update Architecture
 
-This document describes VELVET's release workflow, keystore security, in-app update mechanisms, and dependency automation.
+This document describes VELVET's release workflow, keystore handling, in-app update mechanism and dependency automation.
 
 ---
 
-## 1. Release Keystore & Certificate Immutability
+## 1. Release Keystore
 
-### Keystore Location and Setup
-- **File:** `keystore/velvet.jks`
-- **Key Alias:** `velvet`
-- **Default Password:** `velvetapp` (used for both store password and key password)
-- **CI Secrets (Optional Override):**
+### Local Setup
+- **Keystore file:** `keystore/velvet.jks` (gitignored, never committed)
+- **Key alias:** `velvet`
+- **Credentials:** stored locally in `keystore.properties` (gitignored) with `storePassword`, `keyAlias`, `keyPassword`, or supplied through environment variables:
+  - `VELVET_KEYSTORE` (custom path)
   - `VELVET_KEYSTORE_PASSWORD`
   - `VELVET_KEY_ALIAS`
   - `VELVET_KEY_PASSWORD`
-  - `VELVET_KEYSTORE` (custom path if not using repository keystore)
+- Never print, paste, log or commit keystore files or passwords.
+- Release builds fail deliberately if no complete release keystore is configured; they never silently fall back to a debug key.
 
-### Immutability of Signing Keys
-Android strictly enforces that updates installed over an existing package must be signed by the identical certificate history (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). If the signing key is lost or replaced:
+### Signing Key Immutability
+Android requires updates over an installed package to be signed by the same certificate history (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). If the signing key is lost or replaced:
 1. Existing users cannot install updates without uninstalling first.
-2. Uninstalling deletes all user data, playlists, cached audio, and settings.
-3. Therefore, `keystore/velvet.jks` is stored directly in the repository and serves as the permanent release key for all builds.
+2. Uninstalling deletes user data, playlists, cached audio and settings.
+
+Keep the release keystore backed up securely outside the repository.
 
 ### In-App Certificate Verification
-Before launching `PackageInstaller`, `AppUpdater.verifySigningCertificate(context, apkFile)` reads the certificate signatures of the downloaded APK using Android's `PackageManager.getPackageArchiveInfo` and compares them against the currently running application (`PackageManager.getPackageInfo`). If the certificates mismatch:
-- The downloaded file is deleted immediately.
-- A `CertificateMismatchException` is thrown.
-- The update is rejected with an error message to prevent installation failures.
+Before launching `PackageInstaller`, `AppUpdater.verifySigningCertificate(context, apkFile)` compares the downloaded APK's certificate signatures with the installed app's certificates. On mismatch the file is deleted and the update is rejected.
 
 ---
 
 ## 2. Checksum Integrity (SHA-256)
 
-Every release published through GitHub Actions computes the SHA-256 hash of `velvet.apk` using `sha256sum` and publishes it directly into the release description:
+Every release published through GitHub Actions computes the SHA-256 hash of `velvet.apk` and writes it into the release notes:
+
 ```markdown
 **SHA-256:** `<64-character-hex>`
 ```
 
 ### In-App Verification
-1. `ReleaseCheck.extractSha256(releaseNotes)` extracts the 64-character hex hash from the GitHub release body.
-2. When the user taps "Download & Install", `AppUpdater.downloadApk` downloads the APK to cache.
-3. `AppUpdater.verifySha256(file, expectedSha256)` computes the SHA-256 hash of the downloaded file.
-4. If the checksum does not match, the APK is immediately deleted and a `Sha256MismatchException` is thrown.
+1. `ReleaseCheck.extractSha256(releaseNotes)` extracts the hash.
+2. `AppUpdater.downloadApk` downloads the APK to cache.
+3. `AppUpdater.verifySha256(file, expectedSha256)` verifies the file.
+4. On mismatch the APK is deleted and a `Sha256MismatchException` is thrown.
 
 ---
 
-## 3. How to Publish a Release
+## 3. Publishing a Release
 
-1. **Bump Version:**
-   In `app/build.gradle.kts`, update the `versionName`:
-   ```kotlin
-   versionName = "1.1"
-   ```
-2. **Commit and Push:**
-   Commit the change to `main`:
+1. **Bump version:** update `versionName` in `app/build.gradle.kts` (current: `"2.0.0"`). Version code comes from `BUILD_NUMBER` (CI uses the workflow run number; local builds default to 230 unless overridden).
+2. **Commit and push:** commit to the release branch and push when the owner has approved a SYNC.
+3. **Tag:** tag with a `v`-prefixed semantic version and push the tag:
    ```bash
-   git add app/build.gradle.kts
-   git commit -m "chore: bump version to 1.1"
-   git push origin main
+   git tag v2.0.0
+   git push origin v2.0.0
    ```
-3. **Tag the Release:**
-   Tag the commit with a `v`-prefixed tag and push the tag:
-   ```bash
-   git tag v1.1
-   git push origin v1.1
-   ```
-4. **Automated Pipeline:**
-   GitHub Actions workflow (`.github/workflows/build.yml`) triggers automatically on tags matching `v*`:
+4. **Automated pipeline:** `.github/workflows/build.yml` triggers on tags matching `v*`:
    - Checks out the repository.
-   - Sets up Java 17 Temurin and Gradle 8.11.1.
-   - Runs the full test suite (`gradle testReleaseUnitTest`).
-   - Builds and signs the release APK (`assembleRelease`) with R8 optimization.
+   - Sets up Java 17 Temurin and Gradle 9.9.4.
+   - Runs unit tests and lint (`gradle testDebugUnitTest lintDebug --stacktrace`).
+   - Builds and signs the release APK (`assembleRelease`) with R8 optimization; fails if the APK is debug-signed.
    - Computes the SHA-256 checksum.
-   - Creates a GitHub Release for tag `v1.1` with release notes and `velvet.apk` asset.
+   - Publishes a GitHub Release with release notes, `velvet.apk` and `update.json`.
    - Uploads `velvet-apk` as an action artifact.
+
+### Local Release Build
+```powershell
+$env:JAVA_HOME='C:\Program Files\Java\jdk-17'
+$env:ANDROID_HOME='C:\Users\naray\AppData\Local\Android\Sdk'
+$env:BUILD_NUMBER='341'
+& 'D:\open code\tools\gradle-9.9.4\bin\gradle.bat' :app:testDebugUnitTest --console=plain --max-workers=1 --no-daemon
+& 'D:\open code\tools\gradle-9.9.4\bin\gradle.bat' :app:assembleRelease --console=plain --max-workers=1 --no-daemon
+```
+Optionally set `VELVET_APPLICATION_ID=com.velvet.app.test` for a side-by-side test build. Copy the APK from `app/build/outputs/apk/release/` to `D:\CLAUDE\CLAUDE CODE\VELVET_APK\`.
 
 ---
 
@@ -84,16 +82,16 @@ VELVET checks for updates using the unauthenticated GitHub Releases API:
 - **Extractor API:** `https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest`
 
 ### Features
-- **1-Hour In-Memory Cache:** Successful check results are cached for 1 hour to prevent hitting GitHub's unauthenticated IP rate limits (60 requests/hr).
-- **Rate Limit & Offline Grace:** Returns cached update info marked with `isRateLimited = true` or `isOffline = true` so the user is never stranded.
-- **Semantic Versioning (`SemVer`):** Compares versions numerically (`0.24.9 < 0.24.10`, `v2.7 > 2.6`) and handles pre-releases (`2.7 > 2.7-beta1`).
-- **Pre-releases Toggle:** "Include pre-releases" toggle in Settings allows opting into alpha, beta, and RC builds.
-- **Dependency Tracking:** Tracks both the VELVET application version and upstream `NewPipeExtractor` version. If YouTube changes its backend and NewPipe releases a fix, VELVET flags the extractor update (`UpdateTrigger.EXTRACTOR`).
-- **Background Periodic Check:** `UpdateCheckJobService` runs a persisted `JobScheduler` task every 24 hours on unmetered Wi-Fi and posts a low-priority, silent notification if an update is found.
+- **1-Hour In-Memory Cache** to stay inside unauthenticated GitHub rate limits.
+- **Rate Limit & Offline Grace:** cached results are marked `isRateLimited = true` or `isOffline = true`.
+- **Semantic Versioning (`SemVer`)** with pre-release handling.
+- **Pre-releases Toggle** in Settings.
+- **Dependency Tracking:** tracks both VELVET and upstream `NewPipeExtractor` versions.
+- **Background Check:** `UpdateCheckJobService` schedules a 24-hour unmetered job and posts a silent notification when an update exists.
 
 ---
 
 ## 5. Automated Dependency Updates
 
-- **Dependabot (`.github/dependabot.yml`):** Scans the Gradle version catalog weekly for updates to `NewPipeExtractor` and `androidx.media3`.
-- **Renovate (`.github/renovate.json`):** Configured with weekend schedules and grouped streaming dependencies for clean, grouped PRs.
+- **Dependabot (`.github/dependabot.yml`):** weekly Gradle version catalog scan for `NewPipeExtractor` and `androidx.media3`.
+- **Renovate (`.github/renovate.json`):** weekend schedules and grouped streaming dependencies.
