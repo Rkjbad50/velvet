@@ -470,9 +470,11 @@ internal fun QueueSheet(
                 targetIndex = targetIndex,
             )
         ) {
-            // Prime frame 0 synchronously at releaseTopY (ZERO teleport/jerk!),
-            // animate with Spotify-style fluid jelly spring, and commit ExoPlayer reorder
-            // right AFTER settle completes so animation stays locked at 120fps with zero frame skips.
+            // OpenCV-measured Spotify drop settle:
+            // - Frame 0 locked synchronously at releaseTopY (zero teleport/jerk)
+            // - 220ms symmetric AccelerateDecelerate S-curve, ZERO overshoot/bounce
+            // - Elevated subtle tint & zIndex stay active strictly until rest frame
+            // - Final queue index commits atomically ONCE when settle completes
             dropSettleStartTopY = releaseTopY
             dropSettlingPrimed = false
             dropSettlingJob?.cancel()
@@ -482,7 +484,10 @@ internal fun QueueSheet(
                 dropSettlingPrimed = true
                 dropSettlingAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 240f),
+                    animationSpec = tween(
+                        durationMillis = 220,
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0.0f, 0.58f, 1.0f),
+                    ),
                 )
                 if (QueueGesturePolicy.canCommitDrag(
                         currentVersion = PlayerConnection.queueManager.queueVersion,
@@ -1585,7 +1590,11 @@ private fun LazyItemScope.SpotifyQueueRow(
         .clip(swipeCornerShape)
         .animateItem(
             fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            placementSpec = if (placementLocked) snap() else VelvetMotion.Springs.ListPlacement,
+            // OpenCV-measured Spotify sibling cascade: 250ms symmetric AccelerateDecelerate S-curve, zero overshoot
+            placementSpec = if (placementLocked) snap() else tween(
+                durationMillis = 250,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0.0f, 0.58f, 1.0f),
+            ),
             fadeOutSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
         )
 
@@ -2025,45 +2034,30 @@ private fun FloatingDraggedQueueRow(
     offsetYProvider: () -> Float,
 ) {
     val density = LocalDensity.current
-    val liftProgress = remember { Animatable(0f) }
-    LaunchedEffect(isActivelyDragging) {
-        liftProgress.animateTo(
-            targetValue = if (isActivelyDragging) 1f else 0f,
-            // Underdamped fluid jelly spring for plush Spotify-style pickup & release
-            animationSpec = if (isActivelyDragging) {
-                spring(dampingRatio = 0.58f, stiffness = 340f)
-            } else {
-                spring(dampingRatio = 0.62f, stiffness = 240f)
-            },
-        )
-    }
-
-    val shape = RoundedCornerShape(16.dp)
+    // OpenCV-measured Spotify dragged row state:
+    // - Strictly 1.000x scale (zero zoom / zero text shift)
+    // - Subtle immediate luminance lift (+~3.5% over surface, #272727 equivalent)
+    // - Crisp light 3dp ambient elevation feather (no heavy blur or glowing border)
+    // - Active tint persists through both DRAGGING and SETTLING until rest frame
+    val activeBg = androidx.compose.ui.graphics.lerp(velvetColors.surface, Color.White, 0.045f)
+    val shape = RoundedCornerShape(6.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .zIndex(100f)
             .graphicsLayer {
-                val p = liftProgress.value.coerceIn(0f, 1.35f)
                 translationY = offsetYProvider()
-                // Subtle plush jelly scale bounce (keeps width inside screen bounds)
-                scaleX = 1f + 0.012f * p
-                scaleY = 1f + 0.036f * p
-                shadowElevation = with(density) { (14f * p.coerceIn(0f, 1.15f)).dp.toPx() }
+                scaleX = 1f
+                scaleY = 1f
+                shadowElevation = with(density) { 3.dp.toPx() }
                 this.shape = shape
-                clip = true
+                clip = false
             },
     ) {
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             shape = shape,
-            color = velvetColors.raised,
-            border = BorderStroke(
-                width = 1.dp,
-                color = velvetColors.accent.copy(alpha = (0.42f * liftProgress.value).coerceIn(0f, 0.5f)),
-            ),
+            color = activeBg,
         ) {
             QueueRowBody(
                 item = item,

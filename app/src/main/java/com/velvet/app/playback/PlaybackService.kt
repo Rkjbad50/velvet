@@ -1015,6 +1015,17 @@ class PlaybackService : MediaSessionService() {
                     outgoing.clearMediaItems()
                     outgoing.release()
                 }
+                // CRITICAL: re-enable Android Audio Focus handling on the new primary deck
+                // AFTER releasing outgoing so VELVET pauses immediately when YouTube/Spotify plays!
+                runCatching {
+                    deck.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build(),
+                        true,
+                    )
+                }
                 android.util.Log.i(
                     "Crossfade",
                     "Zero-seek DECK SWAP completed -> ${incomingItem.mediaId} pos=${deck.currentPosition}ms idx=$incomingIdx session=${deck.audioSessionId}",
