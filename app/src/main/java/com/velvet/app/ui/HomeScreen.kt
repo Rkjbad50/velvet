@@ -1935,7 +1935,7 @@ private fun SpinningCdArtwork(
     }
 }
 
-/** Compact pure-showcase NOW PLAYING card: half-out spinning vinyl disc, zero buttons, zero-GC glow, tap to open NowPlaying. */
+/** Compact pure-showcase PILL NOW PLAYING card: flush edge-to-edge spinning CD, continuous bleeding gradient waves, zero buttons. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
@@ -1949,30 +1949,54 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val reduceAnimations = LocalReduceAnimations.current
-    val breathingFraction = remember { Animatable(0.45f) }
+    val wavePhase = remember { Animatable(0f) }
+    val breathingFraction = remember { Animatable(0.55f) }
+    LaunchedEffect(isStreaming, lifecycleOwner, reduceAnimations) {
+        if (!isStreaming || reduceAnimations) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                wavePhase.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 3600, easing = LinearEasing),
+                )
+                wavePhase.snapTo(0f)
+            }
+        }
+    }
     LaunchedEffect(isStreaming, lifecycleOwner, reduceAnimations) {
         if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 breathingFraction.animateTo(
-                    targetValue = 0.92f,
-                    animationSpec = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                    targetValue = 0.95f,
+                    animationSpec = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
                 )
                 breathingFraction.animateTo(
-                    targetValue = 0.30f,
-                    animationSpec = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                    targetValue = 0.35f,
+                    animationSpec = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
                 )
             }
         }
     }
 
-    // Cached gradients: zero Brush allocations per animation frame
-    val tintBrush = remember(artColor) {
+    // Cached gradients: zero Brush allocations per frame — animated purely via GPU graphicsLayer
+    val accent = velvetColors.accent
+    val waveBrushA = remember(artColor, accent) {
         Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                artColor.copy(alpha = 0.14f),
-                artColor.copy(alpha = 0.36f),
+                artColor.copy(alpha = 0.42f),
+                accent.copy(alpha = 0.28f),
+                Color.Transparent,
+            ),
+        )
+    }
+    val waveBrushB = remember(artColor) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                artColor.copy(alpha = 0.34f),
+                artColor.copy(alpha = 0.16f),
+                Color.Transparent,
             ),
         )
     }
@@ -1993,12 +2017,13 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
         label = "spotlightPress",
     )
 
-    val cardShape = RoundedCornerShape(24.dp)
+    val cardHeight = 94.dp
+    val cardShape = RoundedCornerShape(percent = 50)
     GlassSurface(
         modifier = Modifier
             .padding(horizontal = 20.dp)
             .fillMaxWidth()
-            .height(94.dp)
+            .height(cardHeight)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
@@ -2023,59 +2048,63 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                 .fillMaxSize()
                 .clip(cardShape),
         ) {
-            // Atmospheric right-weighted album tint modulated solely via graphicsLayer alpha
+            // Wave 1: continuous bleeding ambient gradient sweeping from the left edge toward the CD
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = if (reduceAnimations) 0.65f else (0.45f + 0.55f * breathingFraction.value)
-                    }
-                    .background(tintBrush),
-            )
-
-            // Tactile jewel-case left rim sheen
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .fillMaxSize()
-                    .align(Alignment.CenterStart)
-                    .background(artColor.copy(alpha = 0.65f)),
-            )
-
-            // Ambient radial glow behind the peeking disc
-            Box(
-                modifier = Modifier
-                    .size(132.dp)
-                    .align(Alignment.CenterEnd)
-                    .offset(x = 24.dp)
                     .graphicsLayer {
                         val b = breathingFraction.value
-                        scaleX = if (reduceAnimations) 1f else (1f + 0.14f * b)
-                        scaleY = if (reduceAnimations) 1f else (1f + 0.14f * b)
-                        alpha = if (reduceAnimations) 0.50f else (0.40f + 0.50f * b)
+                        alpha = if (reduceAnimations) 0.55f else (0.45f + 0.50f * b)
+                    }
+                    .background(waveBrushB),
+            )
+
+            // Wave 2: flowing luminous ribbon gliding smoothly left -> right across the pill
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = wavePhase.value
+                        // Smooth seamless sweep across the card width
+                        translationX = if (reduceAnimations) 0f else (size.width * (-0.95f + 1.90f * p))
+                        scaleX = 1.25f
+                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p * Math.PI).toFloat().coerceIn(0f, 1f) * 0.90f
+                    }
+                    .background(waveBrushA),
+            )
+
+            // Wave 3: soft delayed secondary glow pulse from the left edge (creates blowing wave depth)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p2 = (wavePhase.value + 0.5f) % 1f
+                        translationX = if (reduceAnimations) 0f else (size.width * (-0.95f + 1.90f * p2))
+                        scaleX = 1.15f
+                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p2 * Math.PI).toFloat().coerceIn(0f, 1f) * 0.65f
+                    }
+                    .background(waveBrushA),
+            )
+
+            // Ambient radial halo nestled flush behind the right-edge CD
+            Box(
+                modifier = Modifier
+                    .size(cardHeight + 28.dp)
+                    .align(Alignment.CenterEnd)
+                    .graphicsLayer {
+                        val b = breathingFraction.value
+                        scaleX = if (reduceAnimations) 1f else (1f + 0.12f * b)
+                        scaleY = if (reduceAnimations) 1f else (1f + 0.12f * b)
+                        alpha = if (reduceAnimations) 0.45f else (0.35f + 0.50f * b)
                     }
                     .background(haloBrush, CircleShape),
             )
 
-            // Pure CD centerpiece peeking cleanly from the right edge (no buttons, pure art)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .offset(x = 18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                SpinningCdArtwork(
-                    url = song.thumb,
-                    size = 104.dp,
-                    isPlaying = isStreaming,
-                )
-            }
-
-            // Editorial left typography block (kept cleanly clear of the disc)
+            // Editorial left typography block (padded cleanly for pill arc & flush CD)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 18.dp, end = 106.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = 26.dp, end = cardHeight + 12.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
                 Row(
@@ -2106,7 +2135,7 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     )
                 }
 
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(4.dp))
 
                 Text(
                     song.title,
@@ -2127,6 +2156,20 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     color = velvetColors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Flush edge-to-edge Spinning CD matching the exact pill semicircle radius (94.dp == cardHeight)
+            Box(
+                modifier = Modifier
+                    .size(cardHeight)
+                    .align(Alignment.CenterEnd),
+                contentAlignment = Alignment.Center,
+            ) {
+                SpinningCdArtwork(
+                    url = song.thumb,
+                    size = cardHeight,
+                    isPlaying = isStreaming,
                 )
             }
         }
