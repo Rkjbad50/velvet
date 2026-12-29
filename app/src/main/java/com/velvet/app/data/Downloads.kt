@@ -128,6 +128,10 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
         } catch (e: Exception) {
             part.delete()
             library.removePendingDownload(song.id)
+            com.velvet.app.diagnostics.DiagnosticsLogger.w(
+                "Downloads",
+                "Download failed for ${song.id}: ${e.javaClass.simpleName}: ${e.message}",
+            )
             toast("Download failed: ${song.title}")
         } finally {
             attempts.remove(song.id, attempt)
@@ -137,7 +141,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
 
     // Ranged requests like the player makes; every 206 must start exactly where we are
     private suspend fun fetch(song: Song, part: File, attempt: Attempt) {
-        val stream = StreamResolver.resolve(song.id)
+        val stream = StreamResolver.resolve(song.id, song)
         var total = Regex("""[?&]clen=(\d+)""").find(stream.url)?.groupValues?.get(1)?.toLongOrNull()
         var position = 0L
         var requestNo = 0
@@ -147,12 +151,15 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
                 coroutineContext.ensureActive()
                 val end = (position + CHUNK - 1).let { e -> total?.let { minOf(e, it - 1) } ?: e }
                 val sep = if ('?' in stream.url) "&" else "?"
-                val request = Request.Builder()
+                val requestBuilder = Request.Builder()
                     .url("${stream.url}${sep}rn=${++requestNo}")
-                    .post(byteArrayOf(0x78, 0).toRequestBody())
                     .header("Range", "bytes=$position-$end")
                     .apply { stream.headers.forEach { (k, v) -> header(k, v) } }
-                    .build()
+                // Use POST [0x78, 0] only for NewPipe URLs; JioSaavn / ANDROID_VR / VISIONOS use plain HTTP GET
+                if (stream.clientId == "NEWPIPE") {
+                    requestBuilder.post(byteArrayOf(0x78, 0).toRequestBody())
+                }
+                val request = requestBuilder.build()
                 val call = client.newCall(request)
                 attempt.call.set(call)
 
@@ -165,7 +172,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
                             // the server ignored the range and is sending the whole file: start over
                             out.channel.truncate(0)
                             out.channel.position(0)
-                            position = copy(response.body?.byteStream() ?: throw IOException("Empty body"), out, song.id, total)
+                            position = copy(response.body.byteStream(), out, song.id, total)
                             total = position
                             finished = true
                         }
@@ -174,7 +181,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
                                 ?: throw IOException("Missing Content-Range")
                             if (range.first != position) throw IOException("Range starts at ${range.first}, expected $position")
                             if (total == null) total = range.third
-                            val got = copy(response.body?.byteStream() ?: throw IOException("Empty body"), out, song.id, total, position)
+                            val got = copy(response.body.byteStream(), out, song.id, total, position)
                             if (got == 0L) throw IOException("Empty range")
                             position += got
                         }
