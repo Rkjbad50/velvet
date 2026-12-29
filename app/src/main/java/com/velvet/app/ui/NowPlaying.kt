@@ -2157,6 +2157,41 @@ private fun FullLyrics(
     onRequest: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val songId = PlayerConnection.current?.id.orEmpty()
+    val targetLang = remember { com.velvet.app.data.LyricsTranslator.defaultTargetLanguage() }
+    val targetLabel = remember(targetLang) { com.velvet.app.data.LyricsTranslator.languageDisplayName(targetLang) }
+    var translateEnabled by remember(songId) { mutableStateOf(false) }
+    var translatedLines by remember(songId) { mutableStateOf<List<String>?>(null) }
+    var translating by remember(songId) { mutableStateOf(false) }
+    var translateFailed by remember(songId) { mutableStateOf(false) }
+
+    LaunchedEffect(translateEnabled, state, songId, targetLang) {
+        if (!translateEnabled || state !is LyricsState.Found || translatedLines != null) return@LaunchedEffect
+        val sourceLines = if (state.result.synced) {
+            state.result.lines.map { it.text }
+        } else {
+            state.result.plain.lines()
+        }
+        translating = true
+        translateFailed = false
+        val fetched = runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.velvet.app.data.LyricsTranslator.translateLines(
+                    client = VelvetApp.http,
+                    songId = songId,
+                    lines = sourceLines,
+                    targetLang = targetLang,
+                )
+            }
+        }.getOrNull()
+        translating = false
+        if (fetched != null) {
+            translatedLines = fetched
+        } else {
+            translateFailed = true
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -2164,9 +2199,14 @@ private fun FullLyrics(
     ) {
         PaperBackground()
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 PanelIconButton(Icons.Default.Close, "Close lyrics", onClick = onClose)
-                Column(Modifier.padding(start = 12.dp)) {
+                Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
                     Text("Lyrics", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         PlayerConnection.current?.title.orEmpty(),
@@ -2175,6 +2215,37 @@ private fun FullLyrics(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (state is LyricsState.Found) {
+                    val pillBg = if (translateEnabled) velvetColors.accent.copy(alpha = 0.2f) else velvetColors.raised
+                    val pillText = if (translateEnabled) velvetColors.accentText else velvetColors.text
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pillBg)
+                            .clickable {
+                                if (translateFailed) {
+                                    translateFailed = false
+                                    translatedLines = null
+                                    translateEnabled = true
+                                } else {
+                                    translateEnabled = !translateEnabled
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                translating -> "Translating…"
+                                translateFailed -> "Retry"
+                                translateEnabled -> targetLabel
+                                else -> "Translate"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = pillText,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -2188,14 +2259,22 @@ private fun FullLyrics(
                 ) {
                     Text("Look up lyrics")
                 }
-                is LyricsState.Found -> LyricsText(state.result, position)
+                is LyricsState.Found -> LyricsText(
+                    result = state.result,
+                    position = position,
+                    translations = if (translateEnabled) translatedLines else null,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun LyricsText(result: Lyrics.Result, position: Long) {
+private fun LyricsText(
+    result: Lyrics.Result,
+    position: Long,
+    translations: List<String>? = null,
+) {
     val listState = rememberLazyListState()
     val current = if (result.synced) currentLine(result.lines, position) else -1
 
@@ -2211,28 +2290,63 @@ private fun LyricsText(result: Lyrics.Result, position: Long) {
                     tween(180),
                     label = "lyricHighlight",
                 )
-                Text(
-                    line.text.ifBlank { "♪" },
-                    fontSize = 26.sp,
-                    lineHeight = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = color,
+                val translated = translations?.getOrNull(i).orEmpty()
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { PlayerConnection.seekTo(line.timeMs) }
                         .padding(vertical = 8.dp),
-                )
+                ) {
+                    Text(
+                        line.text.ifBlank { "♪" },
+                        fontSize = 26.sp,
+                        lineHeight = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = color,
+                    )
+                    if (translated.isNotBlank()) {
+                        Text(
+                            translated,
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            color = if (i == current) {
+                                velvetColors.text.copy(alpha = 0.78f)
+                            } else {
+                                velvetColors.muted.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
             }
         }
     } else {
-        Text(
-            result.plain,
-            fontSize = 22.sp,
-            lineHeight = 32.sp,
+        val plainLines = remember(result.plain) { result.plain.lines() }
+        Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
-        )
+        ) {
+            plainLines.forEachIndexed { i, line ->
+                Text(
+                    line,
+                    fontSize = 22.sp,
+                    lineHeight = 32.sp,
+                )
+                val translated = translations?.getOrNull(i).orEmpty()
+                if (translated.isNotBlank()) {
+                    Text(
+                        translated,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        color = velvetColors.muted.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
