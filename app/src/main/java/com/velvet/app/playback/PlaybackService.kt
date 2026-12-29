@@ -151,14 +151,49 @@ class PlaybackService : MediaSessionService() {
             }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         mediaCacheDataSourceFactory = cached
+        val fileDataSourceFactory = androidx.media3.datasource.FileDataSource.Factory()
         val routed = DefaultDataSource.Factory(this, cached)
-        val localDownloadCheck = ResolvingDataSource.Factory(routed) { spec ->
-            if (spec.uri.scheme != SONG_SCHEME) return@Factory spec
-            val id = spec.uri.lastPathSegment?.takeIf(::isValidVideoId) ?: return@Factory spec
-            VelvetApp.downloads.fileFor(id)?.let {
-                return@Factory spec.buildUpon().setUri(Uri.fromFile(it)).build()
+        val localDownloadCheck = androidx.media3.datasource.DataSource.Factory {
+            val netSource = routed.createDataSource()
+            val fileSource = fileDataSourceFactory.createDataSource()
+            object : androidx.media3.datasource.DataSource {
+                private var active: androidx.media3.datasource.DataSource = netSource
+                override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                    netSource.addTransferListener(transferListener)
+                    fileSource.addTransferListener(transferListener)
+                }
+                override fun open(dataSpec: DataSpec): Long {
+                    if (dataSpec.uri.scheme == SONG_SCHEME) {
+                        val id = dataSpec.uri.lastPathSegment?.takeIf(::isValidVideoId)
+                        val local = id?.let { VelvetApp.downloads.fileFor(it) }
+                        if (local != null) {
+                            active = fileSource
+                            return fileSource.open(
+                                dataSpec.buildUpon()
+                                    .setUri(Uri.fromFile(local))
+                                    .setKey(null)
+                                    .setHttpMethod(DataSpec.HTTP_METHOD_GET)
+                                    .setHttpBody(null)
+                                    .setHttpRequestHeaders(emptyMap())
+                                    .build(),
+                            )
+                        }
+                    }
+                    active = netSource
+                    return netSource.open(
+                        if (dataSpec.uri.scheme == SONG_SCHEME) {
+                            val id = dataSpec.uri.lastPathSegment?.takeIf(::isValidVideoId)
+                            if (id != null) dataSpec.buildUpon().setKey("$CACHE_KEY_VERSION:$id").build() else dataSpec
+                        } else {
+                            dataSpec
+                        },
+                    )
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active.read(buffer, offset, length)
+                override fun getUri(): Uri? = active.uri
+                override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
+                override fun close() = active.close()
             }
-            spec.buildUpon().setKey("$CACHE_KEY_VERSION:$id").build()
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(localDownloadCheck)
         sharedMediaSourceFactory = mediaSourceFactory

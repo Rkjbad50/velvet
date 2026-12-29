@@ -1366,13 +1366,16 @@ fun PlayCircle(
         onClick = onClick,
     )
 
-/** Download-all toggle for a list of songs; shows progress while downloading. */
+/** Download-all toggle for a list of songs; shows instant haptic + live progress while downloading. */
 @Composable
 fun DownloadAllButton(songs: List<Song>) {
+    val haptic = LocalHapticFeedback.current
     val downloadedIds by VelvetApp.library.downloadedIds.collectAsStateWithLifecycle()
     val progress by VelvetApp.downloads.progress.collectAsStateWithLifecycle()
     val all = songs.isNotEmpty() && songs.all { it.id in downloadedIds }
-    val busy = songs.any { progress.containsKey(it.id) }
+    val activeProgress = songs.mapNotNull { progress[it.id] }
+    val busy = activeProgress.isNotEmpty()
+    val avgPct = if (busy) (activeProgress.average().toFloat().coerceIn(0f, 1f)) else 0f
     var confirm by remember { mutableStateOf<ConfirmRequest?>(null) }
     ConfirmDialog(confirm) { confirm = null }
 
@@ -1380,7 +1383,8 @@ fun DownloadAllButton(songs: List<Song>) {
         Modifier
             .size(48.dp)
             .panel(RoundedCornerShape(17.dp))
-            .clickable(enabled = songs.isNotEmpty() && !busy) {
+            .clickable(enabled = songs.isNotEmpty()) {
+                runCatching { haptic.tapFeedback() }
                 if (all) {
                     confirm = ConfirmRequest(
                         "Remove ${songs.size} downloads?",
@@ -1394,7 +1398,13 @@ fun DownloadAllButton(songs: List<Song>) {
         contentAlignment = Alignment.Center,
     ) {
         when {
-            busy -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = velvetColors.accentText)
+            busy && avgPct > 0.01f -> CircularProgressIndicator(
+                progress = { avgPct },
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.5.dp,
+                color = velvetColors.accentText,
+            )
+            busy -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = velvetColors.accentText)
             all -> Icon(AppIcons.DownloadDone, "Remove downloads", tint = velvetColors.accentText)
             else -> Icon(AppIcons.Download, "Download all", tint = velvetColors.text)
         }

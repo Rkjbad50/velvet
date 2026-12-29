@@ -1001,7 +1001,49 @@ fun LibraryScreen() {
                                     .padding(start = 14.dp),
                             ) {
                                 Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Playlist • ${songCountLabel(p.songs.size)}", style = MaterialTheme.typography.bodySmall, color = velvetColors.muted, maxLines = 1)
+                                val offlineCount = remember(p.songs, data.downloads) {
+                                    val dlIds = data.downloads.mapTo(HashSet()) { it.id }
+                                    p.songs.count { it.id in dlIds }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        "Playlist • ${songCountLabel(p.songs.size)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = velvetColors.muted,
+                                        maxLines = 1,
+                                    )
+                                    if (p.songs.isNotEmpty() && offlineCount == p.songs.size) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(velvetColors.accent.copy(alpha = 0.16f))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(
+                                                AppIcons.DownloadDone,
+                                                contentDescription = "Offline",
+                                                tint = velvetColors.accentText,
+                                                modifier = Modifier.size(11.dp),
+                                            )
+                                            Text(
+                                                "Offline",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = velvetColors.accentText,
+                                            )
+                                        }
+                                    } else if (offlineCount > 0) {
+                                        Text(
+                                            "• $offlineCount/${p.songs.size} offline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = velvetColors.accentText,
+                                        )
+                                    }
+                                }
                             }
                         }
                         HorizontalDivider(Modifier.padding(start = 90.dp, end = 20.dp), color = velvetColors.rule.copy(alpha = 0.5f))
