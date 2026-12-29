@@ -569,8 +569,24 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
             }
+            // Safety: never let an interrupted crossfade leave primary volume attenuated on a new track
+            if (!crossfadeActive && !crossfadeHandingOff && exo.volume < 0.999f) {
+                exo.volume = 1f
+            }
             updateLikeButton()
             serviceCheckpointScheduler.scheduleDebounced()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && crossfadeActive && !crossfadeHandingOff) {
+                cancelCrossfade(restoreVolume = true, reason = "seek")
+            } else if (reason == Player.DISCONTINUITY_REASON_SEEK && !crossfadeActive && exo.volume < 0.999f) {
+                exo.volume = 1f
+            }
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {

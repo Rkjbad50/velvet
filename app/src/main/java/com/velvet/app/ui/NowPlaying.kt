@@ -1612,7 +1612,7 @@ private fun ModernControlDock(accent: Color) {
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
-        val playCircleSize = maxWidth * 0.21f
+        val playCircleSize = maxWidth * 0.185f
         val playGlyphSize = playCircleSize * 0.48f
         val skipIconSize = maxWidth * 0.095f
         val sideIconSize = maxWidth * 0.068f
@@ -1714,8 +1714,8 @@ private fun ModernControlDock(accent: Color) {
         val playPauseInteractionSource = remember { MutableInteractionSource() }
         val isPressed by playPauseInteractionSource.collectIsPressedAsState()
         val playPauseScale by animateFloatAsState(
-            targetValue = if (isPressed) 0.91f else 1.0f,
-            animationSpec = VelvetMotion.Springs.TactilePress,
+            targetValue = if (isPressed) 0.87f else 1.0f,
+            animationSpec = spring(dampingRatio = 0.55f, stiffness = 750f),
             label = "playPauseScale",
         )
         val playPauseIconColor = velvetColors.onAccent
@@ -1730,7 +1730,7 @@ private fun ModernControlDock(accent: Color) {
                 .scale(playPauseScale)
                 .size(playCircleSize)
                 .shadow(
-                    elevation = if (isPressed) 4.dp else 12.dp,
+                    elevation = if (isPressed) 3.dp else 10.dp,
                     shape = CircleShape,
                     spotColor = accent.copy(alpha = 0.42f),
                     ambientColor = accent.copy(alpha = 0.22f),
@@ -1742,7 +1742,7 @@ private fun ModernControlDock(accent: Color) {
                     indication = null,
                 ) {
                     try {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        haptic.tapFeedback()
                     } catch (_: Exception) {}
                     PlayerConnection.togglePlay()
                 },
