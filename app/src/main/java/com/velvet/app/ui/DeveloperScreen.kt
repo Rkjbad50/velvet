@@ -160,7 +160,7 @@ private fun fetchLatestGithubTag(repo: String): String? = runCatching {
         .build()
     VelvetApp.http.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) return@use null
-        val body = resp.body?.string() ?: return@use null
+        val body = resp.body.string()
         JSONObject(body).optString("tag_name").takeIf { it.isNotBlank() }
     }
 }.getOrNull() ?: runCatching {
@@ -171,7 +171,7 @@ private fun fetchLatestGithubTag(repo: String): String? = runCatching {
         .build()
     VelvetApp.http.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) return@use null
-        val body = resp.body?.string() ?: return@use null
+        val body = resp.body.string()
         val arr = org.json.JSONArray(body)
         if (arr.length() > 0) arr.getJSONObject(0).optString("name").takeIf { it.isNotBlank() } else null
     }

@@ -216,7 +216,7 @@ object AppUpdater {
                 throw IOException("Download failed with HTTP ${response.code}: ${response.message}")
             }
 
-            val body = response.body ?: throw IOException("Empty response body from $downloadUrl")
+            val body = response.body
             val isAppend = response.code == 206 && existingLength > 0L
             val contentLength = body.contentLength()
             val totalBytes = when {

@@ -21,9 +21,6 @@ object QueueExoAdapter {
         fallbackAlbumArt: String? = null,
     ) {
         val curIdx = player.currentMediaItemIndex
-    // **GUARD**: Only refresh metadata when playback is not active
-    // Modifying media items during active playback can cause audio glitches/stutter
-    if (player.isPlaying && player.mediaItemCount > 0) return
         if (curIdx < 0 || curIdx >= player.mediaItemCount) return
         val byId = upcomingSongs.associateBy { it.id }
         val maxIdx = minOf(player.mediaItemCount, curIdx + 1 + ARTWORK_AHEAD)
@@ -72,11 +69,6 @@ object QueueExoAdapter {
         if (player.mediaItemCount == 0 || exoCurrentId != currentItem.song.id) {
             // Never nuke a freshly swapped live crossfade deck back to 0:00 during userQueue/upNext reconciliation!
             if (startPositionMs == 0L && PlaybackService.isWithinCrossfadeSwapGrace(exoCurrentId)) {
-                syncPlaybackModes(player, state)
-                return
-            }
-            // **NEW**: Guard against 0:00 restart on initial sync when crossfade swap just occurred
-            if (startPositionMs == 0L && exoCurrentId != null && PlaybackService.isWithinCrossfadeSwapGrace(exoCurrentId)) {
                 syncPlaybackModes(player, state)
                 return
             }

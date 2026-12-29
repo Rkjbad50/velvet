@@ -300,7 +300,7 @@ object YouTubeMusicInnertube {
         val session = if (clientId == WEB_REMIX_CLIENT_ID) getOrBootstrapWebSession() else cachedWebSession
         val effectiveUrl = if (clientId == WEB_REMIX_CLIENT_ID && !session?.apiKey.isNullOrBlank() && !url.contains("key=")) {
             val sep = if (url.contains('?')) '&' else '?'
-            "$url${sep}key=${session!!.apiKey}"
+            "$url${sep}key=${session.apiKey}"
         } else {
             url
         }
@@ -795,7 +795,7 @@ object YouTubeMusicInnertube {
                     trimmed
                 } else if (staleFallback != null) {
                     DiagnosticsLogger.i("Innertube", "serving stale cache for '${query.take(24)}'")
-                    staleFallback!!
+                    staleFallback
                 } else {
                     trimmed
                 }
@@ -1214,7 +1214,7 @@ object YouTubeMusicInnertube {
         val root = runCatching {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
-                val raw = resp.body?.string()?.takeIf { it.isNotBlank() } ?: return emptyList()
+                val raw = resp.body.string().takeIf { it.isNotBlank() } ?: return emptyList()
                 JsonParser.`object`().from(raw)
             }
         }.getOrNull() ?: return emptyList()

@@ -1346,7 +1346,6 @@ private fun SearchShowAllView(
                     SearchSection.ARTISTS -> results.allArtists.ifEmpty { results.artists }
                     SearchSection.ALBUMS -> results.allAlbums.ifEmpty { results.albums }
                     SearchSection.PLAYLISTS -> results.allPlaylists.ifEmpty { results.playlists + results.community }
-                    else -> emptyList()
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 148.dp),

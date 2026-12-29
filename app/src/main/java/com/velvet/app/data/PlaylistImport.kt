@@ -71,7 +71,7 @@ object PlaylistImport {
             .build()
         val html = client.newCall(request).execute().use { r ->
             if (!r.isSuccessful) throw IOException("Spotify returned HTTP ${r.code}. Is the playlist public?")
-            r.body?.string().orEmpty()
+            r.body.string()
         }
         return parseSpotifyEmbed(html)
     }

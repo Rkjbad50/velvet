@@ -280,7 +280,7 @@ internal object ReleaseCheck {
                     rateLimited = true
                     errorMsg = "GitHub API rate limit reached. Cached information shown."
                 } else if (response.isSuccessful) {
-                    val body = response.body?.string().orEmpty()
+                    val body = response.body.string()
                     appReleases = json.decodeFromString<List<GitHubRelease>>(body)
                 } else {
                     errorMsg = "HTTP error ${response.code} from GitHub Releases"
@@ -308,7 +308,7 @@ internal object ReleaseCheck {
                         rateLimited = true
                         errorMsg = "GitHub API rate limit reached."
                     } else if (response.isSuccessful) {
-                        val body = response.body?.string().orEmpty()
+                        val body = response.body.string()
                         val rel = json.decodeFromString<GitHubRelease>(body)
                         latestExtractorTag = rel.tag_name
                     }
