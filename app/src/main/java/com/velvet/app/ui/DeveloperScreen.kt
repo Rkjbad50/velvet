@@ -185,6 +185,7 @@ private fun DevDependenciesUpdateCard() {
             // Core App & Streaming Engines
             DependencyEntry("VELVET App", BuildConfig.VERSION_NAME, "Rkjbad50/velvet"),
             DependencyEntry("YouTube Music InnerTube", "WEB_REMIX 1.20241120", null, status = "Live YouTube Music API (Search / Browse / Radio)"),
+            DependencyEntry("JioSaavn Stream API", "v4 (web6dot0)", null, status = "Primary 320K AAC stream engine (YTM fallback)"),
             DependencyEntry("NewPipeExtractor", BuildConfig.NEWPIPE_VERSION, "TeamNewPipe/NewPipeExtractor"),
             DependencyEntry("nanojson", "e9d656ddb4", null, status = "Pinned to NewPipeExtractor commit"),
             DependencyEntry("LRCLIB Lyrics API", "v1 (lrclib.net)", null, status = "Synced & plain lyrics provider"),
