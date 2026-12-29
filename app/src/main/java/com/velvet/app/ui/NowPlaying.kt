@@ -180,7 +180,7 @@ import kotlin.math.abs
 
 /** Polls the live player position smoothly whenever playback controls are visible. */
 @Composable
-internal fun rememberPosition(intervalMs: Long = 140): Long {
+internal fun rememberPosition(intervalMs: Long = 250): Long {
     val songId = PlayerConnection.current?.id
     val isPlaying = PlayerConnection.isPlaying
     val controller = PlayerConnection.controller

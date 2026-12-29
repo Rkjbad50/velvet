@@ -87,6 +87,7 @@ class PlaybackService : MediaSessionService() {
     private var crossfadeDeck: ExoPlayer? = null
     private var crossfadeDeckMediaId: String? = null
     private var crossfadeDeckUhq: UhqUpscalerProcessor? = null
+    private val cachedRenditionById = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var crossfadeArmedForMediaId: String? = null
     @Volatile private var crossfadeActive: Boolean = false
     @Volatile private var crossfadeHandingOff: Boolean = false
@@ -376,12 +377,20 @@ class PlaybackService : MediaSessionService() {
             ?.let { kbps ->
                 uhqUpscaler.sourceBitrateKbps = kbps
             }
+        // Evict stale cached bytes whenever the upstream rendition changes (prevents byte-mismatch source errors)
+        val rendition = stream.rendition.ifBlank { "${stream.clientId}_${stream.quality}" }
+            .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+        val prevRendition = cachedRenditionById.put(id, rendition)
+        if (prevRendition != null && prevRendition != rendition) {
+            android.util.Log.i("PlaybackService", "Rendition changed for $id ($prevRendition -> $rendition); evicting cache")
+            evictCacheForVideoBlocking(id)
+        }
         // Use POST [0x78, 0] only for NewPipe URLs; ANDROID_VR / VisionOS use plain HTTP GET
         val sep = if ('?' in stream.url) "&" else "?"
         val builder = spec.buildUpon()
             .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())
             .setHttpRequestHeaders(spec.httpRequestHeaders + stream.headers)
-            .setKey("$CACHE_KEY_VERSION:$id")
+            .setKey("$CACHE_KEY_VERSION:$id:$rendition")
         if (stream.clientId == "NEWPIPE") {
             builder
                 .setHttpMethod(DataSpec.HTTP_METHOD_POST)
@@ -915,16 +924,35 @@ class PlaybackService : MediaSessionService() {
     private fun ensureCrossfadeDeckPrepared(nextItem: androidx.media3.common.MediaItem) {
         if (!::sharedMediaSourceFactory.isInitialized) return
         if (crossfadeDeck != null && crossfadeDeckMediaId == nextItem.mediaId) return
-        releaseCrossfadeDeck()
-        val (deck, deckUhq) = buildCrossfadeDeckPlayer(sharedMediaSourceFactory)
-        crossfadeDeck = deck
-        crossfadeDeckUhq = deckUhq
+        // Ping-pong reuse: avoid ExoPlayer.Builder().build() on every track change (main-thread stall fix)
+        val deck: ExoPlayer
+        val deckUhq: UhqUpscalerProcessor
+        val existing = crossfadeDeck
+        if (existing != null) {
+            deck = existing
+            deckUhq = crossfadeDeckUhq ?: uhqUpscaler
+            runCatching {
+                deck.playWhenReady = false
+                deck.stop()
+                deck.clearMediaItems()
+            }
+            if (::exo.isInitialized && exo.audioSessionId != C.AUDIO_SESSION_ID_UNSET && exo.audioSessionId > 0) {
+                runCatching { deck.audioSessionId = exo.audioSessionId }
+            }
+            android.util.Log.i("Crossfade", "Reusing incoming deck for ${nextItem.mediaId} (sharedSession=${deck.audioSessionId})")
+        } else {
+            val built = buildCrossfadeDeckPlayer(sharedMediaSourceFactory)
+            deck = built.first
+            deckUhq = built.second
+            crossfadeDeck = deck
+            crossfadeDeckUhq = deckUhq
+            android.util.Log.i("Crossfade", "Pre-warming incoming deck for ${nextItem.mediaId} (sharedSession=${deck.audioSessionId})")
+        }
         crossfadeDeckMediaId = nextItem.mediaId
         deck.setMediaItem(nextItem)
         deck.volume = 0f
         deck.playWhenReady = false
         deck.prepare()
-        android.util.Log.i("Crossfade", "Pre-warming incoming deck for ${nextItem.mediaId} (sharedSession=${deck.audioSessionId})")
     }
 
     private fun startCrossfadeWatcher() {
@@ -988,6 +1016,7 @@ class PlaybackService : MediaSessionService() {
         crossfadeHandingOff = false
 
         crossfadeRampJob = scope.launch {
+            var swapped = false
             try {
                 val deck = crossfadeDeck
                 if (deck == null || crossfadeDeckMediaId != incomingItem.mediaId) {
@@ -1076,6 +1105,7 @@ class PlaybackService : MediaSessionService() {
                 // Detach old deck listener cleanly and swap primary references atomically
                 outgoing.removeListener(listener)
                 outgoing.volume = 0f
+                val outgoingUhq = uhqUpscaler
                 val incomingUhq = crossfadeDeckUhq ?: uhqUpscaler
                 crossfadeDeck = null
                 crossfadeDeckMediaId = null
@@ -1087,14 +1117,27 @@ class PlaybackService : MediaSessionService() {
                 player = deck
                 session?.player = deck
                 crossfadeArmedForMediaId = null
+                swapped = true
                 // Sync UI / recents / history / queue / prefetch seamlessly
                 listener.onMediaItemTransition(deck.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
 
+                // Reuse outgoing ExoPlayer as the next crossfade deck (ping-pong) instead of releasing on main thread
                 runCatching {
                     outgoing.playWhenReady = false
                     outgoing.stop()
                     outgoing.clearMediaItems()
-                    outgoing.release()
+                    outgoing.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build(),
+                        false,
+                    )
+                    crossfadeDeck = outgoing
+                    crossfadeDeckUhq = outgoingUhq
+                    crossfadeDeckMediaId = null
+                }.onFailure {
+                    runCatching { outgoing.release() }
                 }
                 // CRITICAL: re-enable Android Audio Focus handling on the new primary deck
                 // AFTER releasing outgoing so VELVET pauses immediately when YouTube/Spotify plays!
@@ -1118,7 +1161,7 @@ class PlaybackService : MediaSessionService() {
             } finally {
                 crossfadeHandingOff = false
                 if (::exo.isInitialized) exo.volume = 1f
-                if (crossfadeDeck != null) releaseCrossfadeDeck()
+                if (!swapped && crossfadeDeck != null) releaseCrossfadeDeck()
                 crossfadeActive = false
             }
         }

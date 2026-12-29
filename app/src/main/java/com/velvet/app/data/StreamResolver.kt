@@ -380,11 +380,37 @@ object StreamResolver {
             } else {
                 val failedClients = failedClientsFor(videoId)
                 val hint = songHintsById[videoId]
-                // Native JioSaavn song id (`js_<id>`): direct instant 320 kbps stream, zero YouTube 403!
+                // Native JioSaavn song id (`js_<id>`): direct instant 320 kbps stream; if unavailable,
+                // fall back via YouTube Music search into the YouTube cascade instead of throwing immediately.
                 if (JioSaavnSource.isJioSaavnId(videoId)) {
                     clientName = "JioSaavn (Direct 320K)"
-                    JioSaavnSource.resolveById(videoId, dataSaver = saver)
-                        ?: throw IOException("JioSaavn stream unavailable for $videoId")
+                    val direct = JioSaavnSource.resolveById(videoId, dataSaver = saver)
+                    if (direct != null) {
+                        direct
+                    } else {
+                        val fallbackYtId = hint?.let { h ->
+                            val q = "${h.title} ${h.artist}".trim()
+                            if (q.isBlank()) null else {
+                                runCatching {
+                                    YouTubeMusicInnertube.searchSongs(q, limit = 5, relaxed = true)
+                                        .firstOrNull { !JioSaavnSource.isJioSaavnId(it.id) && it.id.isNotBlank() }
+                                        ?.id
+                                }.getOrNull()
+                            }
+                        }
+                        if (fallbackYtId != null) {
+                            clientName = "JioSaavn->YT Fallback"
+                            DiagnosticsLogger.w("StreamResolver", "JioSaavn direct unavailable for $videoId; falling back to yt=$fallbackYtId")
+                            fetchFastOrNull(fallbackYtId, saver)
+                                ?: runCatching { fetchInnertubeFallback(fallbackYtId, saver) }.getOrNull()
+                                ?: runCatching { fetchFull(fallbackYtId, saver) }
+                                    .onFailure { fullError = it }
+                                    .getOrNull()
+                                ?: throw (fullError ?: IOException("JioSaavn and YouTube fallback unavailable for $videoId"))
+                        } else {
+                            throw IOException("JioSaavn stream unavailable for $videoId")
+                        }
+                    }
                 } else {
                 val isFastAllowed = fastPathAllowed(videoId) && CLIENT_VISIONOS !in failedClients
                 // Unified complementary order (zero conflict, zero racing):

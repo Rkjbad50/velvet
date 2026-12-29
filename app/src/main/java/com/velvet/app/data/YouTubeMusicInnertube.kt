@@ -1238,7 +1238,7 @@ object YouTubeMusicInnertube {
             val deobfuscatedUrl = runCatching {
                 org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
                     .getUrlWithThrottlingParameterDeobfuscated(videoId, url)
-            }.getOrDefault(url)
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: continue
             out.add(
                 FallbackAudioCandidate(
                     url = if (cpn.isNotBlank()) {

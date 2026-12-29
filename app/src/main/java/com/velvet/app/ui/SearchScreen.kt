@@ -1664,11 +1664,11 @@ private fun FocusedRecentsView(
                                     },
                                     onDragEnd = {
                                         val cur = dragPx
-                                        if (cur <= -thresholdPx && !triggered) {
+                                        if (cur >= thresholdPx && !triggered) {
                                             triggered = true
                                             runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                                             onAddToQueue(song)
-                                        } else if (cur >= thresholdPx && !triggered) {
+                                        } else if (cur <= -thresholdPx && !triggered) {
                                             triggered = true
                                             runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                                             onAddToPlaylist(song)
@@ -1722,27 +1722,27 @@ private fun FocusedRecentsView(
                             ) {
                                 if (isRight) {
                                     Icon(
-                                        AppIcons.PlaylistAdd,
-                                        contentDescription = "Add to playlist",
+                                        AppIcons.QueueMusic,
+                                        contentDescription = "Add to queue",
                                         tint = velvetColors.accentText,
                                         modifier = Modifier.size(22.dp),
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Playlist",
+                                        "Queue",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = velvetColors.accentText,
                                     )
                                 } else {
                                     Text(
-                                        "Queue",
+                                        "Playlist",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = velvetColors.accentText,
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Icon(
-                                        AppIcons.QueueMusic,
-                                        contentDescription = "Add to queue",
+                                        AppIcons.PlaylistAdd,
+                                        contentDescription = "Add to playlist",
                                         tint = velvetColors.accentText,
                                         modifier = Modifier.size(22.dp),
                                     )
