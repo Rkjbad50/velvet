@@ -629,30 +629,30 @@ fun OnboardingSurveyScreen(
         isSearchingArtists = false
     }
 
-    // Fetch exact artist avatars for Step 2 (only skip InnerTube when NewPipe already has a verified thumb match)
+    // Fetch exact artist avatars fast: InnerTube JSON first (lightweight & ~10x faster than NewPipe),
+    // wider parallel batches (8), falling back to NewPipe only when InnerTube has no verified match.
     LaunchedEffect(step, curatedArtists) {
         if (step != 1) return@LaunchedEffect
         val missing = curatedArtists.filter { avatarMap[it.name.lowercase(Locale.ROOT)]?.thumb.isNullOrBlank() }
         if (missing.isEmpty()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
-            missing.chunked(4).forEach { batch ->
+            missing.chunked(8).forEach { batch ->
                 batch.map { candidate ->
                     async {
                         val picked = runCatching {
-                            val npRaw = runCatching {
-                                YouTube.Search(candidate.name, YouTube.FILTER_ARTISTS).loadNext()
-                                    .filterIsInstance<BrowseItem.ArtistItem>()
-                                    .map { it.artist }
+                            val innerRaw = runCatching {
+                                YouTubeMusicInnertube.searchArtists(candidate.name, limit = 4)
                             }.getOrDefault(emptyList())
-                            val npMatches = filterVerifiedArtistMatches(candidate.name, npRaw)
-                            val verifiedPool = if (npMatches.isNotEmpty()) {
-                                npMatches
-                            } else {
-                                val innerRaw = runCatching {
-                                    YouTubeMusicInnertube.searchArtists(candidate.name, limit = 6)
-                                }.getOrDefault(emptyList())
-                                val innerMatches = filterVerifiedArtistMatches(candidate.name, innerRaw)
+                            val innerMatches = filterVerifiedArtistMatches(candidate.name, innerRaw)
+                            val verifiedPool = if (innerMatches.isNotEmpty()) {
                                 innerMatches
+                            } else {
+                                val npRaw = runCatching {
+                                    YouTube.Search(candidate.name, YouTube.FILTER_ARTISTS).loadNext()
+                                        .filterIsInstance<BrowseItem.ArtistItem>()
+                                        .map { it.artist }
+                                }.getOrDefault(emptyList())
+                                filterVerifiedArtistMatches(candidate.name, npRaw)
                             }
                             verifiedPool.maxByOrNull { YouTubeMusicInnertube.artistMatchScore(candidate.name, it.name) }
                         }.getOrNull()
@@ -855,10 +855,39 @@ fun OnboardingSurveyScreen(
                                 val allGenres = SURVEY_GENRES.map { it.key }
                                 isAnalyzing = true
                                 scope.launch {
-                                    val resolvedArtists = selectedArtists.map { a ->
-                                        avatarMap[a.name.lowercase()]?.let { enriched ->
+                                    val cachedArtists = selectedArtists.map { a ->
+                                        avatarMap[a.name.lowercase(Locale.ROOT)]?.let { enriched ->
                                             if (a.url.isBlank()) enriched else a
                                         } ?: a
+                                    }
+                                    // Resolve any selected artist whose URL/avatar hadn't finished loading yet
+                                    // so selected artists are NEVER silently dropped from Home / Library!
+                                    val resolvedArtists = withContext(Dispatchers.IO) {
+                                        cachedArtists.map { a ->
+                                            async {
+                                                if (a.url.isNotBlank()) {
+                                                    a
+                                                } else {
+                                                    runCatching {
+                                                        kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                                                            val innerRaw = YouTubeMusicInnertube.searchArtists(a.name, limit = 4)
+                                                            val matches = filterVerifiedArtistMatches(a.name, innerRaw)
+                                                            val best = matches.maxByOrNull { YouTubeMusicInnertube.artistMatchScore(a.name, it.name) }
+                                                                ?: innerRaw.maxByOrNull { YouTubeMusicInnertube.artistMatchScore(a.name, it.name) }
+                                                            best?.takeIf { it.url.isNotBlank() }?.let { matched ->
+                                                                ArtistRef(
+                                                                    url = matched.url,
+                                                                    name = a.name,
+                                                                    thumb = matched.thumb ?: a.thumb,
+                                                                ).also { enriched ->
+                                                                    resolvedArtistCache[a.name.lowercase(Locale.ROOT)] = enriched
+                                                                }
+                                                            }
+                                                        }
+                                                    }.getOrNull() ?: a
+                                                }
+                                            }
+                                        }.awaitAll()
                                     }
                                     onAnalyzeStart(
                                         selectedLanguages.toList(),
@@ -866,11 +895,11 @@ fun OnboardingSurveyScreen(
                                         allGenres,
                                     )
                                     analyzingStatusIdx = 0
-                                    delay(360)
+                                    delay(180)
                                     analyzingStatusIdx = 1
-                                    delay(360)
+                                    delay(180)
                                     analyzingStatusIdx = 2
-                                    delay(260)
+                                    delay(140)
                                     onComplete(
                                         selectedLanguages.toList(),
                                         resolvedArtists,
