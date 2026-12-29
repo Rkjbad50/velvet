@@ -6,6 +6,7 @@ import com.velvet.app.data.Library
 import com.velvet.app.data.LibraryData
 import com.velvet.app.data.LibraryStore
 import com.velvet.app.data.LoadResult
+import com.velvet.app.data.SearchRecentItem
 import com.velvet.app.data.Song
 import com.velvet.app.data.homePlaylists
 import com.velvet.app.data.mergeLibraries
@@ -221,5 +222,44 @@ class LibraryStoreTest {
 
         Downloads.deleteUntrackedDownloadFiles(downloadsDir, recovered.data.value, trustedForFileCleanup = true)
         assertFalse("control: a clean load still removes unknown files", fileB.exists())
+    }
+
+    @Test
+    fun searchRecentsDeduplicateCapPersistAndClearWithLegacySearches() {
+        val library = Library(tmp.root)
+        library.addSearch("lofi beats")
+        assertEquals(listOf("lofi beats"), library.data.value.searches)
+        assertEquals(listOf("query:lofi beats"), library.data.value.searchRecents.map { it.key })
+
+        val s1 = SearchRecentItem(key = "song:1", kind = "SONG", title = "Song 1", subtitle = "Artist 1", song = song)
+        library.addSearchRecent(s1)
+        assertEquals("song:1", library.data.value.searchRecents.first().key)
+
+        // Add 22 more unique items to confirm cap at 20
+        for (i in 2..23) {
+            library.addSearchRecent(SearchRecentItem(key = "song:$i", kind = "SONG", title = "Song $i"))
+        }
+        assertEquals(20, library.data.value.searchRecents.size)
+        assertEquals("song:23", library.data.value.searchRecents.first().key)
+
+        // Re-adding an existing key moves it to front without duplicating
+        library.addSearchRecent(SearchRecentItem(key = "song:10", kind = "SONG", title = "Song 10"))
+        assertEquals(20, library.data.value.searchRecents.size)
+        assertEquals("song:10", library.data.value.searchRecents.first().key)
+
+        // Remove query syncs legacy searches
+        library.addSearch("bhajan")
+        library.removeSearchRecent("query:bhajan")
+        assertFalse(library.data.value.searches.contains("bhajan"))
+        assertFalse(library.data.value.searchRecents.any { it.key == "query:bhajan" })
+
+        library.flushBlocking()
+        val reloaded = (LibraryStore(tmp.root).load() as LoadResult.Loaded).data
+        assertEquals("song:10", reloaded.searchRecents.first().key)
+        assertEquals(19, reloaded.searchRecents.size)
+
+        library.clearSearches()
+        assertTrue(library.data.value.searches.isEmpty())
+        assertTrue(library.data.value.searchRecents.isEmpty())
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,9 +48,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -85,8 +89,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -532,16 +538,68 @@ fun SearchScreen(vm: SearchViewModel) {
         vm.submit(picked)
     }
 
+    fun recordSongRecent(song: Song) {
+        VelvetApp.library.addSearchRecent(
+            com.velvet.app.data.SearchRecentItem(
+                key = "song:${song.id}",
+                kind = "SONG",
+                title = song.title,
+                subtitle = song.artist,
+                thumb = song.thumb,
+                song = song,
+            ),
+        )
+    }
+
     fun openCard(card: BrowseCard) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         keyboardController?.hide()
         focus.clearFocus()
         isSearchFocused = false
         when (val t = card.target) {
-            is BrowseTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
-            is BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
-            is BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
-            is BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is BrowseTarget.SongTarget -> {
+                recordSongRecent(t.song)
+                PlayerConnection.playSimilarSongs(t.song)
+            }
+            is BrowseTarget.ArtistTarget -> {
+                VelvetApp.library.addSearchRecent(
+                    com.velvet.app.data.SearchRecentItem(
+                        key = "artist:${t.artist.url.ifBlank { t.artist.name.lowercase() }}",
+                        kind = "ARTIST",
+                        title = t.artist.name,
+                        subtitle = "Artist",
+                        thumb = t.artist.thumb ?: card.thumb,
+                        artist = t.artist,
+                    ),
+                )
+                nav.open(Route.Artist(t.artist))
+            }
+            is BrowseTarget.AlbumTarget -> {
+                VelvetApp.library.addSearchRecent(
+                    com.velvet.app.data.SearchRecentItem(
+                        key = "album:${t.album.url}",
+                        kind = "ALBUM",
+                        title = t.album.title,
+                        subtitle = t.album.subtitle.ifBlank { "Album" },
+                        thumb = t.album.thumb ?: card.thumb,
+                        album = t.album,
+                    ),
+                )
+                nav.open(Route.Album(t.album))
+            }
+            is BrowseTarget.PlaylistTarget -> {
+                VelvetApp.library.addSearchRecent(
+                    com.velvet.app.data.SearchRecentItem(
+                        key = "playlist:${t.playlist.url}",
+                        kind = "PLAYLIST",
+                        title = t.playlist.title,
+                        subtitle = t.playlist.subtitle.ifBlank { "Playlist" },
+                        thumb = t.playlist.thumb ?: card.thumb,
+                        album = t.playlist,
+                    ),
+                )
+                nav.open(Route.Album(t.playlist))
+            }
         }
     }
 
@@ -741,12 +799,49 @@ fun SearchScreen(vm: SearchViewModel) {
                     onFillTerm = { vm.fillQuery(it) },
                     onHitClick = ::openCard,
                 )
-                SearchBodyMode.FOCUSED_RECENTS -> FocusedRecentsView(
-                    recentSearches = data.searches,
-                    onRecentClick = { submitPickedQuery(it) },
-                    onRemoveRecent = library::removeSearch,
-                    onClearRecent = library::clearSearches,
-                )
+                SearchBodyMode.FOCUSED_RECENTS -> {
+                    val mergedRecents = remember(data.searchRecents, data.searches) {
+                        if (data.searchRecents.isNotEmpty()) {
+                            data.searchRecents
+                        } else {
+                            data.searches.map { q ->
+                                com.velvet.app.data.SearchRecentItem(
+                                    key = "query:${q.trim().lowercase()}",
+                                    kind = "QUERY",
+                                    title = q,
+                                    query = q,
+                                )
+                            }
+                        }
+                    }
+                    val openMenu = LocalSongMenu.current
+                    FocusedRecentsView(
+                        recents = mergedRecents,
+                        onRecentClick = { item ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            keyboardController?.hide()
+                            focus.clearFocus()
+                            isSearchFocused = false
+                            when (item.kind) {
+                                "SONG" -> item.song?.let { s ->
+                                    recordSongRecent(s)
+                                    PlayerConnection.playSimilarSongs(s)
+                                }
+                                "ARTIST" -> item.artist?.let { nav.open(Route.Artist(it)) }
+                                "ALBUM", "PLAYLIST" -> item.album?.let { nav.open(Route.Album(it)) }
+                                else -> submitPickedQuery(item.query ?: item.title)
+                            }
+                        },
+                        onAddToQueue = { song ->
+                            PlayerConnection.enqueue(song)
+                        },
+                        onAddToPlaylist = { song ->
+                            openMenu(SongMenuRequest(song, startAtPlaylistPicker = true))
+                        },
+                        onRemoveRecent = library::removeSearchRecent,
+                        onClearRecent = library::clearSearches,
+                    )
+                }
                 SearchBodyMode.IDLE_HOME -> SearchHome(
                     gridState = homeGridState,
                     langState = langState,
@@ -1015,7 +1110,19 @@ private fun SearchResultsView(
                     }
                     val firstFour = r.tracks.take(4)
                     itemsIndexed(firstFour, key = { idx, s -> "top_song_${s.id}_$idx" }) { _, song ->
-                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = {
+                    VelvetApp.library.addSearchRecent(
+                        com.velvet.app.data.SearchRecentItem(
+                            key = "song:${song.id}",
+                            kind = "SONG",
+                            title = song.title,
+                            subtitle = song.artist,
+                            thumb = song.thumb,
+                            song = song,
+                        ),
+                    )
+                    PlayerConnection.playSimilarSongs(song)
+                })
                     }
                 }
 
@@ -1066,7 +1173,19 @@ private fun SearchResultsView(
                         )
                     }
                     itemsIndexed(r.videos.take(10), key = { idx, s -> "vid_${s.id}_$idx" }) { _, song ->
-                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = {
+                    VelvetApp.library.addSearchRecent(
+                        com.velvet.app.data.SearchRecentItem(
+                            key = "song:${song.id}",
+                            kind = "SONG",
+                            title = song.title,
+                            subtitle = song.artist,
+                            thumb = song.thumb,
+                            song = song,
+                        ),
+                    )
+                    PlayerConnection.playSimilarSongs(song)
+                })
                     }
                 }
 
@@ -1080,7 +1199,19 @@ private fun SearchResultsView(
                         )
                     }
                     itemsIndexed(r.tracks.drop(4).take(12), key = { idx, s -> "more_song_${s.id}_$idx" }) { _, song ->
-                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = {
+                    VelvetApp.library.addSearchRecent(
+                        com.velvet.app.data.SearchRecentItem(
+                            key = "song:${song.id}",
+                            kind = "SONG",
+                            title = song.title,
+                            subtitle = song.artist,
+                            thumb = song.thumb,
+                            song = song,
+                        ),
+                    )
+                    PlayerConnection.playSimilarSongs(song)
+                })
                     }
                 }
 
@@ -1334,7 +1465,19 @@ private fun SearchShowAllView(
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     itemsIndexed(list, key = { idx, s -> "all_${section.name}_${s.id}_$idx" }) { _, song ->
-                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = {
+                    VelvetApp.library.addSearchRecent(
+                        com.velvet.app.data.SearchRecentItem(
+                            key = "song:${song.id}",
+                            kind = "SONG",
+                            title = song.title,
+                            subtitle = song.artist,
+                            thumb = song.thumb,
+                            song = song,
+                        ),
+                    )
+                    PlayerConnection.playSimilarSongs(song)
+                })
                     }
                     if (loadingMore) {
                         item(key = "show_all_loading") { LoadingBox() }
@@ -1378,59 +1521,255 @@ private fun SearchShowAllView(
 
 @Composable
 private fun FocusedRecentsView(
-    recentSearches: List<String>,
-    onRecentClick: (String) -> Unit,
+    recents: List<com.velvet.app.data.SearchRecentItem>,
+    onRecentClick: (com.velvet.app.data.SearchRecentItem) -> Unit,
+    onAddToQueue: (Song) -> Unit,
+    onAddToPlaylist: (Song) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
 ) {
+    val library = VelvetApp.library
+    val likedIds by library.likedIds.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().clipToBounds(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (recentSearches.isNotEmpty()) {
+        if (recents.isNotEmpty()) {
             item(key = "rec_hdr") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Recent searches", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = velvetColors.text)
-                    TextButton(onClick = onClearRecent) { Text("Clear") }
-                }
+                Text(
+                    "Recents",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = velvetColors.text,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                )
             }
-            item(key = "rec_list") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(velvetColors.surface)
-                        .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(16.dp)),
-                ) {
-                    recentSearches.forEachIndexed { idx, q ->
-                        if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = velvetColors.rule)
-                        Row(
+            items(recents, key = { "rec-${it.key}" }) { item ->
+                val song = item.song
+                val rowContent: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(velvetColors.background)
+                            .clickable { onRecentClick(item) }
+                            .padding(start = 4.dp, end = 0.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        when (item.kind) {
+                            "ARTIST" -> Artwork(
+                                url = item.thumb,
+                                size = 50.dp,
+                                corner = 25.dp,
+                                placeholder = Icons.Default.Person,
+                            )
+                            "QUERY" -> Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(velvetColors.surface),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(AppIcons.History, contentDescription = null, tint = velvetColors.muted, modifier = Modifier.size(20.dp))
+                            }
+                            else -> Artwork(
+                                url = item.thumb,
+                                size = 50.dp,
+                                corner = 10.dp,
+                                placeholder = if (item.kind == "SONG") AppIcons.MusicNote else AppIcons.Album,
+                            )
+                        }
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { onRecentClick(q) }
-                                .padding(start = 16.dp, end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .weight(1f)
+                                .padding(horizontal = 12.dp),
                         ) {
-                            Icon(AppIcons.History, null, tint = velvetColors.muted, modifier = Modifier.size(18.dp))
                             Text(
-                                text = q,
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = item.title,
+                                style = MaterialTheme.typography.titleMedium,
                                 color = velvetColors.text,
-                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            IconButton(onClick = { onRemoveRecent(q) }) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove $q", tint = velvetColors.muted, modifier = Modifier.size(18.dp))
+                            val sub = when (item.kind) {
+                                "SONG" -> if (item.subtitle.isNotBlank()) "Song • ${item.subtitle}" else "Song"
+                                "ARTIST" -> "Artist"
+                                "ALBUM" -> if (item.subtitle.isNotBlank()) "Album • ${item.subtitle}" else "Album"
+                                "PLAYLIST" -> if (item.subtitle.isNotBlank()) "Playlist • ${item.subtitle}" else "Playlist"
+                                else -> "Search"
+                            }
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = velvetColors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (song != null) {
+                            val isLiked = song.id in likedIds
+                            IconButton(
+                                onClick = {
+                                    runCatching { haptic.tapFeedback() }
+                                    library.toggleLike(song)
+                                },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (isLiked) "Unlike" else "Like",
+                                    tint = if (isLiked) velvetColors.accentText else velvetColors.muted,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
+                        IconButton(
+                            onClick = {
+                                runCatching { haptic.tapFeedback() }
+                                onRemoveRecent(item.key)
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Remove ${item.title}",
+                                tint = velvetColors.muted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
+                }
+
+                if (song != null) {
+                    val offsetX = remember(item.key) { androidx.compose.animation.core.Animatable(0f) }
+                    val thresholdPx = with(LocalDensity.current) { 78.dp.toPx() }
+                    val maxSwipePx = with(LocalDensity.current) { 108.dp.toPx() }
+                    var triggered by remember(item.key) { mutableStateOf(false) }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp)),
+                    ) {
+                        val dx = offsetX.value
+                        if (dx != 0f) {
+                            val isRight = dx > 0f
+                            val reached = kotlin.math.abs(dx) >= thresholdPx
+                            val bgColor = if (isRight) {
+                                velvetColors.accent.copy(alpha = if (reached) 0.30f else 0.16f)
+                            } else {
+                                velvetColors.surface
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(bgColor)
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (isRight) Arrangement.Start else Arrangement.End,
+                            ) {
+                                if (isRight) {
+                                    Icon(
+                                        AppIcons.PlaylistAdd,
+                                        contentDescription = "Add to playlist",
+                                        tint = velvetColors.accentText,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Playlist",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = velvetColors.accentText,
+                                    )
+                                } else {
+                                    Text(
+                                        "Queue",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = velvetColors.accentText,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        AppIcons.QueueMusic,
+                                        contentDescription = "Add to queue",
+                                        tint = velvetColors.accentText,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .offset { androidx.compose.ui.unit.IntOffset(dx.toInt(), 0) }
+                                .pointerInput(item.key) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { triggered = false },
+                                        onDragEnd = {
+                                            val cur = offsetX.value
+                                            if (cur <= -thresholdPx && !triggered) {
+                                                triggered = true
+                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                                onAddToQueue(song)
+                                            } else if (cur >= thresholdPx && !triggered) {
+                                                triggered = true
+                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                                onAddToPlaylist(song)
+                                            }
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    0f,
+                                                    animationSpec = androidx.compose.animation.core.spring(
+                                                        dampingRatio = 0.78f,
+                                                        stiffness = 460f,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch {
+                                                offsetX.animateTo(0f)
+                                            }
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val next = (offsetX.value + dragAmount).coerceIn(-maxSwipePx, maxSwipePx)
+                                            if (!triggered && kotlin.math.abs(next) >= thresholdPx && kotlin.math.abs(offsetX.value) < thresholdPx) {
+                                                runCatching { haptic.tapFeedback() }
+                                            }
+                                            scope.launch { offsetX.snapTo(next) }
+                                        },
+                                    )
+                                },
+                        ) {
+                            rowContent()
+                        }
+                    }
+                } else {
+                    rowContent()
+                }
+            }
+            item(key = "rec_clear_btn") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Clear recent searches",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = velvetColors.text,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(50))
+                            .clickable(onClick = onClearRecent)
+                            .padding(horizontal = 22.dp, vertical = 10.dp),
+                    )
                 }
             }
         } else {

@@ -574,6 +574,7 @@ class SongMenuRequest(
     val queueItemId: String? = null,
     val onMoveUp: (() -> Unit)? = null,
     val onMoveDown: (() -> Unit)? = null,
+    val startAtPlaylistPicker: Boolean = false,
 )
 
 val LocalSongMenu = staticCompositionLocalOf<(SongMenuRequest) -> Unit> { {} }
@@ -748,7 +749,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
     val progress by downloads.progress.collectAsStateWithLifecycle()
     val nav = LocalNav.current
     val context = LocalContext.current
-    var pickingPlaylist by remember { mutableStateOf(false) }
+    var pickingPlaylist by remember(request) { mutableStateOf(request.startAtPlaylistPicker) }
     var confirm by remember { mutableStateOf<ConfirmRequest?>(null) }
     ConfirmDialog(confirm) { confirm = null }
 

@@ -41,6 +41,20 @@ data class EqSettings(
     val crossfadeStyle: String = "SMOOTH",
 )
 
+@Serializable
+data class SearchRecentItem(
+    val key: String,
+    val kind: String, // "QUERY", "SONG", "ARTIST", "ALBUM", "PLAYLIST"
+    val title: String,
+    val subtitle: String = "",
+    val thumb: String? = null,
+    val song: Song? = null,
+    val artist: ArtistRef? = null,
+    val album: AlbumRef? = null,
+    val query: String? = null,
+    val searchedAt: Long = 0L,
+)
+
 /**
  * Everything saved on the device. Every field has a default, so older files load into newer
  * versions; bump [version] and migrate in [LibraryStore.load] when a field changes meaning.
@@ -58,6 +72,7 @@ data class LibraryData(
     val recent: List<Song> = emptyList(),
     val contextRecents: List<RecentItem> = emptyList(),
     val searches: List<String> = emptyList(),
+    val searchRecents: List<SearchRecentItem> = emptyList(),
     val autoplay: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val dataSaver: Boolean = false,
@@ -676,13 +691,46 @@ class Library(dir: File) {
 
     fun addSearch(query: String) = update { d ->
         val q = query.trim()
-        d.copy(searches = (listOf(q) + d.searches.filterNot { it.equals(q, ignoreCase = true) }).take(MAX_SEARCHES))
+        if (q.isBlank()) return@update d
+        val item = SearchRecentItem(
+            key = "query:${q.lowercase()}",
+            kind = "QUERY",
+            title = q,
+            query = q,
+            searchedAt = now(),
+        )
+        d.copy(
+            searches = (listOf(q) + d.searches.filterNot { it.equals(q, ignoreCase = true) }).take(MAX_SEARCHES),
+            searchRecents = (listOf(item) + d.searchRecents.filterNot { it.key == item.key }).take(MAX_SEARCH_RECENTS),
+        )
     }
 
-    fun removeSearch(query: String) = update { d -> d.copy(searches = d.searches - query) }
+    fun addSearchRecent(item: SearchRecentItem) = update { d ->
+        if (item.key.isBlank() || item.title.isBlank()) return@update d
+        val stamped = item.copy(searchedAt = now())
+        d.copy(
+            searchRecents = (listOf(stamped) + d.searchRecents.filterNot { it.key == stamped.key }).take(MAX_SEARCH_RECENTS),
+        )
+    }
+
+    fun removeSearchRecent(key: String) = update { d ->
+        val queryTitle = d.searchRecents.firstOrNull { it.key == key && it.kind == "QUERY" }?.query
+        d.copy(
+            searchRecents = d.searchRecents.filterNot { it.key == key },
+            searches = if (queryTitle != null) d.searches.filterNot { it.equals(queryTitle, ignoreCase = true) } else d.searches,
+        )
+    }
+
+    fun removeSearch(query: String) = update { d ->
+        val qKey = "query:${query.trim().lowercase()}"
+        d.copy(
+            searches = d.searches - query,
+            searchRecents = d.searchRecents.filterNot { it.key == qKey },
+        )
+    }
 
     fun clearSearches() {
-        update { it.copy(searches = emptyList()) }
+        update { it.copy(searches = emptyList(), searchRecents = emptyList()) }
         onRecommendationAction?.invoke(LibraryActionHook.SearchesCleared)
     }
 
@@ -916,6 +964,7 @@ class Library(dir: File) {
     companion object {
         private const val MAX_RECENT = 100
         private const val MAX_SEARCHES = 15
+        private const val MAX_SEARCH_RECENTS = 20
         private const val SAVE_COALESCE_MS = 450L
         private const val SAVE_COALESCE_NON_CRITICAL_MS = 5_000L
         private const val SAVE_ATTEMPTS = 3
