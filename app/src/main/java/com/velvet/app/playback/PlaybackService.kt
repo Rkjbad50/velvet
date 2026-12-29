@@ -380,6 +380,7 @@ class PlaybackService : MediaSessionService() {
         // Evict stale cached bytes whenever the upstream rendition changes (prevents byte-mismatch source errors)
         val rendition = stream.rendition.ifBlank { "${stream.clientId}_${stream.quality}" }
             .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+        DiagnosticsLogger.i("CacheKey", "id=$id pos=${spec.position} cacheKey=${spec.key} rendition=$rendition")
         val prevRendition = cachedRenditionById.put(id, rendition)
         if (prevRendition != null && prevRendition != rendition) {
             android.util.Log.i("PlaybackService", "Rendition changed for $id ($prevRendition -> $rendition); evicting cache")
