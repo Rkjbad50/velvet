@@ -2,9 +2,12 @@ package com.velvet.app.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -1707,18 +1710,29 @@ private fun SpeedDialSection(songs: List<Song>, homeVisitRequestId: String) {
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val reduceAnimations = LocalReduceAnimations.current
                         repeat(pages.size) { index ->
                             val selected = pagerState.currentPage == index
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (selected) 18.dp else 6.dp,
+                                animationSpec = if (reduceAnimations) tween(0) else spring(
+                                    dampingRatio = 0.72f,
+                                    stiffness = 420f,
+                                ),
+                                label = "speedDialDotWidth",
+                            )
+                            val dotColor by animateColorAsState(
+                                targetValue = if (selected) velvetColors.accent else velvetColors.muted.copy(alpha = 0.35f),
+                                animationSpec = tween(if (reduceAnimations) 0 else 180),
+                                label = "speedDialDotColor",
+                            )
                             Box(
                                 Modifier
                                     .padding(horizontal = 3.dp)
                                     .height(6.dp)
-                                    .width(if (selected) 18.dp else 6.dp)
+                                    .width(dotWidth)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (selected) velvetColors.accent
-                                        else velvetColors.muted.copy(alpha = 0.35f),
-                                    ),
+                                    .background(dotColor),
                             )
                         }
                     }
