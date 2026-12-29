@@ -1534,6 +1534,27 @@ private fun LiveSyncedLyricLine(
     ) {
         if (result != null && result.synced) {
             SyncedLyricLineBody(result = result, textColor = textColor)
+        } else if (result != null && result.plain.isNotBlank()) {
+            val previewLine = remember(result.plain) {
+                result.plain.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
+            }
+            if (previewLine.isNotBlank()) {
+                Text(
+                    text = previewLine,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        color = textColor.copy(alpha = 0.55f),
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 15.5.sp,
+                        lineHeight = 20.sp,
+                        letterSpacing = 0.25.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

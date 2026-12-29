@@ -43,7 +43,10 @@ object Lyrics {
         misses[song.id]?.let { if (System.currentTimeMillis() - it < MISS_TTL_MS) return null }
 
         val title = cleanTitle(song.title, song.artist)
+        val primaryArtist = song.artist.split(Regex("""\s*(?:,|&|/|\bfeat\.?|\bft\.?|\bx\b)\s*""", RegexOption.IGNORE_CASE))
+            .firstOrNull()?.trim()?.takeIf { it.isNotBlank() && !it.equals(song.artist.trim(), ignoreCase = true) }
         val best = pickBest(search(client, title, song.artist), title, song.durationSec)
+            ?: primaryArtist?.let { pickBest(search(client, title, it), title, song.durationSec) }
             ?: pickBest(search(client, title, null), title, song.durationSec)
 
         if (best == null) {
