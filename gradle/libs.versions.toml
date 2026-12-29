@@ -6,7 +6,7 @@ media3 = "1.12.0-rc02"
 kotlin = "2.5.0"
 compose-bom = "2026.12.00"
 compileSdk = "37"
-minSdk = "31"
+minSdk = "28"
 targetSdk = "36"
 
 [libraries]

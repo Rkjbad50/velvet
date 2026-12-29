@@ -1,7 +1,7 @@
 # VELVET
 
 [![Version](https://img.shields.io/badge/version-v2.0.0-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
-[![Platform](https://img.shields.io/badge/platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
+[![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 An ad-free Android music streaming and offline playback client built with Kotlin, Jetpack Compose and Media3.
@@ -48,13 +48,13 @@ VELVET v2.0.0 is a complete playback and discovery upgrade built on two pillars:
 - **Media:** AndroidX Media3 (`1.12.0-rc02`) — ExoPlayer & MediaSession
 - **Networking & Extraction:** NewPipeExtractor (`v0.27.2`), OkHttp (`5.5.1`), Coil (`3.7.0`), nanojson
 - **Persistence:** kotlinx.serialization (`1.13.0`), Coroutines (`1.11.0`)
-- **SDK:** `minSdk 31` / `compileSdk 37` / `targetSdk 36`
+- **SDK:** `minSdk 28` / `compileSdk 37` / `targetSdk 36`
 
 ---
 
 ## Install
 
-Download the latest signed APK from [GitHub Releases](https://github.com/Rkjbad50/velvet/releases/latest) on an Android 12+ device.
+Download the latest signed APK from [GitHub Releases](https://github.com/Rkjbad50/velvet/releases/latest) on an Android 9+ device.
 
 ---
 

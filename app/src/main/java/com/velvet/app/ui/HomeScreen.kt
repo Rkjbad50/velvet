@@ -1937,6 +1937,7 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
     val nav = LocalNav.current
     val isCurrent = PlayerConnection.current?.id == song.id
     val isPlaying = isCurrent && PlayerConnection.isPlaying
+    val isStreaming = isPlaying && !PlayerConnection.isBuffering
     val openMenu = LocalSongMenu.current
     val artColor = rememberArtColor(song.thumb, fallback = velvetColors.accent)
 
@@ -1944,8 +1945,8 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val reduceAnimations = LocalReduceAnimations.current
     val breathingFraction = remember { Animatable(0.35f) }
-    LaunchedEffect(isPlaying, lifecycleOwner, reduceAnimations) {
-        if (!isPlaying || reduceAnimations) return@LaunchedEffect
+    LaunchedEffect(isStreaming, lifecycleOwner, reduceAnimations) {
+        if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 breathingFraction.animateTo(
@@ -2022,7 +2023,7 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                 SpinningCdArtwork(
                     url = song.thumb,
                     size = 64.dp,
-                    isPlaying = isPlaying,
+                    isPlaying = isStreaming,
                 )
             }
 
