@@ -10,7 +10,7 @@ Package root: `com.velvet.app` (`app/src/main/java/com/velvet/app/`). Main sourc
 
 | Component | Version / Choice |
 |---|---|
-| minSdk / targetSdk / compileSdk | 31 / 36 / 37 |
+| minSdk / targetSdk / compileSdk | 28 / 36 / 37 |
 | Build | Gradle 9.9.4, AGP 9.5.3, JDK 17 |
 | Language & Runtime | Kotlin 2.5.0, Coroutines 1.11.0, Flow |
 | UI | Jetpack Compose BOM 2026.12.00, Material 3 Expressive |
@@ -60,7 +60,7 @@ docs/                    CODEBASE.md, RELEASING.md, archive/ (historical progres
 - **`YouTubeMusicInnertube.kt`, `YouTubeMusicSearchResults.kt`, `YouTube.kt`**: Native WEB_REMIX search/browse/next/search-bundle parsers (strict + loose), InnerTube client request helpers, channel/playlist parsing.
 - **`YtRadioPager.kt`**: Radio continuation paging (`/next`) and server-state preservation.
 - **`Library.kt`, `Backup.kt`, `PlaylistImport.kt`, `PlaylistSorter.kt`, `PlaylistNameValidator.kt`, `ContextRecentsManager.kt`, `ListenEvent.kt`**: Library storage, lossless backup/restore, playlist import/validation/sorting, recently played contexts.
-- **`Downloads.kt`, `YtDownloader.kt`, `Lyrics.kt`**: Offline downloads, downloader, LRCLIB lyric fetching.
+- **`Downloads.kt`, `YtDownloader.kt`, `Lyrics.kt`, `LyricsTranslator.kt`**: Offline downloads, downloader, LRCLIB lyric fetching (with primary-artist fallback), and auto-locale batched live lyrics translation.
 - **`Models.kt`, `AppDisplayLocale.kt`, `LanguageLocaleConfig.kt`**: Domain models (`Song`, `Playlist`, pure-music heuristics) and system display locale separation from content language.
 - **`charts/`**: `ChartRepository`, `ChartParser`, `ChartCountries`, `ChartModels`, `ChartPlayback` for regional trending charts.
 - **`ReleaseCheck.kt`, `SemVer.kt`, `AppUpdater.kt`, `UpdateCheckJobService.kt`**: Update check, SHA-256 verification, signing-certificate matching, background update job.

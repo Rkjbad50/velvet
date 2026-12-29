@@ -82,7 +82,7 @@ object Lyrics {
         val request = Request.Builder().url(url).header("User-Agent", "VELVET (personal music player)").build()
         return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("LRCLIB HTTP ${response.code}")
-            json.decodeFromString<List<Track>>(response.body?.string() ?: return emptyList())
+            json.decodeFromString<List<Track>>(response.body.string())
         }
     }
 

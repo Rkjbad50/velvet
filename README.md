@@ -1,6 +1,6 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v2.0.0-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.1-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 

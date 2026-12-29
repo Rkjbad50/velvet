@@ -497,6 +497,9 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
             runCatching {
                 com.velvet.app.data.YouTubeMusicInnertube.clearSessionCaches()
             }
+            runCatching {
+                com.velvet.app.data.LyricsTranslator.clearCache()
+            }
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "PERF-DEBUG",
                 "onTrimMemory level=$level flushed state & cleared Coil + InnerTube/VelvetBrowse caches",

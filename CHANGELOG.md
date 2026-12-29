@@ -4,6 +4,25 @@ All notable changes to **VELVET** are documented in this file.
 
 ---
 
+## [v2.0.1] - 2026-12-29
+
+### Added
+- **Live Lyrics Translation**: Zero-dependency `LyricsTranslator` with automatic device display language detection (no manual setup), batched requests, LRU caching, and a sleek `Translate` pill inside Fullscreen Lyrics (`NowPlaying.kt`) for both synced and plain lyrics.
+- **Legacy Android 9+ Support**: Lowered `minSdk` from `31` (Android 12) to `28` (Android 9 Pie) with all API 29–33 features safely guarded (`lintVitalAnalyzeRelease` verified, zero compromise on Android 12+).
+- **Developer Options**: Listed **JioSaavn Stream API (`v4 (web6dot0)`)** inside *Dependencies, APIs & Updates*.
+
+### Changed
+- **Now Playing Play/Pause**: Slightly smaller (`0.185f`) with snappier spring response, lighter press shadow, and crisp tap haptic feedback.
+- **Speed Dial Polish**: Downscaled 18 Speed Dial tiles (`thumbSized(song.thumb, 360)`) to cut bitmap RAM usage and added damped-spring morphing page indicator dots (`LocalReduceAnimations` respected).
+
+### Fixed
+- **CD Rotation During Buffering**: Paused `SpinningCdArtwork` and breathing halo while `PlayerConnection.isBuffering` is true so rotation only runs during active streaming.
+- **Lyrics Lookup & Plain Preview**: Added primary-artist fallback for multi-artist LRCLIB queries (e.g., Bollywood duets) and soft italic preview line for unsynced/plain lyrics on Now Playing.
+- **Crossfade Volume & Seek Safety**: Added `exo.volume = 1f` safety restore on track transitions and cancelled active crossfades on seek discontinuities to prevent attenuated volume leaking across tracks.
+- **Live Upcoming Artwork & Memory Hygiene**: Removed duplicate/blocking guards in `QueueExoAdapter.kt`, stabilized `LiveSyncedLyricLine` composition (`SyncedLyricLineBody`), cleared `LyricsTranslator` cache in `VelvetApp.onTrimMemory`, and cleaned compiler warnings across `AppUpdater`, `ReleaseCheck`, `PlaylistImport`, `DeveloperScreen`, `YouTubeMusicInnertube`, `SearchScreen`, and `Lyrics`.
+
+---
+
 ## [v2.0.0] - 2026-12-28
 
 ### Added
