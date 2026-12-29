@@ -266,7 +266,6 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
                 sourceLabel = "YouTube Music",
-                onRefresh = { vm.load(title, params, force = true) },
             )
         }
 

@@ -141,7 +141,7 @@ internal fun CategoryTopBar(
 
 /**
  * Single source-of-truth slim Hero Card shared across Browse genres, Moods & moments, and Genres.
- * Sizes dynamically around its content with no hardcoded height and no Play/Shuffle buttons.
+ * Sizes dynamically around its content with no hardcoded height and no action buttons.
  */
 @Composable
 internal fun CategoryHeroCard(
@@ -150,7 +150,6 @@ internal fun CategoryHeroCard(
     primaryColor: Color,
     secondaryColor: Color,
     sourceLabel: String = "YouTube Music",
-    onRefresh: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(20.dp)
     Box(
@@ -166,39 +165,18 @@ internal fun CategoryHeroCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.24f))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = sourceLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.22f))
-                        .clickable(onClick = onRefresh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                Text(
+                    text = sourceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
             Text(
                 text = title,

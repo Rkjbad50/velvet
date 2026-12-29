@@ -394,7 +394,6 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
                 sourceLabel = "YouTube Music",
-                onRefresh = { vm.load(name, force = true) },
             )
         }
 
