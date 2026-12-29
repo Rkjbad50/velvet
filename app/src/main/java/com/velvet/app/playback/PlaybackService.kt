@@ -21,6 +21,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -87,7 +88,8 @@ class PlaybackService : MediaSessionService() {
     private var crossfadeDeck: ExoPlayer? = null
     private var crossfadeDeckMediaId: String? = null
     private var crossfadeDeckUhq: UhqUpscalerProcessor? = null
-    private val cachedRenditionById = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val renditionPin = RenditionPin()
+    private val renditionStore by lazy { getSharedPreferences("stream_renditions", Context.MODE_PRIVATE) }
     private var crossfadeArmedForMediaId: String? = null
     @Volatile private var crossfadeActive: Boolean = false
     @Volatile private var crossfadeHandingOff: Boolean = false
@@ -134,22 +136,18 @@ class PlaybackService : MediaSessionService() {
         )
 
         // Local-first caching pipeline:
-        // 1) Outer ResolvingDataSource checks ONLY local downloads (0ms, no network) & assigns stable cache key "v3:$id".
+        // 1) Outer wrapper checks local downloads (0ms, no network), resolves the rendition BEFORE
+        //    CacheDataSource opens, rejects mid-stream switches, and sets "v4:$id:$rendition".
         // 2) CacheDataSource serves contiguous cached bytes from SimpleCache BEFORE any network call.
-        // 3) Inner ResolvingDataSource resolves the real googlevideo stream URL ONLY on cache miss.
+        // 3) Inner ResolvingDataSource resolves the real stream URL ONLY on cache miss and verifies
+        //    the rendition still matches the cache key.
         val upstreamResolving = ResolvingDataSource.Factory(OkHttpDataSource.Factory(VelvetApp.http)) { spec ->
             resolveUpstream(spec)
         }
         val cached = CacheDataSource.Factory()
             .setCache(cache(this))
             .setUpstreamDataSourceFactory(upstreamResolving)
-            .setCacheKeyFactory { spec ->
-                spec.key ?: if (spec.uri.scheme == SONG_SCHEME) {
-                    spec.uri.lastPathSegment?.let { "$CACHE_KEY_VERSION:$it" } ?: spec.uri.toString()
-                } else {
-                    spec.uri.toString()
-                }
-            }
+            .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         mediaCacheDataSourceFactory = cached
         val fileDataSourceFactory = androidx.media3.datasource.FileDataSource.Factory()
@@ -184,7 +182,15 @@ class PlaybackService : MediaSessionService() {
                     return netSource.open(
                         if (dataSpec.uri.scheme == SONG_SCHEME) {
                             val id = dataSpec.uri.lastPathSegment?.takeIf(::isValidVideoId)
-                            if (id != null) dataSpec.buildUpon().setKey("$CACHE_KEY_VERSION:$id").build() else dataSpec
+                            if (id != null) {
+                                val rendition = cacheRenditionFor(id)
+                                if (!renditionPin.admit(id, rendition, dataSpec.position)) {
+                                    throw IOException("Rendition changed mid-stream for $id")
+                                }
+                                dataSpec.buildUpon().setKey(StreamCacheKeys.key(id, rendition)).build()
+                            } else {
+                                dataSpec
+                            }
                         } else {
                             dataSpec
                         },
@@ -222,6 +228,14 @@ class PlaybackService : MediaSessionService() {
             }
         }
         startCrossfadeWatcher()
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val c = cache(this@PlaybackService)
+                c.keys.toList().filter { it.startsWith("v3:") }.forEach { c.removeResource(it) }
+            }.onFailure { err ->
+                DiagnosticsLogger.w("PlaybackService", "Legacy v3 cache cleanup failed: ${err.message}")
+            }
+        }
         scope.launch {
             VelvetApp.library.data.map { it.gaplessPlayback }.distinctUntilChanged().collect { enabled ->
                 gaplessEnabled = enabled
@@ -352,21 +366,48 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun hintFor(id: String) =
+        PlayerConnection.current?.takeIf { it.id == id }
+            ?: PlayerConnection.queueManager.upNext.find { it.song.id == id }?.song
+            ?: PlayerConnection.queueManager.userQueue.find { it.song.id == id }?.song
+            ?: PlayerConnection.queueManager.history.find { it.id == id }
+
+    private fun renditionName(s: StreamResolver.Resolved) =
+        StreamCacheKeys.clean(s.rendition.ifBlank { "${s.clientId}_${s.quality}" })
+
+    /** Loader thread. Chooses the rendition BEFORE CacheDataSource opens. */
+    private fun cacheRenditionFor(id: String): String {
+        val stored = renditionStore.getString(id, null)
+        if (stored != null) {
+            val c = cache(this)
+            val k = StreamCacheKeys.key(id, stored)
+            val len = ContentMetadata.getContentLength(c.getContentMetadata(k))
+            if (len > 0 && c.isCached(k, 0, len)) return stored
+        }
+        val fresh = try {
+            renditionName(StreamResolver.resolve(id, hintFor(id)))
+        } catch (e: IOException) {
+            return stored ?: throw e
+        }
+        renditionStore.edit().putString(id, fresh).apply()
+        return fresh
+    }
+
     /** Runs on ExoPlayer's loader thread ONLY on SimpleCache miss (cached/offline tracks never call this). */
     private fun resolveUpstream(spec: DataSpec): DataSpec {
         if (spec.uri.scheme != SONG_SCHEME) return spec
         val id = spec.uri.lastPathSegment?.takeIf(::isValidVideoId) ?: throw IOException("Invalid song")
 
-        val hint = PlayerConnection.current?.takeIf { it.id == id }
-            ?: PlayerConnection.queueManager.upNext.find { it.song.id == id }?.song
-            ?: PlayerConnection.queueManager.userQueue.find { it.song.id == id }?.song
-            ?: PlayerConnection.queueManager.history.find { it.id == id }
         val stream = try {
-            StreamResolver.resolve(id, hint)
+            StreamResolver.resolve(id, hintFor(id))
         } catch (e: IOException) {
             throw e
         } catch (e: Exception) {
             throw IOException("Couldn't load stream for $id", e)
+        }
+        val expected = StreamCacheKeys.renditionOf(spec.key, id)
+        if (expected != null && expected != renditionName(stream)) {
+            throw IOException("Rendition changed mid-stream for $id")
         }
         // Keep UHQ Upscaler source-aware using the resolved stream bitrate
         Regex("""(\d+)\s*K""", RegexOption.IGNORE_CASE)
@@ -377,21 +418,11 @@ class PlaybackService : MediaSessionService() {
             ?.let { kbps ->
                 uhqUpscaler.sourceBitrateKbps = kbps
             }
-        // Evict stale cached bytes whenever the upstream rendition changes (prevents byte-mismatch source errors)
-        val rendition = stream.rendition.ifBlank { "${stream.clientId}_${stream.quality}" }
-            .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
-        DiagnosticsLogger.i("CacheKey", "id=$id pos=${spec.position} cacheKey=${spec.key} rendition=$rendition")
-        val prevRendition = cachedRenditionById.put(id, rendition)
-        if (prevRendition != null && prevRendition != rendition) {
-            android.util.Log.i("PlaybackService", "Rendition changed for $id ($prevRendition -> $rendition); evicting cache")
-            evictCacheForVideoBlocking(id)
-        }
         // Use POST [0x78, 0] only for NewPipe URLs; ANDROID_VR / VisionOS use plain HTTP GET
         val sep = if ('?' in stream.url) "&" else "?"
         val builder = spec.buildUpon()
             .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())
             .setHttpRequestHeaders(spec.httpRequestHeaders + stream.headers)
-            .setKey("$CACHE_KEY_VERSION:$id:$rendition")
         if (stream.clientId == "NEWPIPE") {
             builder
                 .setHttpMethod(DataSpec.HTTP_METHOD_POST)
@@ -1212,7 +1243,7 @@ class PlaybackService : MediaSessionService() {
         private val POST_BODY = byteArrayOf(0x78, 0)
         private const val HISTORY_KEPT = 50
         private const val MAX_FAILURES_IN_A_ROW = 3
-        private const val CACHE_KEY_VERSION = "v3"
+        private const val CACHE_KEY_VERSION = StreamCacheKeys.VERSION
         private const val MIN_CACHE_BYTES = 256L * 1024 * 1024 // 256 MB floor
         private const val MAX_CACHE_BYTES = 4L * 1024 * 1024 * 1024 // Up to 4 GB song cache
 
@@ -1334,7 +1365,8 @@ class PlaybackService : MediaSessionService() {
                 val position = p.currentPosition.coerceAtLeast(0L)
                 val currentItem = p.getMediaItemAt(index)
                 runCatching {
-                    p.replaceMediaItem(index, currentItem)
+                    p.removeMediaItem(index)
+                    p.addMediaItem(index, currentItem)
                     p.seekTo(index, position)
                     p.prepare()
                     p.playWhenReady = resume
