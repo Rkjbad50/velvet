@@ -65,13 +65,13 @@ Every release published through GitHub Actions computes the SHA-256 hash of `vel
 
 ### Local Release Build
 ```powershell
-$env:JAVA_HOME='C:\Program Files\Java\jdk-17'
-$env:ANDROID_HOME='C:\Users\naray\AppData\Local\Android\Sdk'
-$env:BUILD_NUMBER='341'
-& 'D:\open code\tools\gradle-9.9.4\bin\gradle.bat' :app:testDebugUnitTest --console=plain --max-workers=1 --no-daemon
-& 'D:\open code\tools\gradle-9.9.4\bin\gradle.bat' :app:assembleRelease --console=plain --max-workers=1 --no-daemon
+$env:JAVA_HOME='<path-to-jdk-17>'
+$env:ANDROID_HOME='<path-to-android-sdk>'
+$env:BUILD_NUMBER='345'
+gradle :app:testDebugUnitTest --console=plain --max-workers=1 --no-daemon
+gradle :app:assembleRelease --console=plain --max-workers=1 --no-daemon
 ```
-Optionally set `VELVET_APPLICATION_ID=com.velvet.app.test` for a side-by-side test build. Copy the APK from `app/build/outputs/apk/release/` to `D:\CLAUDE\CLAUDE CODE\VELVET_APK\`.
+Optionally set `VELVET_APPLICATION_ID=com.velvet.app.test` for a side-by-side test build. The built APK is written to `app/build/outputs/apk/release/`.
 
 ---
 

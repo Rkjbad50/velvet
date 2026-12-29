@@ -14,29 +14,29 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-data class YtmRsMood(
+data class MoodTile(
     val title: String,
     val params: String,
     val colorArgb: Long,
 )
 
-data class YtmRsMoodGroup(
+data class MoodGroup(
     val title: String,
-    val moods: List<YtmRsMood>,
+    val moods: List<MoodTile>,
 )
 
-data class YtmRsShelf(
+data class BrowseShelf(
     val title: String,
-    val cards: List<YtmRsCard>,
+    val cards: List<BrowseCard>,
 )
 
-data class YtmRsMoodPage(
+data class BrowseMoodPage(
     val params: String,
     val title: String,
-    val shelves: List<YtmRsShelf>,
+    val shelves: List<BrowseShelf>,
 )
 
-data class YtmRsArtistPage(
+data class BrowseArtistPage(
     val id: String,
     val name: String,
     val banner: String?,
@@ -46,19 +46,19 @@ data class YtmRsArtistPage(
     val mixPlaylistId: String?,
     val topSongs: List<Song>,
     val topPlaylistId: String?,
-    val releaseShelves: List<YtmRsShelf>,
-    val videos: List<YtmRsCard>,
-    val playlists: List<YtmRsCard>,
-    val similar: List<YtmRsCard>,
+    val releaseShelves: List<BrowseShelf>,
+    val videos: List<BrowseCard>,
+    val playlists: List<BrowseCard>,
+    val similar: List<BrowseCard>,
 )
 
-data class YtmRsHomePage(
-    val shelves: List<YtmRsShelf>,
+data class HomePage(
+    val shelves: List<BrowseShelf>,
     val continuation: String? = null,
 )
 
 /**
- * Direct Kotlin port of grapedjuice/ytm-rs browse & radio endpoints:
+ * Native YouTube Music InnerTube browse & radio endpoints:
  * - `moods()`       -> `FEmusic_moods_and_genres`
  * - `moodPage()`    -> `FEmusic_moods_and_genres_category` (+ params)
  * - `artist()`      -> `UC...` channel browseId
@@ -67,18 +67,18 @@ data class YtmRsHomePage(
  *
  * Includes lightweight in-memory caches so revisiting Moods, Categories, Artists, or Home feels instant.
  */
-object YtmRsBrowse {
+object VelvetBrowse {
 
     private const val YTM_ORIGIN = "https://music.youtube.com"
     private val PLAY_COUNT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*([KMB])?\s*(plays?|views?)""", RegexOption.IGNORE_CASE)
     private val DURATION_REGEX = Regex("""^\d+:\d{2}(:\d{2})?$""")
     private val DATE_TEXT_REGEX = Regex("""^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}$|^\d{4}$""", RegexOption.IGNORE_CASE)
 
-    private val moodsCache = BoundedCache<String, List<YtmRsMoodGroup>>(8)
-    private val moodPageCache = BoundedCache<String, YtmRsMoodPage>(40)
-    private val artistCache = BoundedCache<String, YtmRsArtistPage>(48)
-    private val homeCache = BoundedCache<String, YtmRsHomePage>(8)
-    private val newReleasesCache = BoundedCache<String, List<YtmRsCard>>(16)
+    private val moodsCache = BoundedCache<String, List<MoodGroup>>(8)
+    private val moodPageCache = BoundedCache<String, BrowseMoodPage>(40)
+    private val artistCache = BoundedCache<String, BrowseArtistPage>(48)
+    private val homeCache = BoundedCache<String, HomePage>(8)
+    private val newReleasesCache = BoundedCache<String, List<BrowseCard>>(16)
 
     fun clearCaches() {
         moodsCache.clear()
@@ -89,13 +89,13 @@ object YtmRsBrowse {
     }
 
     /**
-     * Direct Kotlin port of ytm-rs `new_albums()` (`src/ytm.rs:1910`):
+     * Fetches new release albums from YouTube Music browse endpoint:
      * fetches `FEmusic_new_releases_albums` scoped to the user's chosen region (`glOverride`).
      */
     suspend fun newReleasesAlbums(
         glOverride: String? = null,
         forceRefresh: Boolean = false,
-    ): List<YtmRsCard> = withContext(Dispatchers.IO) {
+    ): List<BrowseCard> = withContext(Dispatchers.IO) {
         val gl = glOverride?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.length == 2 } ?: AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
         val key = "$gl|$hl"
@@ -112,7 +112,7 @@ object YtmRsBrowse {
         parsed
     }
 
-    internal fun parseNewReleases(v: JsonObject): List<YtmRsCard> {
+    internal fun parseNewReleases(v: JsonObject): List<BrowseCard> {
         val sections = v.getObject("contents")
             .getObject("singleColumnBrowseResultsRenderer")
             .getArray("tabs")
@@ -123,7 +123,7 @@ object YtmRsBrowse {
             ?.getArray("contents")
             ?: return emptyList()
 
-        val cards = mutableListOf<YtmRsCard>()
+        val cards = mutableListOf<BrowseCard>()
         for (i in 0 until sections.size) {
             val sec = sections.getObject(i) ?: continue
             val grid = sec.getObject("gridRenderer")
@@ -140,9 +140,9 @@ object YtmRsBrowse {
     }
 
     /**
-     * Official YouTube Music Home shelves (`FEmusic_home`), ported from ytm-rs `home()`.
+     * Official YouTube Music Home shelves (`FEmusic_home`).
      */
-    suspend fun home(forceRefresh: Boolean = false): YtmRsHomePage? = withContext(Dispatchers.IO) {
+    suspend fun home(forceRefresh: Boolean = false): HomePage? = withContext(Dispatchers.IO) {
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
         val key = "$gl|$hl"
@@ -160,7 +160,7 @@ object YtmRsBrowse {
     }
 
     /**
-     * Exact ytm-rs Song Radio / Artist Mix (`src/ytm.rs:1775`):
+     * Song Radio / Artist Mix (`RDAMVM{id}`):
      * - When `mixPlaylistId != null`, plays YouTube Music's official artist/album/playlist mix (`params = "wAEB"`).
      * - Otherwise launches song radio (`RDAMVM{videoId}`, `params = "wAEB8gECeAE%3D"`, `AUTOMIX_SETTING_NORMAL`).
      * - Unwraps `playlistPanelVideoWrapperRenderer`, prefers audio tracks over videos, and pages continuations.
@@ -234,7 +234,7 @@ object YtmRsBrowse {
         return items.filter { !hasAudioSongs || !it.second }.map { it.first }
     }
 
-    internal fun parseHome(v: JsonObject): YtmRsHomePage {
+    internal fun parseHome(v: JsonObject): HomePage {
         val sections = v.getObject("contents")
             .getObject("singleColumnBrowseResultsRenderer")
             .getArray("tabs")
@@ -243,9 +243,9 @@ object YtmRsBrowse {
             ?.getObject("content")
             ?.getObject("sectionListRenderer")
             ?.getArray("contents")
-            ?: return YtmRsHomePage(emptyList())
+            ?: return HomePage(emptyList())
 
-        val shelves = mutableListOf<YtmRsShelf>()
+        val shelves = mutableListOf<BrowseShelf>()
         for (i in 0 until sections.size) {
             val sec = sections.getObject(i) ?: continue
             val carousel = sec.getObject("musicCarouselShelfRenderer")
@@ -254,10 +254,10 @@ object YtmRsBrowse {
                     carousel.getObject("header").getObject("musicCarouselShelfBasicHeaderRenderer").getObject("title").getArray("runs"),
                 ).orEmpty()
                 val cards = parseTwoRowCards(carousel.getArray("contents"))
-                if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = title, cards = cards))
+                if (cards.isNotEmpty()) shelves.add(BrowseShelf(title = title, cards = cards))
             }
         }
-        return YtmRsHomePage(shelves = shelves)
+        return HomePage(shelves = shelves)
     }
 
     internal fun parsePanelPage(panel: JsonObject): Pair<List<Pair<Song, Boolean>>, String?> {
@@ -266,7 +266,7 @@ object YtmRsBrowse {
         if (contents != null) {
             for (i in 0 until contents.size) {
                 val entry = contents.getObject(i) ?: continue
-                // Exact ytm-rs unwrap: handle Song/Video toggle wrapper
+                // Unwrap Song/Video toggle wrapper
                 val wrapped = entry.getObject("playlistPanelVideoWrapperRenderer")
                     .getObject("primaryRenderer")
                     .getObject("playlistPanelVideoRenderer")
@@ -312,7 +312,7 @@ object YtmRsBrowse {
         return items to nextToken
     }
 
-    suspend fun moods(forceRefresh: Boolean = false): List<YtmRsMoodGroup> = withContext(Dispatchers.IO) {
+    suspend fun moods(forceRefresh: Boolean = false): List<MoodGroup> = withContext(Dispatchers.IO) {
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
         val key = "$gl|$hl"
@@ -329,7 +329,7 @@ object YtmRsBrowse {
         parsed
     }
 
-    suspend fun moodPage(params: String, forceRefresh: Boolean = false): YtmRsMoodPage? = withContext(Dispatchers.IO) {
+    suspend fun moodPage(params: String, forceRefresh: Boolean = false): BrowseMoodPage? = withContext(Dispatchers.IO) {
         if (params.isBlank()) return@withContext null
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
@@ -350,7 +350,7 @@ object YtmRsBrowse {
         parsed
     }
 
-    suspend fun artist(urlOrId: String, forceRefresh: Boolean = false): YtmRsArtistPage? = withContext(Dispatchers.IO) {
+    suspend fun artist(urlOrId: String, forceRefresh: Boolean = false): BrowseArtistPage? = withContext(Dispatchers.IO) {
         val id = extractArtistId(urlOrId) ?: return@withContext null
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
@@ -378,7 +378,7 @@ object YtmRsBrowse {
 
     // ---------------------------------------------------------------- pure JSON parsers
 
-    internal fun parseMoods(v: JsonObject): List<YtmRsMoodGroup> {
+    internal fun parseMoods(v: JsonObject): List<MoodGroup> {
         val sections = v.getObject("contents")
             .getObject("singleColumnBrowseResultsRenderer")
             .getArray("tabs")
@@ -389,14 +389,14 @@ object YtmRsBrowse {
             ?.getArray("contents")
             ?: return emptyList()
 
-        val groups = mutableListOf<YtmRsMoodGroup>()
+        val groups = mutableListOf<MoodGroup>()
         for (i in 0 until sections.size) {
             val grid = sections.getObject(i)?.getObject("gridRenderer") ?: continue
             if (grid.isEmpty()) continue
             val title = runsText(grid.getObject("header").getObject("gridHeaderRenderer").getObject("title").getArray("runs"))
                 ?: continue
             val items = grid.getArray("items") ?: continue
-            val moods = mutableListOf<YtmRsMood>()
+            val moods = mutableListOf<MoodTile>()
             for (j in 0 until items.size) {
                 val b = items.getObject(j)?.getObject("musicNavigationButtonRenderer") ?: continue
                 if (b.isEmpty()) continue
@@ -404,16 +404,16 @@ object YtmRsBrowse {
                 val params = b.getObject("clickCommand").getObject("browseEndpoint").getString("params")
                     ?.takeIf { it.isNotBlank() } ?: continue
                 val color = b.getObject("solid").getLong("leftStripeColor", 0xFF6366F1L)
-                moods.add(YtmRsMood(title = label, params = params, colorArgb = color))
+                moods.add(MoodTile(title = label, params = params, colorArgb = color))
             }
             if (moods.isNotEmpty()) {
-                groups.add(YtmRsMoodGroup(title = title, moods = moods.distinctBy { it.params }))
+                groups.add(MoodGroup(title = title, moods = moods.distinctBy { it.params }))
             }
         }
         return groups
     }
 
-    internal fun parseMoodPage(v: JsonObject, params: String): YtmRsMoodPage {
+    internal fun parseMoodPage(v: JsonObject, params: String): BrowseMoodPage {
         val title = runsText(v.getObject("header").getObject("musicHeaderRenderer").getObject("title").getArray("runs")).orEmpty()
         val sections = v.getObject("contents")
             .getObject("singleColumnBrowseResultsRenderer")
@@ -423,9 +423,9 @@ object YtmRsBrowse {
             ?.getObject("content")
             ?.getObject("sectionListRenderer")
             ?.getArray("contents")
-            ?: return YtmRsMoodPage(params = params, title = title, shelves = emptyList())
+            ?: return BrowseMoodPage(params = params, title = title, shelves = emptyList())
 
-        val shelves = mutableListOf<YtmRsShelf>()
+        val shelves = mutableListOf<BrowseShelf>()
         for (i in 0 until sections.size) {
             val sec = sections.getObject(i) ?: continue
             val carousel = sec.getObject("musicCarouselShelfRenderer")
@@ -435,7 +435,7 @@ object YtmRsBrowse {
                 ).orEmpty()
                 val contents = carousel.getArray("contents")
                 val cards = (parseTwoRowCards(contents) + parseMoodListItemCards(contents)).distinctBy { it.stableKey }
-                if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = st, cards = cards))
+                if (cards.isNotEmpty()) shelves.add(BrowseShelf(title = st, cards = cards))
                 continue
             }
             val listShelf = sec.getObject("musicShelfRenderer")
@@ -443,20 +443,20 @@ object YtmRsBrowse {
                 val st = runsText(listShelf.getObject("title").getArray("runs")).orEmpty()
                 val contents = listShelf.getArray("contents")
                 val cards = (parseMoodListItemCards(contents) + parseTwoRowCards(contents)).distinctBy { it.stableKey }
-                if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = st, cards = cards))
+                if (cards.isNotEmpty()) shelves.add(BrowseShelf(title = st, cards = cards))
                 continue
             }
             val grid = sec.getObject("gridRenderer")
             if (grid.isNotEmpty()) {
                 val st = runsText(grid.getObject("header").getObject("gridHeaderRenderer").getObject("title").getArray("runs")).orEmpty()
                 val cards = parseTwoRowCards(grid.getArray("items")).distinctBy { it.stableKey }
-                if (cards.isNotEmpty()) shelves.add(YtmRsShelf(title = st, cards = cards))
+                if (cards.isNotEmpty()) shelves.add(BrowseShelf(title = st, cards = cards))
             }
         }
-        return YtmRsMoodPage(params = params, title = title, shelves = shelves)
+        return BrowseMoodPage(params = params, title = title, shelves = shelves)
     }
 
-    internal fun parseArtist(v: JsonObject, id: String): YtmRsArtistPage? {
+    internal fun parseArtist(v: JsonObject, id: String): BrowseArtistPage? {
         val headerObj = v.getObject("header")
         val h = listOf("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer")
             .map { headerObj.getObject(it) }
@@ -491,10 +491,10 @@ object YtmRsBrowse {
 
         val topSongs = mutableListOf<Song>()
         var topPlaylistId: String? = null
-        val releaseShelves = mutableListOf<YtmRsShelf>()
-        val videos = mutableListOf<YtmRsCard>()
-        val playlists = mutableListOf<YtmRsCard>()
-        val similar = mutableListOf<YtmRsCard>()
+        val releaseShelves = mutableListOf<BrowseShelf>()
+        val videos = mutableListOf<BrowseCard>()
+        val playlists = mutableListOf<BrowseCard>()
+        val similar = mutableListOf<BrowseCard>()
 
         if (sections != null) {
             for (i in 0 until sections.size) {
@@ -523,22 +523,22 @@ object YtmRsBrowse {
                 val ch = carousel.getObject("header").getObject("musicCarouselShelfBasicHeaderRenderer")
                 val cTitle = runsText(ch.getObject("title").getArray("runs")).orEmpty()
                 val cards = parseTwoRowCards(carousel.getArray("contents"))
-                val shelfReleases = mutableListOf<YtmRsCard>()
+                val shelfReleases = mutableListOf<BrowseCard>()
                 for (card in cards) {
                     when (card.target) {
-                        is YtmRsTarget.AlbumTarget -> shelfReleases.add(card)
-                        is YtmRsTarget.PlaylistTarget -> playlists.add(card)
-                        is YtmRsTarget.ArtistTarget -> similar.add(card)
-                        is YtmRsTarget.SongTarget -> videos.add(card)
+                        is BrowseTarget.AlbumTarget -> shelfReleases.add(card)
+                        is BrowseTarget.PlaylistTarget -> playlists.add(card)
+                        is BrowseTarget.ArtistTarget -> similar.add(card)
+                        is BrowseTarget.SongTarget -> videos.add(card)
                     }
                 }
                 if (shelfReleases.isNotEmpty()) {
-                    releaseShelves.add(YtmRsShelf(title = cTitle.ifBlank { "Albums & Singles" }, cards = shelfReleases))
+                    releaseShelves.add(BrowseShelf(title = cTitle.ifBlank { "Albums & Singles" }, cards = shelfReleases))
                 }
             }
         }
 
-        return YtmRsArtistPage(
+        return BrowseArtistPage(
             id = id,
             name = name,
             banner = banner,
@@ -555,9 +555,9 @@ object YtmRsBrowse {
         )
     }
 
-    private fun parseTwoRowCards(arr: JsonArray?): List<YtmRsCard> {
+    private fun parseTwoRowCards(arr: JsonArray?): List<BrowseCard> {
         if (arr == null || arr.isEmpty()) return emptyList()
-        val out = mutableListOf<YtmRsCard>()
+        val out = mutableListOf<BrowseCard>()
         for (i in 0 until arr.size) {
             val r = arr.getObject(i)?.getObject("musicTwoRowItemRenderer") ?: continue
             if (r.isEmpty()) continue
@@ -571,12 +571,12 @@ object YtmRsBrowse {
             if (watchVid != null) {
                 val (artist, plays, dur) = parseSimpleMeta(r.getObject("subtitle").getArray("runs"))
                 out.add(
-                    YtmRsCard(
+                    BrowseCard(
                         title = title,
                         subtitle = subtitle,
                         thumb = thumb ?: "https://i.ytimg.com/vi/$watchVid/hqdefault.jpg",
                         round = false,
-                        target = YtmRsTarget.SongTarget(
+                        target = BrowseTarget.SongTarget(
                             Song(
                                 id = watchVid,
                                 title = title,
@@ -599,21 +599,21 @@ object YtmRsBrowse {
                 .getString("pageType", "")
             val target = when {
                 pType == "MUSIC_PAGE_TYPE_ARTIST" || browseId.startsWith("UC") ->
-                    YtmRsTarget.ArtistTarget(ArtistRef(url = "$YTM_ORIGIN/channel/$browseId", name = title, thumb = thumb))
+                    BrowseTarget.ArtistTarget(ArtistRef(url = "$YTM_ORIGIN/channel/$browseId", name = title, thumb = thumb))
                 pType == "MUSIC_PAGE_TYPE_ALBUM" || pType == "MUSIC_PAGE_TYPE_AUDIOBOOK" || browseId.startsWith("MPRE") || browseId.startsWith("OLAK") ->
-                    YtmRsTarget.AlbumTarget(AlbumRef(url = "$YTM_ORIGIN/browse/$browseId", title = title, subtitle = subtitle, thumb = thumb, isAlbum = true))
+                    BrowseTarget.AlbumTarget(AlbumRef(url = "$YTM_ORIGIN/browse/$browseId", title = title, subtitle = subtitle, thumb = thumb, isAlbum = true))
                 pType == "MUSIC_PAGE_TYPE_PLAYLIST" || browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK") ->
-                    YtmRsTarget.PlaylistTarget(AlbumRef(url = "$YTM_ORIGIN/browse/$browseId", title = title, subtitle = subtitle, thumb = thumb, isAlbum = false))
+                    BrowseTarget.PlaylistTarget(AlbumRef(url = "$YTM_ORIGIN/browse/$browseId", title = title, subtitle = subtitle, thumb = thumb, isAlbum = false))
                 else -> continue
             }
-            out.add(YtmRsCard(title = title, subtitle = subtitle, thumb = thumb, round = target is YtmRsTarget.ArtistTarget, target = target))
+            out.add(BrowseCard(title = title, subtitle = subtitle, thumb = thumb, round = target is BrowseTarget.ArtistTarget, target = target))
         }
         return out
     }
 
-    private fun parseMoodListItemCards(arr: JsonArray?): List<YtmRsCard> {
+    private fun parseMoodListItemCards(arr: JsonArray?): List<BrowseCard> {
         if (arr == null || arr.isEmpty()) return emptyList()
-        val out = mutableListOf<YtmRsCard>()
+        val out = mutableListOf<BrowseCard>()
         for (i in 0 until arr.size) {
             val r = arr.getObject(i)?.getObject("musicResponsiveListItemRenderer") ?: continue
             if (r.isEmpty()) continue
@@ -639,12 +639,12 @@ object YtmRsBrowse {
                 viewCount = plays,
             )
             out.add(
-                YtmRsCard(
+                BrowseCard(
                     title = title,
                     subtitle = subtitle.ifBlank { song.artist },
                     thumb = thumb,
                     round = false,
-                    target = YtmRsTarget.SongTarget(song),
+                    target = BrowseTarget.SongTarget(song),
                 ),
             )
         }

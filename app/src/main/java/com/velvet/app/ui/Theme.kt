@@ -284,7 +284,7 @@ data class VelvetThemePreset(
 
 /**
  * 14 predefined themes:
- * 13 curated presets inspired by `grapedjuice/ytm-rs` + 1 native Material You theme (`Vivi Material`).
+ * 13 curated presets + 1 native Material You theme (`Dynamic Material`).
  */
 object VelvetThemes {
     const val DEFAULT_ID = "velvet_aeri"
@@ -303,7 +303,7 @@ object VelvetThemes {
             rule = Color(0xFF2A2630), track = Color(0xFF36313E),
         ),
         VelvetThemePreset(
-            id = "vivi_material", name = "Vivi Material", badge = "Dynamic", isDark = true, isDynamic = true,
+            id = "dynamic_material", name = "Dynamic Material", badge = "Dynamic", isDark = true, isDynamic = true,
             background = Color(0xFF0F1419), surface = Color(0xFF171E26), raised = Color(0xFF202A34), pressed = Color(0xFF2A3642),
             text = Color(0xFFEBF2F8), muted = Color(0xFF9EB0C2), accent = Color(0xFF67D4FF), accentHex = "#67D4FF",
             rule = Color(0xFF25303C), track = Color(0xFF324150),
@@ -412,8 +412,10 @@ object VelvetThemes {
         ),
     )
 
-    fun find(id: String?): VelvetThemePreset =
-        ALL.firstOrNull { it.id == id } ?: ALL.first()
+    fun find(id: String?): VelvetThemePreset {
+        val normalized = if (id == "vivi_material") "dynamic_material" else id
+        return ALL.firstOrNull { it.id == normalized } ?: ALL.first()
+    }
 }
 
 private fun VelvetThemePreset.toVelvetColors(): VelvetColors = VelvetColors(

@@ -5,13 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 
-class YtmRsBrowseTest {
+class VelvetBrowseTest {
 
     @Test
     fun extractArtistId_handlesUrlsAndRawIds() {
-        assertEquals("UC_abc123", YtmRsBrowse.extractArtistId("https://music.youtube.com/channel/UC_abc123"))
-        assertEquals("UC_xyz", YtmRsBrowse.extractArtistId("https://music.youtube.com/browse/UC_xyz?foo=1"))
-        assertEquals("UC_raw", YtmRsBrowse.extractArtistId("UC_raw"))
+        assertEquals("UC_abc123", VelvetBrowse.extractArtistId("https://music.youtube.com/channel/UC_abc123"))
+        assertEquals("UC_xyz", VelvetBrowse.extractArtistId("https://music.youtube.com/browse/UC_xyz?foo=1"))
+        assertEquals("UC_raw", VelvetBrowse.extractArtistId("UC_raw"))
     }
 
     @Test
@@ -44,7 +44,7 @@ class YtmRsBrowseTest {
               }
             }
         """.trimIndent()
-        val groups = YtmRsBrowse.parseMoods(JsonParser.`object`().from(raw))
+        val groups = VelvetBrowse.parseMoods(JsonParser.`object`().from(raw))
         assertEquals(1, groups.size)
         assertEquals("Moods & moments", groups[0].title)
         assertEquals("Focus", groups[0].moods[0].title)
@@ -130,7 +130,7 @@ class YtmRsBrowseTest {
               }
             }
         """.trimIndent()
-        val artist = YtmRsBrowse.parseArtist(JsonParser.`object`().from(raw), "UC_pritam")
+        val artist = VelvetBrowse.parseArtist(JsonParser.`object`().from(raw), "UC_pritam")
         assertNotNull(artist)
         assertEquals("Pritam", artist!!.name)
         assertEquals("3.1M subscribers", artist.subscribers)
@@ -190,10 +190,10 @@ class YtmRsBrowseTest {
               "continuations": [{ "nextRadioContinuationData": { "continuation": "RAD_NEXT_1" } }]
             }
         """.trimIndent()
-        val (items, token) = YtmRsBrowse.parsePanelPage(JsonParser.`object`().from(raw))
+        val (items, token) = VelvetBrowse.parsePanelPage(JsonParser.`object`().from(raw))
         assertEquals(2, items.size)
         assertEquals("RAD_NEXT_1", token)
-        val audioOnly = YtmRsBrowse.radioAudioTracks(items)
+        val audioOnly = VelvetBrowse.radioAudioTracks(items)
         assertEquals(1, audioOnly.size)
         assertEquals("Kesariya", audioOnly[0].title)
     }
@@ -240,7 +240,7 @@ class YtmRsBrowseTest {
               }
             }
         """.trimIndent()
-        val page = YtmRsBrowse.parseHome(JsonParser.`object`().from(raw))
+        val page = VelvetBrowse.parseHome(JsonParser.`object`().from(raw))
         assertEquals(1, page.shelves.size)
         assertEquals("Mixed for you", page.shelves[0].title)
         assertEquals("My Supermix", page.shelves[0].cards[0].title)

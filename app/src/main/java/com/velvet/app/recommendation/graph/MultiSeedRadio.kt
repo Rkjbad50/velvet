@@ -1,7 +1,7 @@
 package com.velvet.app.recommendation.graph
 
 /**
- * YouTube Music radio seed tokens, verified against SimpMusic's RadioBuilderViewModel (GPL-3).
+ * YouTube Music radio seed tokens for multi-seed radio builder.
  * Kept as pure strings so they can be tested without a network call.
  */
 object RadioSeedTokens {

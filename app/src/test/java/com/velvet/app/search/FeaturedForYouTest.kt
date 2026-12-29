@@ -55,10 +55,10 @@ class FeaturedForYouTest {
             }
         """.trimIndent()
 
-        val cards = YtmRsBrowse.parseNewReleases(JsonParser.`object`().from(raw))
+        val cards = VelvetBrowse.parseNewReleases(JsonParser.`object`().from(raw))
         assertEquals(1, cards.size)
         assertEquals("Aashiqui 2", cards[0].title)
-        assertTrue(cards[0].target is YtmRsTarget.AlbumTarget)
+        assertTrue(cards[0].target is BrowseTarget.AlbumTarget)
     }
 
     @Test

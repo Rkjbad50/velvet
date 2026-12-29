@@ -52,7 +52,7 @@ object YouTubeMusicInnertube {
         searchSongsCache.clear()
         searchAllCache.clear()
         nextFetchStats.clear()
-        com.velvet.app.search.YtmRsBrowse.clearCaches()
+        com.velvet.app.search.VelvetBrowse.clearCaches()
         DiagnosticsLogger.i("ALGO-DEBUG", "InnertubeCache cleared session radio/search/browse caches")
     }
     private const val WEB_REMIX_CLIENT_VERSION_FALLBACK = "1.20241120.01.00"
@@ -259,7 +259,7 @@ object YouTubeMusicInnertube {
         data class TransportError(val cause: Throwable) : HttpOutcome
     }
 
-    /** Shared WEB_REMIX caller used by [com.velvet.app.search.YtmRsSearch] (ytm-rs port). */
+    /** Shared WEB_REMIX caller used by [com.velvet.app.search.VelvetSearch]. */
     internal fun callWebRemixJson(
         endpoint: String,
         bodyBuilder: JsonObject.() -> Unit,
@@ -937,7 +937,7 @@ object YouTubeMusicInnertube {
      * Extracts a YouTube / YouTube Music playlist or album browseId from a URL or raw ID and fetches
      * track-level metadata (including per-track square artwork when present in InnerTube browse).
      * For MPREb/OLAK album pages that omit tracks in the top-level browse payload, follows any
-     * embedded `watchPlaylistEndpoint.playlistId` (Vivi Music pattern).
+     * embedded `watchPlaylistEndpoint.playlistId`.
      */
     fun browseCollectionTracks(
         urlOrBrowseId: String,
@@ -1007,7 +1007,7 @@ object YouTubeMusicInnertube {
 
     /**
      * Fetches live Moods & Genres sections from YouTube Music (`FEmusic_moods_and_genres`),
-     * adapted from Vivi Music's MoodAndGenres parser.
+     * parses YouTube Music Moods & Genres browse shelves.
      */
     fun fetchMoodAndGenres(
         glOverride: String? = null,

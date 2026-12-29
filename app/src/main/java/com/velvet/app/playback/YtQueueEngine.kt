@@ -3,7 +3,7 @@ package com.velvet.app.playback
 import com.velvet.app.data.Song
 
 /**
- * Clean, deterministic single-source queue engine modeled on ytm-rs (Aeri) / Vivi Music.
+ * Clean, deterministic single-source queue engine.
  *
  * Pure Kotlin (no Android framework dependencies) so every invariant is unit-testable on JVM.
  */

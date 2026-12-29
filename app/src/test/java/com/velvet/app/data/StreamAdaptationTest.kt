@@ -6,7 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class ViviAdaptationTest {
+class StreamAdaptationTest {
 
     @Test
     fun albumPlaylistFallbackUrl_handlesBrowseAndPlaylistUrls() {

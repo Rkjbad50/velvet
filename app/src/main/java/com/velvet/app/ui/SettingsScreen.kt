@@ -323,7 +323,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 icon = Icons.Default.PlayArrow,
                 onChange = library::setGaplessPlayback,
             )
-            // Sleek, minimal, calm Crossfade control (ytm-rs curves)
+            // Sleek, minimal, calm Crossfade control
             val cfSeconds = data.eq.crossfadeSeconds.coerceIn(0, 12)
             val cfStyle = data.eq.crossfadeStyle
             Column(

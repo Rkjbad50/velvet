@@ -132,7 +132,7 @@ class PlaybackService : MediaSessionService() {
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_velvet_mono) },
         )
 
-        // Vivi Music / InnerTune pipeline:
+        // Local-first caching pipeline:
         // 1) Outer ResolvingDataSource checks ONLY local downloads (0ms, no network) & assigns stable cache key "v3:$id".
         // 2) CacheDataSource serves contiguous cached bytes from SimpleCache BEFORE any network call.
         // 3) Inner ResolvingDataSource resolves the real googlevideo stream URL ONLY on cache miss.
@@ -341,7 +341,7 @@ class PlaybackService : MediaSessionService() {
             ?.let { kbps ->
                 uhqUpscaler.sourceBitrateKbps = kbps
             }
-        // Use POST [0x78, 0] only for NewPipe URLs; ANDROID_VR / VisionOS use plain HTTP GET (Vivi Music pattern)
+        // Use POST [0x78, 0] only for NewPipe URLs; ANDROID_VR / VisionOS use plain HTTP GET
         val sep = if ('?' in stream.url) "&" else "?"
         val builder = spec.buildUpon()
             .setUri(stream.url + sep + "rn=" + requestNumber.incrementAndGet())

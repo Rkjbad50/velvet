@@ -766,7 +766,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Dynamic "Featured for you" albums driven by chosen language, region, and listening activity (ytm-rs). */
+    /** Dynamic "Featured for you" albums driven by chosen language, region, and listening activity. */
     fun loadFeaturedForYou(
         country: String,
         languages: List<String>,
@@ -1172,10 +1172,10 @@ fun HomeScreen(vm: HomeViewModel) {
 
     var hasAppUpdate by remember { mutableStateOf(false) }
     var officialShelves by remember(data.country, data.musicLanguages) {
-        mutableStateOf<List<com.velvet.app.search.YtmRsShelf>>(emptyList())
+        mutableStateOf<List<com.velvet.app.search.BrowseShelf>>(emptyList())
     }
     var moreYtMusicCards by remember(data.country, data.musicLanguages) {
-        mutableStateOf<List<com.velvet.app.search.YtmRsCard>>(emptyList())
+        mutableStateOf<List<com.velvet.app.search.BrowseCard>>(emptyList())
     }
     LaunchedEffect(Unit) {
         hasAppUpdate = runCatching {
@@ -1192,7 +1192,7 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     LaunchedEffect(data.country, data.musicLanguages) {
         val allShelves = runCatching {
-            com.velvet.app.search.YtmRsBrowse.home()?.shelves.orEmpty()
+            com.velvet.app.search.VelvetBrowse.home()?.shelves.orEmpty()
                 .filter { it.title.isNotBlank() && it.cards.isNotEmpty() }
         }.getOrDefault(emptyList())
         officialShelves = allShelves.take(3)
@@ -1326,13 +1326,13 @@ fun HomeScreen(vm: HomeViewModel) {
                 ) {
                     items(shelf.cards, key = { "ytm_home_${sIdx}_${it.stableKey}" }) { card ->
                         when (val t = card.target) {
-                            is com.velvet.app.search.YtmRsTarget.AlbumTarget ->
+                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
                                 AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
-                            is com.velvet.app.search.YtmRsTarget.PlaylistTarget ->
+                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
                                 AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
-                            is com.velvet.app.search.YtmRsTarget.ArtistTarget ->
+                            is com.velvet.app.search.BrowseTarget.ArtistTarget ->
                                 ArtistCircle(t.artist, 116.dp) { nav.open(Route.Artist(t.artist)) }
-                            is com.velvet.app.search.YtmRsTarget.SongTarget ->
+                            is com.velvet.app.search.BrowseTarget.SongTarget ->
                                 AlbumCard(
                                     AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
                                 ) { PlayerConnection.playSimilarSongs(t.song) }
@@ -1385,13 +1385,13 @@ fun HomeScreen(vm: HomeViewModel) {
                 ) {
                     items(moreYtMusicCards, key = { "more_ytm_${it.stableKey}" }) { card ->
                         when (val t = card.target) {
-                            is com.velvet.app.search.YtmRsTarget.AlbumTarget ->
+                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
                                 AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
-                            is com.velvet.app.search.YtmRsTarget.PlaylistTarget ->
+                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
                                 AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
-                            is com.velvet.app.search.YtmRsTarget.ArtistTarget ->
+                            is com.velvet.app.search.BrowseTarget.ArtistTarget ->
                                 ArtistCircle(t.artist, 116.dp) { nav.open(Route.Artist(t.artist)) }
-                            is com.velvet.app.search.YtmRsTarget.SongTarget ->
+                            is com.velvet.app.search.BrowseTarget.SongTarget ->
                                 AlbumCard(
                                     AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
                                 ) { PlayerConnection.playSimilarSongs(t.song) }

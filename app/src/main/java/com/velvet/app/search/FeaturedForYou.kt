@@ -15,9 +15,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Dynamic "Featured for you" album recommendation engine inspired by `grapedjuice/ytm-rs`:
+ * Dynamic "Featured for you" album recommendation engine:
  * - Combines `FEmusic_new_releases_albums` (region-scoped official YTM new releases)
- * - Parallel `YtmRsFilter.ALBUMS` searches driven by:
+ * - Parallel `SearchFilter.ALBUMS` searches driven by:
  *   1. User's chosen languages (`musicLanguages`)
  *   2. User's chosen region (`country`)
  *   3. User's listening activity (recent, liked, followed & preferred artists + genres)
@@ -226,8 +226,8 @@ object FeaturedForYou {
         return "$cleanTitle|$cleanArtist"
     }
 
-    private fun YtmRsCard.toAlbumRefOrNull(): AlbumRef? = when (val t = target) {
-        is YtmRsTarget.AlbumTarget -> t.album.copy(isAlbum = true)
+    private fun BrowseCard.toAlbumRefOrNull(): AlbumRef? = when (val t = target) {
+        is BrowseTarget.AlbumTarget -> t.album.copy(isAlbum = true)
         else -> null
     }
 
@@ -260,7 +260,7 @@ object FeaturedForYou {
         coroutineScope {
             val officialDef = async {
                 try {
-                    YtmRsBrowse.newReleasesAlbums(glOverride = gl, forceRefresh = forceRefresh)
+                    VelvetBrowse.newReleasesAlbums(glOverride = gl, forceRefresh = forceRefresh)
                         .mapNotNull { it.toAlbumRefOrNull() }
                         .filter { isAlbumAllowedForLanguages(it, normalizedLangIds) }
                         .take(8)
@@ -273,7 +273,7 @@ object FeaturedForYou {
             val queryDefs = queries.map { q ->
                 async {
                     try {
-                        YtmRsSearch.searchCards(q, YtmRsFilter.ALBUMS, gl = gl, hl = hl)
+                        VelvetSearch.searchCards(q, SearchFilter.ALBUMS, gl = gl, hl = hl)
                             .mapNotNull { it.toAlbumRefOrNull() }
                             .filter { isAlbumAllowedForLanguages(it, normalizedLangIds) }
                             .take(6)

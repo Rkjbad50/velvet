@@ -117,17 +117,17 @@ import com.velvet.app.data.YouTube
 import com.velvet.app.data.YouTubeMusicInnertube
 import com.velvet.app.data.YtmCollection
 import com.velvet.app.data.formatDuration
-import com.velvet.app.search.YtmRsBrowse
-import com.velvet.app.search.YtmRsCard
-import com.velvet.app.search.YtmRsMood
-import com.velvet.app.search.YtmRsMoodGroup
-import com.velvet.app.search.YtmRsMoodPage
-import com.velvet.app.search.YtmRsSearch
-import com.velvet.app.search.YtmRsSearchResults
-import com.velvet.app.search.YtmRsSection
-import com.velvet.app.search.YtmRsSpelling
-import com.velvet.app.search.YtmRsSuggestions
-import com.velvet.app.search.YtmRsTarget
+import com.velvet.app.search.VelvetBrowse
+import com.velvet.app.search.BrowseCard
+import com.velvet.app.search.MoodTile
+import com.velvet.app.search.MoodGroup
+import com.velvet.app.search.BrowseMoodPage
+import com.velvet.app.search.VelvetSearch
+import com.velvet.app.search.VelvetSearchResults
+import com.velvet.app.search.SearchSection
+import com.velvet.app.search.SearchSpelling
+import com.velvet.app.search.SearchSuggestions
+import com.velvet.app.search.BrowseTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -166,7 +166,7 @@ internal fun resolveSearchBodyMode(
 }
 
 /**
- * Search ViewModel rebuilt from scratch around grapedjuice/ytm-rs:
+ * Search ViewModel powered by native InnerTube search:
  * - Parallel 7-way WEB_REMIX search (Top result, Spelling, Songs, Videos, Artists, Albums,
  *   Playlists, Community playlists) with zero local re-ranking or dropped results.
  * - Live suggestions returning both query terms and instant clickable/playable entity hits.
@@ -201,8 +201,8 @@ class SearchViewModel : ViewModel() {
     private val _genreArtUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val genreArtUrls: StateFlow<Map<String, String>> = _genreArtUrls.asStateFlow()
 
-    private val _moodGroups = MutableStateFlow<List<YtmRsMoodGroup>>(emptyList())
-    val moodGroups: StateFlow<List<YtmRsMoodGroup>> = _moodGroups.asStateFlow()
+    private val _moodGroups = MutableStateFlow<List<MoodGroup>>(emptyList())
+    val moodGroups: StateFlow<List<MoodGroup>> = _moodGroups.asStateFlow()
 
     private val _collectionCollageThumbs = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val collectionCollageThumbs: StateFlow<Map<String, List<String>>> = _collectionCollageThumbs.asStateFlow()
@@ -210,11 +210,11 @@ class SearchViewModel : ViewModel() {
 
     var query by mutableStateOf("")
         private set
-    var suggestions by mutableStateOf(YtmRsSuggestions())
+    var suggestions by mutableStateOf(SearchSuggestions())
         private set
-    var results by mutableStateOf<YtmRsSearchResults?>(null)
+    var results by mutableStateOf<VelvetSearchResults?>(null)
         private set
-    var showAllSection by mutableStateOf<YtmRsSection?>(null)
+    var showAllSection by mutableStateOf<SearchSection?>(null)
         private set
     var loading by mutableStateOf(false)
         private set
@@ -243,7 +243,7 @@ class SearchViewModel : ViewModel() {
 
     private fun loadMoodSections() {
         viewModelScope.launch {
-            val groups = runCatching { YtmRsBrowse.moods() }.getOrDefault(emptyList())
+            val groups = runCatching { VelvetBrowse.moods() }.getOrDefault(emptyList())
             if (groups.isNotEmpty()) {
                 _moodGroups.value = groups
             }
@@ -325,16 +325,16 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    fun ensureCardCollages(cards: List<YtmRsCard>) {
+    fun ensureCardCollages(cards: List<BrowseCard>) {
         val missing = cards.mapNotNull { card ->
             if (!card.thumb.isNullOrBlank()) return@mapNotNull null
             val url = when (val t = card.target) {
-                is YtmRsTarget.AlbumTarget -> t.album.url
-                is YtmRsTarget.PlaylistTarget -> t.playlist.url
+                is BrowseTarget.AlbumTarget -> t.album.url
+                is BrowseTarget.PlaylistTarget -> t.playlist.url
                 else -> return@mapNotNull null
             }
             val browseId = extractBrowseIdFromUrl(url) ?: return@mapNotNull null
-            YtmCollection(browseId, card.title, card.subtitle, null, card.target is YtmRsTarget.AlbumTarget)
+            YtmCollection(browseId, card.title, card.subtitle, null, card.target is BrowseTarget.AlbumTarget)
         }
         ensureCollectionCollages(missing)
     }
@@ -352,14 +352,14 @@ class SearchViewModel : ViewModel() {
 
         val trimmed = newQuery.trim()
         if (trimmed.isEmpty()) {
-            suggestions = YtmRsSuggestions()
+            suggestions = SearchSuggestions()
             results = null
             return
         }
 
         suggestJob = viewModelScope.launch {
             delay(280L)
-            val fetched = runCatching { YtmRsSearch.suggestions(trimmed) }.getOrDefault(YtmRsSuggestions())
+            val fetched = runCatching { VelvetSearch.suggestions(trimmed) }.getOrDefault(SearchSuggestions())
             if (query.trim() == trimmed && !showingResults) {
                 suggestions = fetched
             }
@@ -374,12 +374,12 @@ class SearchViewModel : ViewModel() {
         val q = searchQuery.trim()
         if (q.isEmpty()) return
 
-        // Direct YouTube / YouTube Music song link support (ytm-rs / Vivi parity)
+        // Direct YouTube / YouTube Music song link support
         val linkedVideoId = YouTube.videoIdFromText(q)
         if (linkedVideoId != null) {
             query = ""
             showingResults = false
-            suggestions = YtmRsSuggestions()
+            suggestions = SearchSuggestions()
             viewModelScope.launch {
                 val info = withContext(Dispatchers.IO) {
                     runCatching { YouTube.streamInfo(linkedVideoId) }.getOrNull()
@@ -396,7 +396,7 @@ class SearchViewModel : ViewModel() {
         query = q
         showingResults = true
         showAllSection = null
-        suggestions = YtmRsSuggestions()
+        suggestions = SearchSuggestions()
         suggestJob?.cancel()
         searchJob?.cancel()
         loadMoreJob?.cancel()
@@ -409,7 +409,7 @@ class SearchViewModel : ViewModel() {
 
         searchJob = viewModelScope.launch {
             try {
-                val fresh = YtmRsSearch.searchAll(q)
+                val fresh = VelvetSearch.searchAll(q)
                 if (seq != searchSeq) return@launch
                 results = fresh
                 ensureCardCollages(fresh.albums + fresh.playlists + fresh.community)
@@ -423,7 +423,7 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    fun openShowAll(section: YtmRsSection) {
+    fun openShowAll(section: SearchSection) {
         showAllSection = section
     }
 
@@ -431,33 +431,33 @@ class SearchViewModel : ViewModel() {
         showAllSection = null
     }
 
-    fun loadMore(section: YtmRsSection) {
+    fun loadMore(section: SearchSection) {
         val current = results ?: return
         val token = when (section) {
-            YtmRsSection.SONGS -> if (current.tracksMoreLoading) null else current.tracksMore
-            YtmRsSection.VIDEOS -> if (current.videosMoreLoading) null else current.videosMore
+            SearchSection.SONGS -> if (current.tracksMoreLoading) null else current.tracksMore
+            SearchSection.VIDEOS -> if (current.videosMoreLoading) null else current.videosMore
             else -> null
         } ?: return
 
         val seq = searchSeq
         results = when (section) {
-            YtmRsSection.SONGS -> current.copy(tracksMoreLoading = true)
-            YtmRsSection.VIDEOS -> current.copy(videosMoreLoading = true)
+            SearchSection.SONGS -> current.copy(tracksMoreLoading = true)
+            SearchSection.VIDEOS -> current.copy(videosMoreLoading = true)
             else -> current
         }
 
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
-            val page = runCatching { YtmRsSearch.searchMore(token) }.getOrNull()
+            val page = runCatching { VelvetSearch.searchMore(token) }.getOrNull()
             if (seq != searchSeq) return@launch
             val latest = results ?: return@launch
             results = when (section) {
-                YtmRsSection.SONGS -> latest.copy(
+                SearchSection.SONGS -> latest.copy(
                     tracks = (latest.tracks + page?.tracks.orEmpty()).distinctBy { it.id },
                     tracksMore = page?.continuation?.takeIf { !page.tracks.isEmpty() },
                     tracksMoreLoading = false,
                 )
-                YtmRsSection.VIDEOS -> latest.copy(
+                SearchSection.VIDEOS -> latest.copy(
                     videos = (latest.videos + page?.tracks.orEmpty()).distinctBy { it.id },
                     videosMore = page?.continuation?.takeIf { !page.tracks.isEmpty() },
                     videosMoreLoading = false,
@@ -473,7 +473,7 @@ class SearchViewModel : ViewModel() {
         loadMoreJob?.cancel()
         searchSeq++
         query = ""
-        suggestions = YtmRsSuggestions()
+        suggestions = SearchSuggestions()
         results = null
         showAllSection = null
         loading = false
@@ -532,16 +532,16 @@ fun SearchScreen(vm: SearchViewModel) {
         vm.submit(picked)
     }
 
-    fun openCard(card: YtmRsCard) {
+    fun openCard(card: BrowseCard) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         keyboardController?.hide()
         focus.clearFocus()
         isSearchFocused = false
         when (val t = card.target) {
-            is YtmRsTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
-            is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
-            is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
-            is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is BrowseTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
+            is BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+            is BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
         }
     }
 
@@ -633,7 +633,7 @@ fun SearchScreen(vm: SearchViewModel) {
             }
         }
 
-        // ytm-rs Pill Search Bar
+        // Pill Search Bar
         val isSearchActive = isSearchFocused || vm.query.isNotEmpty() || vm.showingResults
         OutlinedTextField(
             value = vm.query,
@@ -707,7 +707,7 @@ fun SearchScreen(vm: SearchViewModel) {
                 (fadeIn(VelvetMotion.fastTween()) togetherWith fadeOut(VelvetMotion.fastTween(110)))
                     .using(SizeTransform(clip = true) { _, _ -> snap() })
             },
-            label = "ytmRsSearchBody",
+            label = "searchBody",
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -717,7 +717,7 @@ fun SearchScreen(vm: SearchViewModel) {
                 SearchBodyMode.RESULTS -> {
                     val activeSection = vm.showAllSection
                     if (activeSection != null) {
-                        YtmRsShowAllView(
+                        SearchShowAllView(
                             section = activeSection,
                             results = vm.results,
                             collageThumbs = collageThumbs,
@@ -726,7 +726,7 @@ fun SearchScreen(vm: SearchViewModel) {
                             onLoadMore = { vm.loadMore(activeSection) },
                         )
                     } else {
-                        YtmRsResultsView(
+                        SearchResultsView(
                             vm = vm,
                             collageThumbs = collageThumbs,
                             onDidYouMeanClick = { submitPickedQuery(it) },
@@ -735,7 +735,7 @@ fun SearchScreen(vm: SearchViewModel) {
                         )
                     }
                 }
-                SearchBodyMode.SUGGESTIONS -> YtmRsSuggestionsView(
+                SearchBodyMode.SUGGESTIONS -> SearchSuggestionsView(
                     suggestions = vm.suggestions,
                     onPickTerm = { submitPickedQuery(it) },
                     onFillTerm = { vm.fillQuery(it) },
@@ -778,14 +778,14 @@ fun SearchScreen(vm: SearchViewModel) {
     }
 }
 
-// ------------------------------------------------------------------ ytm-rs Suggestions
+// ------------------------------------------------------------------ Suggestions
 
 @Composable
-private fun YtmRsSuggestionsView(
-    suggestions: YtmRsSuggestions,
+private fun SearchSuggestionsView(
+    suggestions: SearchSuggestions,
     onPickTerm: (String) -> Unit,
     onFillTerm: (String) -> Unit,
-    onHitClick: (YtmRsCard) -> Unit,
+    onHitClick: (BrowseCard) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().clipToBounds(),
@@ -876,15 +876,15 @@ private fun YtmRsSuggestionsView(
     }
 }
 
-// ------------------------------------------------------------------ ytm-rs Search Results
+// ------------------------------------------------------------------ Search Results
 
 @Composable
-private fun YtmRsResultsView(
+private fun SearchResultsView(
     vm: SearchViewModel,
     collageThumbs: Map<String, List<String>>,
     onDidYouMeanClick: (String) -> Unit,
-    onCardClick: (YtmRsCard) -> Unit,
-    onShowAll: (YtmRsSection) -> Unit,
+    onCardClick: (BrowseCard) -> Unit,
+    onShowAll: (SearchSection) -> Unit,
 ) {
     val r = vm.results
     LazyColumn(
@@ -924,7 +924,7 @@ private fun YtmRsResultsView(
 
                 // Spelling banner ("Showing results for …" / "Did you mean …?")
                 when (val sp = r.spelling) {
-                    is YtmRsSpelling.ShowingFor -> item(key = "spelling_for") {
+                    is SearchSpelling.ShowingFor -> item(key = "spelling_for") {
                         Text(
                             text = "Showing results for \"${sp.query}\"",
                             style = MaterialTheme.typography.bodyMedium,
@@ -932,7 +932,7 @@ private fun YtmRsResultsView(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                         )
                     }
-                    is YtmRsSpelling.DidYouMean -> item(key = "did_you_mean") {
+                    is SearchSpelling.DidYouMean -> item(key = "did_you_mean") {
                         Text(
                             text = "Did you mean \"${sp.query}\"?",
                             style = MaterialTheme.typography.bodyMedium,
@@ -946,14 +946,14 @@ private fun YtmRsResultsView(
                     null -> Unit
                 }
 
-                // Top result hero card (exact ytm-rs style)
+                // Top result hero card
                 val heroCard = r.top ?: r.tracks.firstOrNull()?.let { first ->
-                    YtmRsCard(
+                    BrowseCard(
                         title = first.title,
                         subtitle = listOf("Song", first.artist, if (first.durationSec > 0) formatDuration(first.durationSec) else "").filter { it.isNotBlank() }.joinToString(" • "),
                         thumb = first.thumb,
                         round = false,
-                        target = YtmRsTarget.SongTarget(first),
+                        target = BrowseTarget.SongTarget(first),
                     )
                 }
                 if (heroCard != null) {
@@ -967,7 +967,7 @@ private fun YtmRsResultsView(
                         )
                     }
                     item(key = "top_result_card") {
-                        YtmRsTopResultCard(
+                        TopResultCard(
                             card = heroCard,
                             onClick = { onCardClick(heroCard) },
                             modifier = Modifier.padding(horizontal = 20.dp),
@@ -975,7 +975,7 @@ private fun YtmRsResultsView(
                     }
                 }
 
-                // Songs section: Play pill + first 4 tracks (ytm-rs exact rule!)
+                // Songs section: Play pill + first 4 tracks
                 if (r.tracks.isNotEmpty()) {
                     item(key = "songs_hdr") {
                         Row(
@@ -1007,7 +1007,7 @@ private fun YtmRsResultsView(
                             }
                             Spacer(Modifier.weight(1f))
                             if (r.tracks.size > 4 || r.tracksMore != null) {
-                                TextButton(onClick = { onShowAll(YtmRsSection.SONGS) }) {
+                                TextButton(onClick = { onShowAll(SearchSection.SONGS) }) {
                                     Text("Show all", color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
                                 }
                             }
@@ -1015,17 +1015,17 @@ private fun YtmRsResultsView(
                     }
                     val firstFour = r.tracks.take(4)
                     itemsIndexed(firstFour, key = { idx, s -> "top_song_${s.id}_$idx" }) { _, song ->
-                        YtmRsTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
                     }
                 }
 
                 // Artists carousel
                 if (r.artists.isNotEmpty()) {
                     item(key = "artists_hdr") {
-                        YtmRsSectionHeader(
+                        SearchSectionHeader(
                             title = "Artists",
                             showAll = r.allArtists.isNotEmpty(),
-                            onShowAll = { onShowAll(YtmRsSection.ARTISTS) },
+                            onShowAll = { onShowAll(SearchSection.ARTISTS) },
                         )
                     }
                     item(key = "artists_row") {
@@ -1035,7 +1035,7 @@ private fun YtmRsResultsView(
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             items(r.artists, key = { "art_${it.stableKey}" }) { card ->
-                                val artist = (card.target as? YtmRsTarget.ArtistTarget)?.artist ?: return@items
+                                val artist = (card.target as? BrowseTarget.ArtistTarget)?.artist ?: return@items
                                 ArtistCircle(artist = artist) { onCardClick(card) }
                             }
                         }
@@ -1045,66 +1045,66 @@ private fun YtmRsResultsView(
                 // Albums carousel
                 if (r.albums.isNotEmpty()) {
                     item(key = "albums_hdr") {
-                        YtmRsSectionHeader(
+                        SearchSectionHeader(
                             title = "Albums",
                             showAll = r.allAlbums.isNotEmpty(),
-                            onShowAll = { onShowAll(YtmRsSection.ALBUMS) },
+                            onShowAll = { onShowAll(SearchSection.ALBUMS) },
                         )
                     }
                     item(key = "albums_row") {
-                        YtmRsCardRow(cards = r.albums, collageThumbs = collageThumbs, onCardClick = onCardClick)
+                        BrowseCardRow(cards = r.albums, collageThumbs = collageThumbs, onCardClick = onCardClick)
                     }
                 }
 
                 // Videos section (first 10)
                 if (r.videos.isNotEmpty()) {
                     item(key = "videos_hdr") {
-                        YtmRsSectionHeader(
+                        SearchSectionHeader(
                             title = "Videos",
                             showAll = r.videos.size > 10 || r.videosMore != null,
-                            onShowAll = { onShowAll(YtmRsSection.VIDEOS) },
+                            onShowAll = { onShowAll(SearchSection.VIDEOS) },
                         )
                     }
                     itemsIndexed(r.videos.take(10), key = { idx, s -> "vid_${s.id}_$idx" }) { _, song ->
-                        YtmRsTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
                     }
                 }
 
                 // More songs (songs 4..end)
                 if (r.tracks.size > 4) {
                     item(key = "more_songs_hdr") {
-                        YtmRsSectionHeader(
+                        SearchSectionHeader(
                             title = "More songs",
                             showAll = r.tracksMore != null || r.tracks.size > 12,
-                            onShowAll = { onShowAll(YtmRsSection.SONGS) },
+                            onShowAll = { onShowAll(SearchSection.SONGS) },
                         )
                     }
                     itemsIndexed(r.tracks.drop(4).take(12), key = { idx, s -> "more_song_${s.id}_$idx" }) { _, song ->
-                        YtmRsTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
                     }
                 }
 
                 // Playlists carousel
                 if (r.playlists.isNotEmpty()) {
                     item(key = "playlists_hdr") {
-                        YtmRsSectionHeader(
+                        SearchSectionHeader(
                             title = "Playlists",
                             showAll = r.allPlaylists.isNotEmpty(),
-                            onShowAll = { onShowAll(YtmRsSection.PLAYLISTS) },
+                            onShowAll = { onShowAll(SearchSection.PLAYLISTS) },
                         )
                     }
                     item(key = "playlists_row") {
-                        YtmRsCardRow(cards = r.playlists, collageThumbs = collageThumbs, onCardClick = onCardClick)
+                        BrowseCardRow(cards = r.playlists, collageThumbs = collageThumbs, onCardClick = onCardClick)
                     }
                 }
 
                 // Community playlists carousel
                 if (r.community.isNotEmpty()) {
                     item(key = "community_hdr") {
-                        YtmRsSectionHeader(title = "Community playlists", showAll = false, onShowAll = {})
+                        SearchSectionHeader(title = "Community playlists", showAll = false, onShowAll = {})
                     }
                     item(key = "community_row") {
-                        YtmRsCardRow(cards = r.community, collageThumbs = collageThumbs, onCardClick = onCardClick)
+                        BrowseCardRow(cards = r.community, collageThumbs = collageThumbs, onCardClick = onCardClick)
                     }
                 }
             }
@@ -1113,8 +1113,8 @@ private fun YtmRsResultsView(
 }
 
 @Composable
-private fun YtmRsTopResultCard(
-    card: YtmRsCard,
+private fun TopResultCard(
+    card: BrowseCard,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1179,7 +1179,7 @@ private fun YtmRsTopResultCard(
 }
 
 @Composable
-private fun YtmRsSectionHeader(title: String, showAll: Boolean, onShowAll: () -> Unit) {
+private fun SearchSectionHeader(title: String, showAll: Boolean, onShowAll: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1202,10 +1202,10 @@ private fun YtmRsSectionHeader(title: String, showAll: Boolean, onShowAll: () ->
 }
 
 @Composable
-private fun YtmRsCardRow(
-    cards: List<YtmRsCard>,
+private fun BrowseCardRow(
+    cards: List<BrowseCard>,
     collageThumbs: Map<String, List<String>>,
-    onCardClick: (YtmRsCard) -> Unit,
+    onCardClick: (BrowseCard) -> Unit,
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth().clipToBounds(),
@@ -1214,7 +1214,7 @@ private fun YtmRsCardRow(
     ) {
         items(cards.distinctBy { it.stableKey }, key = { it.stableKey }) { card ->
             when (val t = card.target) {
-                is YtmRsTarget.AlbumTarget -> {
+                is BrowseTarget.AlbumTarget -> {
                     val browseId = extractBrowseIdFromUrl(t.album.url)
                     AlbumCard(
                         album = t.album,
@@ -1222,7 +1222,7 @@ private fun YtmRsCardRow(
                         fallbackThumbs = browseId?.let { collageThumbs[it] }.orEmpty(),
                     ) { onCardClick(card) }
                 }
-                is YtmRsTarget.PlaylistTarget -> {
+                is BrowseTarget.PlaylistTarget -> {
                     val browseId = extractBrowseIdFromUrl(t.playlist.url)
                     AlbumCard(
                         album = t.playlist,
@@ -1230,7 +1230,7 @@ private fun YtmRsCardRow(
                         fallbackThumbs = browseId?.let { collageThumbs[it] }.orEmpty(),
                     ) { onCardClick(card) }
                 }
-                is YtmRsTarget.SongTarget -> {
+                is BrowseTarget.SongTarget -> {
                     // Music video & song cards inside Moods/Genres categories (plays audio-only!)
                     AlbumCard(
                         album = AlbumRef(
@@ -1243,7 +1243,7 @@ private fun YtmRsCardRow(
                         size = 164.dp,
                     ) { onCardClick(card) }
                 }
-                is YtmRsTarget.ArtistTarget -> {
+                is BrowseTarget.ArtistTarget -> {
                     ArtistCircle(artist = t.artist, size = 128.dp) { onCardClick(card) }
                 }
             }
@@ -1252,7 +1252,7 @@ private fun YtmRsCardRow(
 }
 
 @Composable
-private fun YtmRsTrackRow(song: Song, onClick: () -> Unit) {
+private fun BrowseTrackRow(song: Song, onClick: () -> Unit) {
     val playsText = remember(song.viewCount) {
         if (song.viewCount > 0) formatPlayCountShort(song.viewCount) else ""
     }
@@ -1272,12 +1272,12 @@ private fun YtmRsTrackRow(song: Song, onClick: () -> Unit) {
 }
 
 @Composable
-private fun YtmRsShowAllView(
-    section: YtmRsSection,
-    results: YtmRsSearchResults?,
+private fun SearchShowAllView(
+    section: SearchSection,
+    results: VelvetSearchResults?,
     collageThumbs: Map<String, List<String>>,
     onBack: () -> Unit,
-    onCardClick: (YtmRsCard) -> Unit,
+    onCardClick: (BrowseCard) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     if (results == null) {
@@ -1286,8 +1286,8 @@ private fun YtmRsShowAllView(
     }
     val listState = rememberLazyListState()
     val hasMore = when (section) {
-        YtmRsSection.SONGS -> results.tracksMore != null
-        YtmRsSection.VIDEOS -> results.videosMore != null
+        SearchSection.SONGS -> results.tracksMore != null
+        SearchSection.VIDEOS -> results.videosMore != null
         else -> false
     }
     LaunchedEffect(listState, section, hasMore) {
@@ -1316,7 +1316,7 @@ private fun YtmRsShowAllView(
                 fontWeight = FontWeight.Bold,
                 color = velvetColors.text,
             )
-            if (section == YtmRsSection.SONGS && results.tracks.isNotEmpty()) {
+            if (section == SearchSection.SONGS && results.tracks.isNotEmpty()) {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { PlayerConnection.play(results.tracks, 0) }) {
                     Text("Play all", color = velvetColors.accentText, fontWeight = FontWeight.SemiBold)
@@ -1325,27 +1325,27 @@ private fun YtmRsShowAllView(
         }
 
         when (section) {
-            YtmRsSection.SONGS, YtmRsSection.VIDEOS -> {
-                val list = if (section == YtmRsSection.SONGS) results.tracks else results.videos
-                val loadingMore = if (section == YtmRsSection.SONGS) results.tracksMoreLoading else results.videosMoreLoading
+            SearchSection.SONGS, SearchSection.VIDEOS -> {
+                val list = if (section == SearchSection.SONGS) results.tracks else results.videos
+                val loadingMore = if (section == SearchSection.SONGS) results.tracksMoreLoading else results.videosMoreLoading
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     itemsIndexed(list, key = { idx, s -> "all_${section.name}_${s.id}_$idx" }) { _, song ->
-                        YtmRsTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
+                        BrowseTrackRow(song = song, onClick = { PlayerConnection.playSimilarSongs(song) })
                     }
                     if (loadingMore) {
                         item(key = "show_all_loading") { LoadingBox() }
                     }
                 }
             }
-            YtmRsSection.ARTISTS, YtmRsSection.ALBUMS, YtmRsSection.PLAYLISTS -> {
+            SearchSection.ARTISTS, SearchSection.ALBUMS, SearchSection.PLAYLISTS -> {
                 val cards = when (section) {
-                    YtmRsSection.ARTISTS -> results.allArtists.ifEmpty { results.artists }
-                    YtmRsSection.ALBUMS -> results.allAlbums.ifEmpty { results.albums }
-                    YtmRsSection.PLAYLISTS -> results.allPlaylists.ifEmpty { results.playlists + results.community }
+                    SearchSection.ARTISTS -> results.allArtists.ifEmpty { results.artists }
+                    SearchSection.ALBUMS -> results.allAlbums.ifEmpty { results.albums }
+                    SearchSection.PLAYLISTS -> results.allPlaylists.ifEmpty { results.playlists + results.community }
                     else -> emptyList()
                 }
                 LazyVerticalGrid(
@@ -1357,12 +1357,12 @@ private fun YtmRsShowAllView(
                 ) {
                     gridItems(cards, key = { "grid_${it.stableKey}" }) { card ->
                         when (val t = card.target) {
-                            is YtmRsTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 136.dp) { onCardClick(card) }
-                            is YtmRsTarget.AlbumTarget -> {
+                            is BrowseTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 136.dp) { onCardClick(card) }
+                            is BrowseTarget.AlbumTarget -> {
                                 val browseId = extractBrowseIdFromUrl(t.album.url)
                                 AlbumCard(album = t.album, size = 148.dp, fallbackThumbs = browseId?.let { collageThumbs[it] }.orEmpty()) { onCardClick(card) }
                             }
-                            is YtmRsTarget.PlaylistTarget -> {
+                            is BrowseTarget.PlaylistTarget -> {
                                 val browseId = extractBrowseIdFromUrl(t.playlist.url)
                                 AlbumCard(album = t.playlist, size = 148.dp, fallbackThumbs = browseId?.let { collageThumbs[it] }.orEmpty()) { onCardClick(card) }
                             }
@@ -1446,10 +1446,10 @@ private fun FocusedRecentsView(
 private fun SearchHome(
     gridState: LazyGridState,
     langState: SearchLanguageState,
-    moodGroups: List<YtmRsMoodGroup>,
+    moodGroups: List<MoodGroup>,
     genreTiles: List<GenreTileSpec>,
     genreArtUrls: Map<String, String>,
-    onMoodClick: (YtmRsMood) -> Unit,
+    onMoodClick: (MoodTile) -> Unit,
     onGenre: (GenreTileSpec) -> Unit,
 ) {
     LazyVerticalGrid(
@@ -1471,7 +1471,7 @@ private fun SearchHome(
             SpotifyGenreTile(spec = tile, artworkUrl = genreArtUrls[tile.id], onClick = { onGenre(tile) })
         }
 
-        // 2. Live ytm-rs Moods & moments, 3. Genres — exact unified gradient tile design
+        // 2. Live Moods & moments, 3. Genres — unified gradient tile design
         moodGroups.forEachIndexed { groupIdx, group ->
             item(key = "mood_hdr_$groupIdx", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
@@ -1492,7 +1492,7 @@ private fun SearchHome(
                     val argbPrimary = 0xFF000000L or (primary.toLong() and 0xFFFFFFL)
                     val argbSecondary = (0xFFL shl 24) or ((darker.red * 255).toLong() shl 16) or ((darker.green * 255).toLong() shl 8) or (darker.blue * 255).toLong()
                     GenreTileSpec(
-                        id = "ytmrs_${mood.params}",
+                        id = "mood_${mood.params}",
                         title = mood.title,
                         subtitle = if (groupIdx == 0) "Curated moods" else "Genre playlists",
                         primaryColorArgb = argbPrimary,

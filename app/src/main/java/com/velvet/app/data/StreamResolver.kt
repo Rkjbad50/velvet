@@ -88,7 +88,7 @@ object StreamResolver {
     @Volatile
     internal var streamResolveStallThresholdMsForTest: Long? = null
 
-    // Fast-path health + Vivi Music-style per-video failed client blacklist (5-min TTL)
+    // Fast-path health + per-video failed client blacklist (5-min TTL)
     private data class FailedClients(val clients: Set<String>, val failedAtMs: Long)
     private val failedClientsByVideo = BoundedCache<String, FailedClients>(200)
     private val songHintsById = BoundedCache<String, Song>(400)
@@ -665,7 +665,7 @@ object StreamResolver {
         return accumulated
     }
 
-    /** Drops a stream that failed to play (both qualities) and marks its client failed for 5 min (Vivi Music pattern). */
+    /** Drops a stream that failed to play (both qualities) and marks its client failed for 5 min. */
     fun invalidate(videoId: String) {
         val failed = listOfNotNull(cache.remove(key(videoId, false)), cache.remove(key(videoId, true)))
         JioSaavnSource.invalidate(videoId)

@@ -11,13 +11,13 @@ All notable changes to **VELVET** are documented in this file.
 - **Zero-Seek Dual-Deck Crossfade**: Pre-warmed secondary `ExoPlayer` deck blends simultaneously with the outgoing track (`Smooth`, `Linear`, `Bass Swap`), shares the primary audio session for EQ/Boost/UHQ, and swaps active decks without `seekTo()`. Audio focus is restored after deck swap.
 - **Browse Rebuild**: Rebuilt Moods & Moments and Genres over native InnerTube parsing with shared `CategoryTopBar` / `CategoryHeroCard`, full-shelf queueing on tap, and synthetic `mood:` / `genre:` entries filtered from Recently Played.
 - **Now Playing Polish**: Dynamic proportional layout, `8dp` cover corners aligned to seekbar/title edges, wider M3 seekbar and transport dock icons, read-only flowing karaoke lyrics in italic serif, and Spotify-style queue drag settle physics.
-- **Queue & Search UX**: 3-stop queue sheet with drag reorder and swipe actions, direct YT/YTM link paste, and live `YtmRsSearch` / `YtmRsBrowse` / `FeaturedForYou` discovery stack.
+- **Queue & Search UX**: 3-stop queue sheet with drag reorder and swipe actions, direct YT/YTM link paste, and live `VelvetSearch` / `VelvetBrowse` / `FeaturedForYou` discovery stack.
 - **Home Layout & Speed Dial**: Moved "Trending now" directly below Speed Dial; Speed Dial now has two swipeable 3x3 pages (18 songs) with page indicator dots, same tap-to-play, long-press menu and impression tracking.
 
 ### Changed
-- **Search Stack Consolidation**: Removed the unused legacy `UnifiedSearchEngine` / `SearchIndex` / fusion / ranking-policy stack and its dead tests; live search uses `YtmRsSearch` + `YtmRsBrowse`.
+- **Search Stack Consolidation**: Removed the unused legacy `UnifiedSearchEngine` / `SearchIndex` / fusion / ranking-policy stack and its dead tests; live search uses `VelvetSearch` + `VelvetBrowse`.
 - **Dead Code Cleanup**: Removed unused graph/ranking/autoplay helpers (`GraphRadioEngine`, `DiversitySequencer`, `ReciprocalRankFusion`, `EndlessPlaybackController`, `RankerShadowEvaluator`, `QueueSourceLabel`) and dead `PlayerConnection` refill methods.
-- **Project Housekeeping**: Removed the separate `velvet-v2` project and YTM+ memory extras; archived historical progress logs to `docs/archive/`; refreshed README, CLAUDE, CODEBASE and RELEASING docs; CI workflow updated to Gradle 9.9.4.
+- **Project Housekeeping**: Unified naming across the codebase to VELVET-native conventions; archived historical progress logs to `docs/archive/`; refreshed README, AGENT, CODEBASE and RELEASING docs; CI workflow updated to Gradle 9.9.4.
 
 ### Fixed
 - **Build Restore**: Restored crossfade curve types (`CrossfadeStyle`, `CrossfadeGains`, `CrossfadeCurve`), made queue reorder synchronous through `QueueManager.update`, and fixed `PlaybackService.onTrimMemory` to cancel cleanup safely without nonexistent APIs.

@@ -306,16 +306,16 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
             libraryIndex = libraryIndex,
             featureRepository = trackFeatureRepository,
             directYtmRadioProvider = { seed ->
-                // Exact grapedjuice/ytm-rs radio logic (RDAMVM{id}, params="wAEB8gECeAE%3D",
+                // Direct Song Radio (RDAMVM{id}, params="wAEB8gECeAE%3D",
                 // AUTOMIX_SETTING_NORMAL, playlistPanelVideoWrapperRenderer unwrap, audio-only preference)
-                val ytmRsRadio = runCatching {
-                    com.velvet.app.search.YtmRsBrowse.radio(
+                val radioTracks = runCatching {
+                    com.velvet.app.search.VelvetBrowse.radio(
                         videoId = seed.id,
                         limit = 28,
                     )
                 }.getOrDefault(emptyList())
-                if (ytmRsRadio.size >= 10) {
-                    ytmRsRadio
+                if (radioTracks.size >= 10) {
+                    radioTracks
                 } else {
                     val directClone = runCatching {
                         com.velvet.app.data.YouTubeMusicInnertube.fetchDirectAutoplayClone(
@@ -325,7 +325,7 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
                             seedArtist = seed.artist,
                         )
                     }.getOrDefault(emptyList())
-                    val merged = (ytmRsRadio + directClone).distinctBy { it.id }
+                    val merged = (radioTracks + directClone).distinctBy { it.id }
                     if (merged.size >= 10) {
                         merged
                     } else {
@@ -499,7 +499,7 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
             }
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "PERF-DEBUG",
-                "onTrimMemory level=$level flushed state & cleared Coil + InnerTube/YtmRsBrowse caches",
+                "onTrimMemory level=$level flushed state & cleared Coil + InnerTube/VelvetBrowse caches",
             )
         }
     }

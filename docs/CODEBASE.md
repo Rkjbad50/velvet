@@ -31,7 +31,7 @@ VelvetApp.kt              Application setup, singletons, network callback
 data/                     InnerTube/NewPipe extraction, JioSaavn, library, backup, updates, charts
 playback/                 PlaybackService, QueueManager, crossfade, audio effects, checkpointing
 recommendation/           Autoplay/radio engine, ranking, identity, filtering, graph, sequencing
-search/                   YtmRsSearch, YtmRsBrowse, FeaturedForYou (live discovery stack)
+search/                   VelvetSearch, VelvetBrowse, FeaturedForYou (live discovery stack)
 diagnostics/              Logs, crash handler, queue health, soak tester
 ui/                       Compose screens, PlayerConnection bridge, queue sheet, now playing
 app/src/test/             JVM unit tests (JUnit 4)
@@ -69,8 +69,8 @@ docs/                    CODEBASE.md, RELEASING.md, archive/ (historical progres
 
 ## 5. Discovery & Search (`search/`, `ui/SearchScreen.kt`, `ui/ArtistScreen.kt`)
 
-- **`YtmRsSearch.kt`**: Live InnerTube search implementation, parallel filtered/unfiltered queries, result merging, continuations and filter parameters.
-- **`YtmRsBrowse.kt`**: InnerTube home shelves, Moods & Moments, Genres, albums, playlists, artist pages and Song Radio (`RDAMVM{id}`).
+- **`VelvetSearch.kt`**: Live InnerTube search implementation, parallel filtered/unfiltered queries, result merging, continuations and filter parameters.
+- **`VelvetBrowse.kt`**: InnerTube home shelves, Moods & Moments, Genres, albums, playlists, artist pages and Song Radio (`RDAMVM{id}`).
 - **`FeaturedForYou.kt`**: Dynamic "Featured for you" album selection from listening language/region/activity.
 - **`SearchScreen.kt`**: Search UI, suggestions, direct YT/YTM link paste, filtered results, category/browse entry points (Browse genres, Moods & moments, Genres).
 - **`MoodGenreScreen.kt`, `GenreDiscovery.kt`, `BrowseControls.kt`**: Browse category screens sharing `CategoryTopBar` and `CategoryHeroCard`, full-shelf queueing on tap, deduplicated lazy keys, Recently Played filtering of synthetic `mood:`/`genre:` entries.

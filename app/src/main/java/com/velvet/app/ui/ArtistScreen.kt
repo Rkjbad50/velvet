@@ -66,17 +66,17 @@ import com.velvet.app.data.RecentType
 import com.velvet.app.data.Song
 import com.velvet.app.data.YouTube
 import com.velvet.app.data.formatCount
-import com.velvet.app.search.YtmRsArtistPage
-import com.velvet.app.search.YtmRsBrowse
-import com.velvet.app.search.YtmRsCard
-import com.velvet.app.search.YtmRsShelf
-import com.velvet.app.search.YtmRsTarget
+import com.velvet.app.search.BrowseArtistPage
+import com.velvet.app.search.VelvetBrowse
+import com.velvet.app.search.BrowseCard
+import com.velvet.app.search.BrowseShelf
+import com.velvet.app.search.BrowseTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 class ArtistViewModel : ViewModel() {
-    var page by mutableStateOf<YtmRsArtistPage?>(null)
+    var page by mutableStateOf<BrowseArtistPage?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -91,14 +91,14 @@ class ArtistViewModel : ViewModel() {
         loading = true
         viewModelScope.launch {
             try {
-                // Primary: exact ytm-rs InnerTube WEB_REMIX artist page
-                val ytm = runCatching { YtmRsBrowse.artist(artist.url, forceRefresh = force) }.getOrNull()
+                // Primary: InnerTube WEB_REMIX artist page
+                val ytm = runCatching { VelvetBrowse.artist(artist.url, forceRefresh = force) }.getOrNull()
                 if (ytm != null) {
                     page = ytm
                 } else {
                     // Graceful fallback to NewPipe channel page
                     val np = YouTube.artistPage(artist.url, artist.name)
-                    page = YtmRsArtistPage(
+                    page = BrowseArtistPage(
                         id = artist.url,
                         name = np.artist.name.ifBlank { artist.name },
                         banner = np.banner ?: np.artist.thumb ?: artist.thumb,
@@ -110,20 +110,20 @@ class ArtistViewModel : ViewModel() {
                         topPlaylistId = null,
                         releaseShelves = if (np.albums.isNotEmpty()) {
                             listOf(
-                                YtmRsShelf(
+                                BrowseShelf(
                                     title = "Albums & Singles",
                                     cards = np.albums.map {
-                                        YtmRsCard(it.title, it.subtitle, it.thumb, round = false, target = YtmRsTarget.AlbumTarget(it))
+                                        BrowseCard(it.title, it.subtitle, it.thumb, round = false, target = BrowseTarget.AlbumTarget(it))
                                     },
                                 ),
                             )
                         } else emptyList(),
                         videos = np.videos.map {
-                            YtmRsCard(it.title, it.artist, it.thumb, round = false, target = YtmRsTarget.SongTarget(it))
+                            BrowseCard(it.title, it.artist, it.thumb, round = false, target = BrowseTarget.SongTarget(it))
                         },
                         playlists = emptyList(),
                         similar = np.related.map {
-                            YtmRsCard(it.name, "Artist", it.thumb, round = true, target = YtmRsTarget.ArtistTarget(it))
+                            BrowseCard(it.name, "Artist", it.thumb, round = true, target = BrowseTarget.ArtistTarget(it))
                         },
                     )
                 }
@@ -153,7 +153,7 @@ private fun formatArtistPlays(count: Long): String = when {
 }
 
 /**
- * Artist page redesigned from scratch after grapedjuice/ytm-rs:
+ * Artist page powered by InnerTube WEB_REMIX:
  * - Cinematic hero banner with smooth multi-stop scrim, bold artist name, subscribers & monthly audience
  * - Clean action row: Play, Shuffle, Radio, Follow heart
  * - Top songs with crisp 2-line play counts + Show all
@@ -161,7 +161,7 @@ private fun formatArtistPlays(count: Long): String = when {
  */
 @Composable
 fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
-    val vm: ArtistViewModel = viewModel(key = "artist-ytmrs-" + artist.url)
+    val vm: ArtistViewModel = viewModel(key = "artist-" + artist.url)
     LaunchedEffect(artist.url) { vm.load(artist) }
 
     val nav = LocalNav.current
@@ -189,12 +189,12 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
     }
     val sessionId = "artist:${artist.url}"
 
-    fun openCard(card: YtmRsCard) {
+    fun openCard(card: BrowseCard) {
         when (val t = card.target) {
-            is YtmRsTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
-            is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
-            is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
-            is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+            is BrowseTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
+            is BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
         }
     }
 
@@ -346,7 +346,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                                     }.filter { it.isNotBlank() }.toSet()
 
                                     val fetched = runCatching {
-                                        YtmRsBrowse.radio(videoId = seed.id, mixPlaylistId = page?.mixPlaylistId, limit = 30)
+                                        VelvetBrowse.radio(videoId = seed.id, mixPlaylistId = page?.mixPlaylistId, limit = 30)
                                     }.getOrDefault(emptyList())
 
                                     // Keep Artist Radio strictly anchored to the artist + YouTube's related artists
@@ -480,7 +480,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
                                 items(shelf.cards, key = { "rel_${sIdx}_${it.stableKey}" }) { card ->
-                                    val album = (card.target as? YtmRsTarget.AlbumTarget)?.album ?: return@items
+                                    val album = (card.target as? BrowseTarget.AlbumTarget)?.album ?: return@items
                                     AlbumCard(album = album, size = 150.dp) { openCard(card) }
                                 }
                             }
@@ -505,7 +505,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
                                 items(page.videos, key = { "av_${it.stableKey}" }) { card ->
-                                    val song = (card.target as? YtmRsTarget.SongTarget)?.song ?: return@items
+                                    val song = (card.target as? BrowseTarget.SongTarget)?.song ?: return@items
                                     AlbumCard(
                                         album = AlbumRef(url = song.id, title = song.title, subtitle = card.subtitle, thumb = song.thumb, isAlbum = false),
                                         size = 160.dp,
@@ -533,7 +533,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
                                 items(page.playlists, key = { "ap_${it.stableKey}" }) { card ->
-                                    val pl = (card.target as? YtmRsTarget.PlaylistTarget)?.playlist ?: return@items
+                                    val pl = (card.target as? BrowseTarget.PlaylistTarget)?.playlist ?: return@items
                                     AlbumCard(album = pl, size = 150.dp) { openCard(card) }
                                 }
                             }
@@ -558,7 +558,7 @@ fun ArtistScreen(artist: ArtistRef, onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 items(page.similar, key = { "as_${it.stableKey}" }) { card ->
-                                    val rel = (card.target as? YtmRsTarget.ArtistTarget)?.artist ?: return@items
+                                    val rel = (card.target as? BrowseTarget.ArtistTarget)?.artist ?: return@items
                                     ArtistCircle(artist = rel) { openCard(card) }
                                 }
                             }

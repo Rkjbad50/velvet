@@ -6,7 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class YtmRsSearchTest {
+class VelvetSearchTest {
 
     @Test
     fun parseLead_extractsTopArtistSpellingAndShelves() {
@@ -84,12 +84,12 @@ class YtmRsSearchTest {
               }
             }
         """.trimIndent()
-        val lead = YtmRsSearch.parseLead(JsonParser.`object`().from(raw))
+        val lead = VelvetSearch.parseLead(JsonParser.`object`().from(raw))
         assertNotNull(lead.top)
         assertEquals("Arijit Singh", lead.top!!.title)
         assertTrue(lead.top!!.round)
-        assertTrue(lead.top!!.target is YtmRsTarget.ArtistTarget)
-        assertEquals(YtmRsSpelling.DidYouMean("arijit singh"), lead.spelling)
+        assertTrue(lead.top!!.target is BrowseTarget.ArtistTarget)
+        assertEquals(SearchSpelling.DidYouMean("arijit singh"), lead.spelling)
         assertEquals(1, lead.albums.size)
         assertEquals("Aashiqui 2", lead.albums[0].title)
     }
@@ -127,7 +127,7 @@ class YtmRsSearchTest {
               }
             }
         """.trimIndent()
-        val page = YtmRsSearch.parseTrackPage(JsonParser.`object`().from(raw))
+        val page = VelvetSearch.parseTrackPage(JsonParser.`object`().from(raw))
         assertEquals(1, page.tracks.size)
         assertEquals("dQw4w9WgXcQ", page.tracks[0].id)
         assertEquals("Rick Astley", page.tracks[0].artist)
@@ -165,7 +165,7 @@ class YtmRsSearchTest {
               ]
             }
         """.trimIndent()
-        val sug = YtmRsSearch.parseSuggestionsResponse(JsonParser.`object`().from(raw))
+        val sug = VelvetSearch.parseSuggestionsResponse(JsonParser.`object`().from(raw))
         assertEquals(listOf("kesariya"), sug.terms)
         assertEquals(1, sug.hits.size)
         assertEquals("Kesariya", sug.hits[0].title)

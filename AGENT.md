@@ -34,8 +34,7 @@ Current state (as of 2026-12-28):
 - `versionName = "2.0.0"`, default `BUILD_NUMBER = 230` (override with env for builds).
   `compileSdk 37`, `minSdk 31`, `targetSdk 36`, AGP 9.5.3, Kotlin 2.5.0,
   Compose BOM 2026.12.00, Media3 1.12.0-rc02, Gradle 9.9.4.
-- The separate `velvet-v2` project and YTM+ branding/extras were removed on
-  2026-12-28. Do not recreate them.
+- Standalone VELVET codebase (legacy `YtmRs*` / `Vivi*` names renamed to VELVET-native names on 2026-12-29).
 
 Invariants (never break):
  - `QueueManager` (`playback/PlayerQueueManager.kt`) is the single owner of playback
@@ -51,7 +50,7 @@ Invariants (never break):
    `ArtistLanguageMap`, `TasteProfile`, `DismissedTrackRegistry`,
    `OfficialSourceRegistry`, `ReleaseAudioClassifier`, `RecordingIdentityResolver`.
    It alone decides what plays next. Original studio audio only in Autoplay/Radio.
- - Search is `YtmRsSearch` + `YtmRsBrowse` + `FeaturedForYou` over native InnerTube.
+ - Search is `VelvetSearch` + `VelvetBrowse` + `FeaturedForYou` over native InnerTube.
    The old `UnifiedSearchEngine` / `SearchIndex` / ranking-policy stack was removed
    on 2026-12-28; do not bring it back.
  - Stream resolution: `StreamResolver` tries JioSaavn `320K AAC` first, then YouTube

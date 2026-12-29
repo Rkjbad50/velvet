@@ -1,4 +1,4 @@
-﻿package com.velvet.app.ui
+package com.velvet.app.ui
 
 import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
@@ -224,11 +224,11 @@ private fun MiniPlayerTrackContent(song: Song, modifier: Modifier = Modifier) {
 }
 
 /**
- * Theme-aware Vivi Music-inspired 3-stop vertical gradient:
+ * Theme-aware 3-stop vertical ambient gradient:
  * - Dark themes: rich saturated artwork hue fading smoothly into the active theme's `background`.
  * - Light themes: airy pastel-tinted artwork wash fading cleanly into the active theme's `background`.
  */
-private fun viviGradientStops(base: Color, themeBackground: Color, isDark: Boolean): List<Color> {
+private fun ambientGradientStops(base: Color, themeBackground: Color, isDark: Boolean): List<Color> {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(base.toArgb(), hsv)
     if (isDark) {
@@ -805,7 +805,7 @@ fun NowPlayingScreen(
             val accent = velvetColors.accent
             val artColor = rememberArtColor(song.thumb, fallback = accent)
             val themeBg = velvetColors.background
-            val gradientColors = remember(artColor, themeBg, isDark) { viviGradientStops(artColor, themeBg, isDark) }
+            val gradientColors = remember(artColor, themeBg, isDark) { ambientGradientStops(artColor, themeBg, isDark) }
             val isPlaying = PlayerConnection.isPlaying
             val reduceAnimations = LocalReduceAnimations.current
             val gradSpec: androidx.compose.animation.core.AnimationSpec<Color> =
@@ -813,17 +813,17 @@ fun NowPlayingScreen(
             val topStop by androidx.compose.animation.animateColorAsState(
                 targetValue = gradientColors[0],
                 animationSpec = gradSpec,
-                label = "viviGradTop",
+                label = "gradTop",
             )
             val midStop by androidx.compose.animation.animateColorAsState(
                 targetValue = gradientColors[1],
                 animationSpec = gradSpec,
-                label = "viviGradMid",
+                label = "gradMid",
             )
             val bottomStop by androidx.compose.animation.animateColorAsState(
                 targetValue = gradientColors[2],
                 animationSpec = gradSpec,
-                label = "viviGradBottom",
+                label = "gradBottom",
             )
             // Always opaque theme background base + smooth per-stop color morph (zero flash, zero jitter)
             Box(

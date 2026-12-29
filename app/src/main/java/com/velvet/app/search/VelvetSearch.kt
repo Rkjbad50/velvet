@@ -15,8 +15,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-/** Exact InnerTube WEB_REMIX search filter params ported verbatim from ytm-rs (src/ytm.rs). */
-enum class YtmRsFilter(val params: String) {
+/** InnerTube WEB_REMIX search filter params. */
+enum class SearchFilter(val params: String) {
     SONGS("EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
     ALBUMS("EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
     ARTISTS("EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
@@ -25,69 +25,69 @@ enum class YtmRsFilter(val params: String) {
     VIDEOS("EgWKAQIQAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
 }
 
-sealed interface YtmRsSpelling {
-    data class ShowingFor(val query: String) : YtmRsSpelling
-    data class DidYouMean(val query: String) : YtmRsSpelling
+sealed interface SearchSpelling {
+    data class ShowingFor(val query: String) : SearchSpelling
+    data class DidYouMean(val query: String) : SearchSpelling
 }
 
-sealed interface YtmRsTarget {
-    data class SongTarget(val song: Song) : YtmRsTarget
-    data class ArtistTarget(val artist: ArtistRef) : YtmRsTarget
-    data class AlbumTarget(val album: AlbumRef) : YtmRsTarget
-    data class PlaylistTarget(val playlist: AlbumRef) : YtmRsTarget
+sealed interface BrowseTarget {
+    data class SongTarget(val song: Song) : BrowseTarget
+    data class ArtistTarget(val artist: ArtistRef) : BrowseTarget
+    data class AlbumTarget(val album: AlbumRef) : BrowseTarget
+    data class PlaylistTarget(val playlist: AlbumRef) : BrowseTarget
 }
 
-data class YtmRsCard(
+data class BrowseCard(
     val title: String,
     val subtitle: String,
     val thumb: String?,
     val round: Boolean,
-    val target: YtmRsTarget,
+    val target: BrowseTarget,
 ) {
     val stableKey: String
         get() = when (val t = target) {
-            is YtmRsTarget.SongTarget -> "s:${t.song.id}"
-            is YtmRsTarget.ArtistTarget -> "a:${t.artist.url}"
-            is YtmRsTarget.AlbumTarget -> "al:${t.album.url}"
-            is YtmRsTarget.PlaylistTarget -> "pl:${t.playlist.url}"
+            is BrowseTarget.SongTarget -> "s:${t.song.id}"
+            is BrowseTarget.ArtistTarget -> "a:${t.artist.url}"
+            is BrowseTarget.AlbumTarget -> "al:${t.album.url}"
+            is BrowseTarget.PlaylistTarget -> "pl:${t.playlist.url}"
         }
 }
 
-data class YtmRsTrackPage(
+data class TrackPage(
     val tracks: List<Song> = emptyList(),
     val continuation: String? = null,
 )
 
-data class YtmRsLead(
-    val top: YtmRsCard? = null,
-    val spelling: YtmRsSpelling? = null,
-    val artists: List<YtmRsCard> = emptyList(),
-    val albums: List<YtmRsCard> = emptyList(),
-    val playlists: List<YtmRsCard> = emptyList(),
+data class VelvetSearchLead(
+    val top: BrowseCard? = null,
+    val spelling: SearchSpelling? = null,
+    val artists: List<BrowseCard> = emptyList(),
+    val albums: List<BrowseCard> = emptyList(),
+    val playlists: List<BrowseCard> = emptyList(),
 )
 
-data class YtmRsSuggestions(
+data class SearchSuggestions(
     val terms: List<String> = emptyList(),
-    val hits: List<YtmRsCard> = emptyList(),
+    val hits: List<BrowseCard> = emptyList(),
 )
 
-data class YtmRsSearchResults(
+data class VelvetSearchResults(
     val query: String,
-    val top: YtmRsCard? = null,
-    val spelling: YtmRsSpelling? = null,
+    val top: BrowseCard? = null,
+    val spelling: SearchSpelling? = null,
     val tracks: List<Song> = emptyList(),
     val tracksMore: String? = null,
     val tracksMoreLoading: Boolean = false,
     val videos: List<Song> = emptyList(),
     val videosMore: String? = null,
     val videosMoreLoading: Boolean = false,
-    val artists: List<YtmRsCard> = emptyList(),
-    val albums: List<YtmRsCard> = emptyList(),
-    val playlists: List<YtmRsCard> = emptyList(),
-    val community: List<YtmRsCard> = emptyList(),
-    val allArtists: List<YtmRsCard> = emptyList(),
-    val allAlbums: List<YtmRsCard> = emptyList(),
-    val allPlaylists: List<YtmRsCard> = emptyList(),
+    val artists: List<BrowseCard> = emptyList(),
+    val albums: List<BrowseCard> = emptyList(),
+    val playlists: List<BrowseCard> = emptyList(),
+    val community: List<BrowseCard> = emptyList(),
+    val allArtists: List<BrowseCard> = emptyList(),
+    val allAlbums: List<BrowseCard> = emptyList(),
+    val allPlaylists: List<BrowseCard> = emptyList(),
     val usedFallback: Boolean = false,
 ) {
     val isEmpty: Boolean
@@ -100,7 +100,7 @@ data class YtmRsSearchResults(
             top == null
 }
 
-enum class YtmRsSection(val title: String) {
+enum class SearchSection(val title: String) {
     SONGS("Songs"),
     VIDEOS("Videos"),
     ARTISTS("Artists"),
@@ -109,17 +109,17 @@ enum class YtmRsSection(val title: String) {
 }
 
 /**
- * Direct Kotlin port of grapedjuice/ytm-rs search engine (src/ytm.rs + src/backend.rs).
+ * Native InnerTube WEB_REMIX search engine for VELVET.
  *
  * Design principles:
  * - Zero fake local re-ranking, zero language prefix mangling, zero dropped results.
  * - 7-way parallel WEB_REMIX fan-out: unfiltered lead + Songs + Videos + Albums + Artists +
  *   Playlists + Community playlists.
- * - Exact ytm-rs merge rule: lead's ranked shelves appear on the main page; filtered searches
+ * - Merge rule: lead's ranked shelves appear on the main page; filtered searches
  *   populate "Show all" (or the main shelf when the lead returned none of that kind).
  * - Automatic NewPipe backup ONLY if YouTube Music returns empty (e.g. HTTP 403/429).
  */
-object YtmRsSearch {
+object VelvetSearch {
 
     private const val YTM_ORIGIN = "https://music.youtube.com"
     private val REJECTED_EMPTY_DURATION = Regex("""^\d+:\d{2}(:\d{2})?$""")
@@ -134,20 +134,20 @@ object YtmRsSearch {
         fallback
     }
 
-    /** 7-way parallel search matching ytm-rs `Backend::search`. */
-    suspend fun searchAll(query: String): YtmRsSearchResults = coroutineScope {
+    /** 7-way parallel search over InnerTube WEB_REMIX. */
+    suspend fun searchAll(query: String): VelvetSearchResults = coroutineScope {
         val clean = query.trim()
-        if (clean.isEmpty()) return@coroutineScope YtmRsSearchResults(query = clean)
+        if (clean.isEmpty()) return@coroutineScope VelvetSearchResults(query = clean)
         val gl = AppDisplayLocale.gl()
         val hl = AppDisplayLocale.hl()
 
-        val leadDef = async(Dispatchers.IO) { safeCall(YtmRsLead()) { searchLead(clean, gl, hl) } }
-        val songsDef = async(Dispatchers.IO) { safeCall(YtmRsTrackPage()) { searchTrackPage(clean, YtmRsFilter.SONGS, gl, hl) } }
-        val videosDef = async(Dispatchers.IO) { safeCall(YtmRsTrackPage()) { searchTrackPage(clean, YtmRsFilter.VIDEOS, gl, hl) } }
-        val albumsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.ALBUMS, gl, hl) } }
-        val artistsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.ARTISTS, gl, hl) } }
-        val playlistsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.PLAYLISTS, gl, hl) } }
-        val communityDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, YtmRsFilter.COMMUNITY, gl, hl) } }
+        val leadDef = async(Dispatchers.IO) { safeCall(VelvetSearchLead()) { searchLead(clean, gl, hl) } }
+        val songsDef = async(Dispatchers.IO) { safeCall(TrackPage()) { searchTrackPage(clean, SearchFilter.SONGS, gl, hl) } }
+        val videosDef = async(Dispatchers.IO) { safeCall(TrackPage()) { searchTrackPage(clean, SearchFilter.VIDEOS, gl, hl) } }
+        val albumsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, SearchFilter.ALBUMS, gl, hl) } }
+        val artistsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, SearchFilter.ARTISTS, gl, hl) } }
+        val playlistsDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, SearchFilter.PLAYLISTS, gl, hl) } }
+        val communityDef = async(Dispatchers.IO) { safeCall(emptyList()) { searchCards(clean, SearchFilter.COMMUNITY, gl, hl) } }
 
         val lead = leadDef.await()
         val songs = songsDef.await()
@@ -155,18 +155,18 @@ object YtmRsSearch {
         val albumsFound = albumsDef.await()
         val artistsFound = artistsDef.await()
         val playlistsFound = playlistsDef.await()
-        val communityFound = communityDef.await().filter { it.target is YtmRsTarget.PlaylistTarget }
+        val communityFound = communityDef.await().filter { it.target is BrowseTarget.PlaylistTarget }
 
-        // Exact ytm-rs merge rule: lead's picks lead the shelf; filtered results fill Show all.
+        // Lead's picks lead the shelf; filtered results fill Show all.
         val (albums, allAlbums) = ranked(lead.albums, albumsFound)
         val (artists, allArtists) = ranked(lead.artists, artistsFound)
         val (playlists, community, allPlaylists) = if (lead.playlists.isEmpty()) {
-            Triple(playlistsFound, communityFound, emptyList<YtmRsCard>())
+            Triple(playlistsFound, communityFound, emptyList<BrowseCard>())
         } else {
-            Triple(lead.playlists, emptyList<YtmRsCard>(), (playlistsFound + communityFound).distinctBy { it.stableKey })
+            Triple(lead.playlists, emptyList<BrowseCard>(), (playlistsFound + communityFound).distinctBy { it.stableKey })
         }
 
-        val combined = YtmRsSearchResults(
+        val combined = VelvetSearchResults(
             query = clean,
             top = lead.top,
             spelling = lead.spelling,
@@ -190,57 +190,57 @@ object YtmRsSearch {
             runCatching { YouTube.searchAllRelaxed(clean) }.getOrNull()
         } ?: return@coroutineScope combined
 
-        YtmRsSearchResults(
+        VelvetSearchResults(
             query = clean,
             tracks = fallback.songs,
             artists = fallback.artists.map {
-                YtmRsCard(it.name, "Artist", it.thumb, round = true, target = YtmRsTarget.ArtistTarget(it))
+                BrowseCard(it.name, "Artist", it.thumb, round = true, target = BrowseTarget.ArtistTarget(it))
             },
             albums = fallback.albums.map {
-                YtmRsCard(it.title, it.subtitle, it.thumb, round = false, target = YtmRsTarget.AlbumTarget(it))
+                BrowseCard(it.title, it.subtitle, it.thumb, round = false, target = BrowseTarget.AlbumTarget(it))
             },
             playlists = fallback.playlists.map {
-                YtmRsCard(it.title, it.subtitle, it.thumb, round = false, target = YtmRsTarget.PlaylistTarget(it))
+                BrowseCard(it.title, it.subtitle, it.thumb, round = false, target = BrowseTarget.PlaylistTarget(it))
             },
             usedFallback = true,
         )
     }
 
-    suspend fun searchMore(token: String): YtmRsTrackPage = withContext(Dispatchers.IO) {
-        if (token.isBlank()) return@withContext YtmRsTrackPage()
+    suspend fun searchMore(token: String): TrackPage = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext TrackPage()
         val root = YouTubeMusicInnertube.callWebRemixJson(
             endpoint = "search",
             bodyBuilder = { put("continuation", token) },
             glOverride = AppDisplayLocale.gl(),
             hlOverride = AppDisplayLocale.hl(),
-        ) ?: return@withContext YtmRsTrackPage()
+        ) ?: return@withContext TrackPage()
         parseTrackPage(root)
     }
 
-    suspend fun suggestions(input: String): YtmRsSuggestions = withContext(Dispatchers.IO) {
+    suspend fun suggestions(input: String): SearchSuggestions = withContext(Dispatchers.IO) {
         val clean = input.trim()
-        if (clean.isEmpty()) return@withContext YtmRsSuggestions()
+        if (clean.isEmpty()) return@withContext SearchSuggestions()
         val root = YouTubeMusicInnertube.callWebRemixJson(
             endpoint = "music/get_search_suggestions",
             bodyBuilder = { put("input", clean) },
             glOverride = AppDisplayLocale.gl(),
             hlOverride = AppDisplayLocale.hl(),
-        ) ?: return@withContext YtmRsSuggestions()
+        ) ?: return@withContext SearchSuggestions()
         parseSuggestionsResponse(root)
     }
 
-    private fun searchLead(query: String, gl: String, hl: String): YtmRsLead {
+    private fun searchLead(query: String, gl: String, hl: String): VelvetSearchLead {
         val root = YouTubeMusicInnertube.callWebRemixJson(
             endpoint = "search",
             bodyBuilder = { put("query", query) },
             glOverride = gl,
             hlOverride = hl,
             recordSearchStatus = true,
-        ) ?: return YtmRsLead()
+        ) ?: return VelvetSearchLead()
         return parseLead(root)
     }
 
-    private fun searchTrackPage(query: String, filter: YtmRsFilter, gl: String, hl: String): YtmRsTrackPage {
+    private fun searchTrackPage(query: String, filter: SearchFilter, gl: String, hl: String): TrackPage {
         val root = YouTubeMusicInnertube.callWebRemixJson(
             endpoint = "search",
             bodyBuilder = {
@@ -249,12 +249,12 @@ object YtmRsSearch {
             },
             glOverride = gl,
             hlOverride = hl,
-            recordSearchStatus = filter == YtmRsFilter.SONGS,
-        ) ?: return YtmRsTrackPage()
+            recordSearchStatus = filter == SearchFilter.SONGS,
+        ) ?: return TrackPage()
         return parseTrackPage(root)
     }
 
-    internal fun searchCards(query: String, filter: YtmRsFilter, gl: String, hl: String): List<YtmRsCard> {
+    internal fun searchCards(query: String, filter: SearchFilter, gl: String, hl: String): List<BrowseCard> {
         val root = YouTubeMusicInnertube.callWebRemixJson(
             endpoint = "search",
             bodyBuilder = {
@@ -270,7 +270,7 @@ object YtmRsSearch {
         }.distinctBy { it.stableKey }
     }
 
-    private fun ranked(picks: List<YtmRsCard>, found: List<YtmRsCard>): Pair<List<YtmRsCard>, List<YtmRsCard>> =
+    private fun ranked(picks: List<BrowseCard>, found: List<BrowseCard>): Pair<List<BrowseCard>, List<BrowseCard>> =
         if (picks.isEmpty()) found to emptyList() else picks to found
 
     // ---------------------------------------------------------------- pure JSON parsers (unit-testable)
@@ -340,22 +340,22 @@ object YtmRsSearch {
         return rows to token
     }
 
-    internal fun parseTrackPage(v: JsonObject): YtmRsTrackPage {
+    internal fun parseTrackPage(v: JsonObject): TrackPage {
         val (rows, cont) = extractSearchPageRows(v)
         val tracks = rows.mapNotNull { row ->
             parseListItemSong(row.getObject("musicResponsiveListItemRenderer"))
         }.distinctBy { it.id }
-        return YtmRsTrackPage(tracks = tracks, continuation = cont)
+        return TrackPage(tracks = tracks, continuation = cont)
     }
 
-    internal fun parseLead(v: JsonObject): YtmRsLead {
-        var top: YtmRsCard? = null
-        var spelling: YtmRsSpelling? = null
-        val artists = mutableListOf<YtmRsCard>()
-        val albums = mutableListOf<YtmRsCard>()
-        val playlists = mutableListOf<YtmRsCard>()
+    internal fun parseLead(v: JsonObject): VelvetSearchLead {
+        var top: BrowseCard? = null
+        var spelling: SearchSpelling? = null
+        val artists = mutableListOf<BrowseCard>()
+        val albums = mutableListOf<BrowseCard>()
+        val playlists = mutableListOf<BrowseCard>()
 
-        val tabs = v.getObject("contents").getObject("tabbedSearchResultsRenderer").getArray("tabs") ?: return YtmRsLead()
+        val tabs = v.getObject("contents").getObject("tabbedSearchResultsRenderer").getArray("tabs") ?: return VelvetSearchLead()
         var pickedTab: JsonObject? = null
         for (i in 0 until tabs.size) {
             val tr = tabs.getObject(i)?.getObject("tabRenderer") ?: continue
@@ -364,8 +364,8 @@ object YtmRsSearch {
                 break
             }
         }
-        val tab = pickedTab ?: tabs.getObject(0)?.getObject("tabRenderer") ?: return YtmRsLead()
-        val sections = tab.getObject("content").getObject("sectionListRenderer").getArray("contents") ?: return YtmRsLead()
+        val tab = pickedTab ?: tabs.getObject(0)?.getObject("tabRenderer") ?: return VelvetSearchLead()
+        val sections = tab.getObject("content").getObject("sectionListRenderer").getArray("contents") ?: return VelvetSearchLead()
 
         for (i in 0 until sections.size) {
             val s = sections.getObject(i) ?: continue
@@ -377,10 +377,10 @@ object YtmRsSearch {
                 val item = itemContents.getObject(j) ?: continue
                 if (item.has("showingResultsForRenderer")) {
                     runsText(item.getObject("showingResultsForRenderer").getObject("correctedQuery").getArray("runs"))
-                        ?.let { spelling = YtmRsSpelling.ShowingFor(it) }
+                        ?.let { spelling = SearchSpelling.ShowingFor(it) }
                 } else if (item.has("didYouMeanRenderer")) {
                     runsText(item.getObject("didYouMeanRenderer").getObject("correctedQuery").getArray("runs"))
-                        ?.let { spelling = YtmRsSpelling.DidYouMean(it) }
+                        ?.let { spelling = SearchSpelling.DidYouMean(it) }
                 }
                 val row = item.getObject("musicResponsiveListItemRenderer")
                 if (row.isEmpty()) continue
@@ -392,7 +392,7 @@ object YtmRsSearch {
                 }
             }
         }
-        return YtmRsLead(
+        return VelvetSearchLead(
             top = top,
             spelling = spelling,
             artists = artists.distinctBy { it.stableKey },
@@ -401,7 +401,7 @@ object YtmRsSearch {
         )
     }
 
-    internal fun parseTopCard(r: JsonObject): YtmRsCard? {
+    internal fun parseTopCard(r: JsonObject): BrowseCard? {
         if (r.isEmpty()) return null
         val title = runsText(r.getObject("title").getArray("runs")) ?: return null
         val titleRuns = r.getObject("title").getArray("runs")
@@ -412,7 +412,7 @@ object YtmRsSearch {
         val thumb = extractBestThumb(r.getObject("thumbnail").getObject("musicThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"))
 
         val videoId = nav.getObject("watchEndpoint").getString("videoId")?.takeIf(::isValidVideoId)
-        val target: YtmRsTarget = if (videoId != null) {
+        val target: BrowseTarget = if (videoId != null) {
             val (artist, artistUrl, album, dur, plays) = parseMetaRuns(subRuns)
             val song = Song(
                 id = videoId,
@@ -426,13 +426,13 @@ object YtmRsSearch {
                 isYouTubeMusicCatalog = true,
                 viewCount = plays,
             )
-            YtmRsTarget.SongTarget(song)
+            BrowseTarget.SongTarget(song)
         } else {
             parseTarget(nav, title, subtitle, thumb) ?: return null
         }
 
-        val isRound = target is YtmRsTarget.ArtistTarget
-        return YtmRsCard(
+        val isRound = target is BrowseTarget.ArtistTarget
+        return BrowseCard(
             title = title,
             subtitle = subtitle,
             thumb = thumb,
@@ -441,10 +441,10 @@ object YtmRsSearch {
         )
     }
 
-    internal fun parseSuggestionsResponse(v: JsonObject): YtmRsSuggestions {
+    internal fun parseSuggestionsResponse(v: JsonObject): SearchSuggestions {
         val terms = mutableListOf<String>()
-        val hits = mutableListOf<YtmRsCard>()
-        val contents = v.getArray("contents") ?: return YtmRsSuggestions()
+        val hits = mutableListOf<BrowseCard>()
+        val contents = v.getArray("contents") ?: return SearchSuggestions()
         val items = mutableListOf<JsonObject>()
         for (i in 0 until contents.size) {
             val sec = contents.getObject(i) ?: continue
@@ -471,26 +471,26 @@ object YtmRsSearch {
                 parseSuggestedHit(row)?.let { hits.add(it) }
             }
         }
-        return YtmRsSuggestions(
+        return SearchSuggestions(
             terms = terms.distinct(),
             hits = hits.distinctBy { it.stableKey },
         )
     }
 
-    private fun parseSuggestedHit(r: JsonObject): YtmRsCard? {
+    private fun parseSuggestedHit(r: JsonObject): BrowseCard? {
         parseListCard(r)?.let { return it }
         val song = parseListItemSong(r) ?: return null
         val subText = runsText(flexColumnRuns(r, 1)).orEmpty()
-        return YtmRsCard(
+        return BrowseCard(
             title = song.title,
             subtitle = subText.ifBlank { song.artist },
             thumb = song.thumb,
             round = false,
-            target = YtmRsTarget.SongTarget(song),
+            target = BrowseTarget.SongTarget(song),
         )
     }
 
-    private fun parseListCard(r: JsonObject): YtmRsCard? {
+    private fun parseListCard(r: JsonObject): BrowseCard? {
         if (r.isEmpty()) return null
         val nav = r.getObject("navigationEndpoint")
         if (nav.isEmpty()) return null
@@ -500,11 +500,11 @@ object YtmRsSearch {
             r.getObject("thumbnail").getObject("musicThumbnailRenderer").getObject("thumbnail").getArray("thumbnails"),
         )
         val target = parseTarget(nav, title, subtitle, thumb) ?: return null
-        return YtmRsCard(
+        return BrowseCard(
             title = title,
             subtitle = subtitle,
             thumb = thumb,
-            round = target is YtmRsTarget.ArtistTarget,
+            round = target is BrowseTarget.ArtistTarget,
             target = target,
         )
     }
@@ -539,7 +539,7 @@ object YtmRsSearch {
         )
     }
 
-    private fun parseTarget(nav: JsonObject, title: String, subtitle: String, thumb: String?): YtmRsTarget? {
+    private fun parseTarget(nav: JsonObject, title: String, subtitle: String, thumb: String?): BrowseTarget? {
         val browse = nav.getObject("browseEndpoint")
         val browseId = browse.getString("browseId")?.trim()?.takeIf { it.isNotBlank() } ?: return null
         val pType = browse.getObject("browseEndpointContextSupportedConfigs")
@@ -547,15 +547,15 @@ object YtmRsSearch {
             .getString("pageType", "")
         return when {
             pType == "MUSIC_PAGE_TYPE_ARTIST" || browseId.startsWith("UC") -> {
-                YtmRsTarget.ArtistTarget(ArtistRef(url = "$YTM_ORIGIN/channel/$browseId", name = title, thumb = thumb))
+                BrowseTarget.ArtistTarget(ArtistRef(url = "$YTM_ORIGIN/channel/$browseId", name = title, thumb = thumb))
             }
             pType == "MUSIC_PAGE_TYPE_ALBUM" || pType == "MUSIC_PAGE_TYPE_AUDIOBOOK" || browseId.startsWith("MPRE") || browseId.startsWith("OLAK") -> {
-                YtmRsTarget.AlbumTarget(
+                BrowseTarget.AlbumTarget(
                     AlbumRef(url = "$YTM_ORIGIN/browse/$browseId", title = title, subtitle = subtitle, thumb = thumb, isAlbum = true),
                 )
             }
             pType == "MUSIC_PAGE_TYPE_PLAYLIST" || browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK") -> {
-                YtmRsTarget.PlaylistTarget(
+                BrowseTarget.PlaylistTarget(
                     AlbumRef(url = "$YTM_ORIGIN/browse/$browseId", title = title, subtitle = subtitle, thumb = thumb, isAlbum = false),
                 )
             }

@@ -88,7 +88,7 @@ app/src/main/java/com/velvet/app/
   data/            extraction, stream resolver, JioSaavn, YouTube/InnerTube, library, backup, updates
   playback/        PlaybackService, QueueManager, crossfade, AudioFx, checkpointing
   recommendation/  autoplay engine, candidate pool, ranking, identity, filtering, graph
-  search/          YtmRsSearch, YtmRsBrowse, FeaturedForYou
+  search/          VelvetSearch, VelvetBrowse, FeaturedForYou
   diagnostics/     logs, crash handler, queue health, soak tester
   ui/              Compose screens, PlayerConnection bridge, queue/now playing, settings
 app/src/test/      JVM unit tests

@@ -53,10 +53,10 @@ import com.velvet.app.data.PlaybackContext
 import com.velvet.app.data.RecentType
 import com.velvet.app.data.Song
 import com.velvet.app.data.isValidVideoId
-import com.velvet.app.search.YtmRsBrowse
-import com.velvet.app.search.YtmRsCard
-import com.velvet.app.search.YtmRsMoodPage
-import com.velvet.app.search.YtmRsTarget
+import com.velvet.app.search.VelvetBrowse
+import com.velvet.app.search.BrowseCard
+import com.velvet.app.search.BrowseMoodPage
+import com.velvet.app.search.BrowseTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,13 +72,13 @@ data class MoodCategoryUiState(
     val params: String = "",
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
-    val page: YtmRsMoodPage? = null,
+    val page: BrowseMoodPage? = null,
     val error: String? = null,
 )
 
 /**
  * Dedicated ViewModel for Moods & Moments / Genres category pages.
- * Rebuilt cleanly around YtmRsBrowse with safe retry, cancellation handling,
+ * Rebuilt cleanly around VelvetBrowse with safe retry, cancellation handling,
  * and zero dead inline/bottom-sheet state shared with SearchScreen.
  */
 class MoodCategoryViewModel : ViewModel() {
@@ -116,7 +116,7 @@ class MoodCategoryViewModel : ViewModel() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
-                val result = YtmRsBrowse.moodPage(cleanParams, forceRefresh = force)
+                val result = VelvetBrowse.moodPage(cleanParams, forceRefresh = force)
                 _uiState.value = MoodCategoryUiState(
                     title = result?.title?.ifBlank { cleanTitle } ?: cleanTitle,
                     params = cleanParams,
@@ -179,7 +179,7 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
         page?.shelves
             .orEmpty()
             .flatMap { shelf -> shelf.cards }
-            .mapNotNull { (it.target as? YtmRsTarget.SongTarget)?.song }
+            .mapNotNull { (it.target as? BrowseTarget.SongTarget)?.song }
             .filter { isValidVideoId(it.id) }
             .distinctBy { it.id }
     }
@@ -192,10 +192,10 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                 .flatMap { it.cards.asSequence() }
                 .mapNotNull { card ->
                     when (val t = card.target) {
-                        is YtmRsTarget.AlbumTarget -> t.album.thumb
-                        is YtmRsTarget.PlaylistTarget -> t.playlist.thumb
-                        is YtmRsTarget.SongTarget -> t.song.thumb
-                        is YtmRsTarget.ArtistTarget -> t.artist.thumb
+                        is BrowseTarget.AlbumTarget -> t.album.thumb
+                        is BrowseTarget.PlaylistTarget -> t.playlist.thumb
+                        is BrowseTarget.SongTarget -> t.song.thumb
+                        is BrowseTarget.ArtistTarget -> t.artist.thumb
                     } ?: card.thumb
                 }
                 .firstOrNull { it.isNotBlank() }
@@ -229,12 +229,12 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
         )
     }
 
-    fun openCard(card: YtmRsCard, shelfSongs: List<Song>) {
+    fun openCard(card: BrowseCard, shelfSongs: List<Song>) {
         when (val t = card.target) {
-            is YtmRsTarget.SongTarget -> playSongFromShelf(shelfSongs, t.song)
-            is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
-            is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
-            is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is BrowseTarget.SongTarget -> playSongFromShelf(shelfSongs, t.song)
+            is BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+            is BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
         }
     }
 
@@ -297,10 +297,10 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                 val uniqueCards = shelf.cards.distinctBy { it.stableKey }
                 if (uniqueCards.isEmpty()) return@forEachIndexed
                 val shelfSongs = uniqueCards
-                    .mapNotNull { (it.target as? YtmRsTarget.SongTarget)?.song }
+                    .mapNotNull { (it.target as? BrowseTarget.SongTarget)?.song }
                     .filter { isValidVideoId(it.id) }
                     .distinctBy { it.id }
-                val isPureSongShelf = uniqueCards.all { it.target is YtmRsTarget.SongTarget }
+                val isPureSongShelf = uniqueCards.all { it.target is BrowseTarget.SongTarget }
 
                 if (shelf.title.isNotBlank()) {
                     item(key = "mood_sh_hdr_$shelfIdx") {
@@ -342,13 +342,13 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                         ) {
                             items(uniqueCards, key = { "mc_${shelfIdx}_${it.stableKey}" }) { card ->
                                 when (val t = card.target) {
-                                    is YtmRsTarget.AlbumTarget -> AlbumCard(album = t.album, size = 150.dp) {
+                                    is BrowseTarget.AlbumTarget -> AlbumCard(album = t.album, size = 150.dp) {
                                         openCard(card, shelfSongs)
                                     }
-                                    is YtmRsTarget.PlaylistTarget -> AlbumCard(album = t.playlist, size = 150.dp) {
+                                    is BrowseTarget.PlaylistTarget -> AlbumCard(album = t.playlist, size = 150.dp) {
                                         openCard(card, shelfSongs)
                                     }
-                                    is YtmRsTarget.SongTarget -> AlbumCard(
+                                    is BrowseTarget.SongTarget -> AlbumCard(
                                         album = AlbumRef(
                                             url = t.song.id,
                                             title = t.song.title,
@@ -358,7 +358,7 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                                         ),
                                         size = 160.dp,
                                     ) { openCard(card, shelfSongs) }
-                                    is YtmRsTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 128.dp) {
+                                    is BrowseTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 128.dp) {
                                         openCard(card, shelfSongs)
                                     }
                                 }

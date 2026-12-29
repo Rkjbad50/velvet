@@ -377,7 +377,7 @@ object YouTube {
     }
 
     suspend fun albumPage(url: String, hint: AlbumRef?): AlbumPage = withContext(Dispatchers.IO) {
-        // Always try InnerTube browse first (Vivi Music pattern): handles MPREb_, OLAK5uy_, VLPL...,
+        // Always try InnerTube browse first: handles MPREb_, OLAK5uy_, VLPL...,
         // PL..., and RDCLAK5uy_ directly without ever triggering NewPipe "URL not accepted".
         val innerTubeSongs = runCatching {
             YouTubeMusicInnertube.browseCollectionTracks(url)

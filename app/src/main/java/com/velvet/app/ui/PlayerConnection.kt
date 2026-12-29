@@ -1704,7 +1704,7 @@ object PlayerConnection {
     }
 
     /**
-     * Exact ytm-rs rule (`self.ended = true; self.top_up()`):
+     * Endless queue continuation rule:
      * Called by PlaybackService when the final track ends or fails with no next item in ExoPlayer.
      * Fetches the next radio/autoplay batch and immediately resumes playback once tracks arrive.
      */
@@ -1952,7 +1952,7 @@ object PlayerConnection {
         return true
     }
 
-    // Exact ytm-rs / vivi-music endless queue state (direct YouTube Music /next + continuation)
+    // Endless queue state (direct YouTube Music /next + continuation)
     private var endlessRefillJob: kotlinx.coroutines.Job? = null
     private var endlessSeedId: String? = null
     private var endlessContinuationToken: String? = null
@@ -2004,7 +2004,7 @@ object PlayerConnection {
             try {
                 // Pure YTM Car: always discover endless queue & autoplay from YouTube Music /next radio!
                 val radioVideoId = targetSeed.id
-                // Direct ytm-rs / vivi-music pattern: one single /next call returns 40-50 ordered audio tracks + continuation
+                // Direct /next pattern: one single /next call returns 40-50 ordered audio tracks + continuation
                 var page = runCatching {
                     com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
                         videoId = radioVideoId,

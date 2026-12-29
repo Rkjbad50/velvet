@@ -58,11 +58,11 @@ import com.velvet.app.data.RecentType
 import com.velvet.app.data.SearchLanguageState
 import com.velvet.app.data.Song
 import com.velvet.app.recommendation.identity.RecordingIdentityResolver
-import com.velvet.app.search.YtmRsBrowse
-import com.velvet.app.search.YtmRsCard
-import com.velvet.app.search.YtmRsSearch
-import com.velvet.app.search.YtmRsShelf
-import com.velvet.app.search.YtmRsTarget
+import com.velvet.app.search.VelvetBrowse
+import com.velvet.app.search.BrowseCard
+import com.velvet.app.search.VelvetSearch
+import com.velvet.app.search.BrowseShelf
+import com.velvet.app.search.BrowseTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -81,8 +81,8 @@ data class GenreHubContent(
     val trendingTracks: List<Song>,
     val latestAlbums: List<AlbumRef>,
     val curatedPlaylists: List<AlbumRef>,
-    val artists: List<YtmRsCard>,
-    val moodShelves: List<YtmRsShelf>,
+    val artists: List<BrowseCard>,
+    val moodShelves: List<BrowseShelf>,
     val moreTracks: List<Song>,
     val loadedAtMs: Long,
 ) {
@@ -185,8 +185,8 @@ object GenreRotationStrategy {
 }
 
 /**
- * Genre hub rebuilt from scratch around grapedjuice/ytm-rs:
- * - Parallel live `YtmRsSearch.searchAll(trendingSeed)` + matching `YtmRsBrowse.moodPage(params)`
+ * Genre hub powered by InnerTube browse endpoints:
+ * - Parallel live `VelvetSearch.searchAll(trendingSeed)` + matching `VelvetBrowse.moodPage(params)`
  * - Zero slow multi-stage NewPipe waterfall or dropped songs
  * - In-memory 5-min cache for instant back/revisit navigation
  */
@@ -239,11 +239,11 @@ class GenreViewModel : ViewModel() {
             try {
                 val (searchRes, moodShelves) = coroutineScope {
                     val searchJob = async {
-                        runCatching { YtmRsSearch.searchAll(spec.trendingSeed) }.getOrNull()
+                        runCatching { VelvetSearch.searchAll(spec.trendingSeed) }.getOrNull()
                     }
                     val moodJob = async {
                         runCatching {
-                            val groups = YtmRsBrowse.moods()
+                            val groups = VelvetBrowse.moods()
                             val tokens = spec.title.lowercase(Locale.ROOT)
                                 .split(Regex("""[^a-z0-9]+"""))
                                 .filter { it.length >= 3 }
@@ -252,7 +252,7 @@ class GenreViewModel : ViewModel() {
                                 mt == spec.title.lowercase(Locale.ROOT) || tokens.any { mt.contains(it) }
                             }
                             if (match != null) {
-                                YtmRsBrowse.moodPage(match.params)?.shelves.orEmpty()
+                                VelvetBrowse.moodPage(match.params)?.shelves.orEmpty()
                             } else {
                                 emptyList()
                             }
@@ -264,9 +264,9 @@ class GenreViewModel : ViewModel() {
                 val songs = searchRes?.tracks.orEmpty()
                 val trending = songs.take(8)
                 val more = songs.drop(8)
-                val albums = searchRes?.albums.orEmpty().mapNotNull { (it.target as? YtmRsTarget.AlbumTarget)?.album }
+                val albums = searchRes?.albums.orEmpty().mapNotNull { (it.target as? BrowseTarget.AlbumTarget)?.album }
                 val playlists = (searchRes?.playlists.orEmpty() + searchRes?.community.orEmpty())
-                    .mapNotNull { (it.target as? YtmRsTarget.PlaylistTarget)?.playlist }
+                    .mapNotNull { (it.target as? BrowseTarget.PlaylistTarget)?.playlist }
                     .distinctBy { it.url }
                 val artists = searchRes?.artists.orEmpty()
 
@@ -314,7 +314,7 @@ private fun formatGenrePlays(count: Long): String = when {
 
 @Composable
 fun GenreScreen(name: String, onBack: () -> Unit) {
-    val vm: GenreViewModel = viewModel(key = "genre-ytmrs-$name")
+    val vm: GenreViewModel = viewModel(key = "genre-$name")
     val libData by VelvetApp.library.data.collectAsStateWithLifecycle()
     val musicLanguages = libData.musicLanguages
     LaunchedEffect(name, musicLanguages) { vm.load(name, force = false) }
@@ -345,9 +345,9 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
         )
     }
 
-    fun openCard(card: YtmRsCard, shelfSongs: List<Song> = emptyList()) {
+    fun openCard(card: BrowseCard, shelfSongs: List<Song> = emptyList()) {
         when (val t = card.target) {
-            is YtmRsTarget.SongTarget -> {
+            is BrowseTarget.SongTarget -> {
                 if (!com.velvet.app.data.isValidVideoId(t.song.id)) return
                 val pool = when {
                     shelfSongs.size > 1 -> shelfSongs
@@ -364,9 +364,9 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                     context = null,
                 )
             }
-            is YtmRsTarget.AlbumTarget -> nav.open(Route.Album(t.album))
-            is YtmRsTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
-            is YtmRsTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+            is BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
         }
     }
 
@@ -454,7 +454,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                         val uniqueShelfCards = remember(shelf.cards) { shelf.cards.distinctBy { it.stableKey } }
                         val shelfSongs = remember(uniqueShelfCards) {
                             uniqueShelfCards
-                                .mapNotNull { (it.target as? YtmRsTarget.SongTarget)?.song }
+                                .mapNotNull { (it.target as? BrowseTarget.SongTarget)?.song }
                                 .filter { com.velvet.app.data.isValidVideoId(it.id) }
                                 .distinctBy { it.id }
                         }
@@ -465,9 +465,9 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                         ) {
                             items(uniqueShelfCards, key = { "gms_${sIdx}_${it.stableKey}" }) { card ->
                                 when (val t = card.target) {
-                                    is YtmRsTarget.AlbumTarget -> AlbumCard(album = t.album, size = 150.dp) { openCard(card, shelfSongs) }
-                                    is YtmRsTarget.PlaylistTarget -> AlbumCard(album = t.playlist, size = 150.dp) { openCard(card, shelfSongs) }
-                                    is YtmRsTarget.SongTarget -> AlbumCard(
+                                    is BrowseTarget.AlbumTarget -> AlbumCard(album = t.album, size = 150.dp) { openCard(card, shelfSongs) }
+                                    is BrowseTarget.PlaylistTarget -> AlbumCard(album = t.playlist, size = 150.dp) { openCard(card, shelfSongs) }
+                                    is BrowseTarget.SongTarget -> AlbumCard(
                                         album = AlbumRef(
                                             url = t.song.id,
                                             title = t.song.title,
@@ -477,7 +477,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                                         ),
                                         size = 156.dp,
                                     ) { openCard(card, shelfSongs) }
-                                    is YtmRsTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 124.dp) { openCard(card, shelfSongs) }
+                                    is BrowseTarget.ArtistTarget -> ArtistCircle(artist = t.artist, size = 124.dp) { openCard(card, shelfSongs) }
                                 }
                             }
                         }
@@ -550,7 +550,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             items(content.artists.distinctBy { it.stableKey }, key = { "gart_${it.stableKey}" }) { card ->
-                                val artist = (card.target as? YtmRsTarget.ArtistTarget)?.artist ?: return@items
+                                val artist = (card.target as? BrowseTarget.ArtistTarget)?.artist ?: return@items
                                 ArtistCircle(artist = artist) { openCard(card) }
                             }
                         }
