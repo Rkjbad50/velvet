@@ -1070,6 +1070,13 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (!isActive || !crossfadeActive) return@launch
                 if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) return@launch
+                if (deck.playbackState != Player.STATE_READY || deck.playerError != null) {
+                    DiagnosticsLogger.w(
+                        "Crossfade",
+                        "Deck not ready for ${incomingItem.mediaId}: state=${deck.playbackState} error=${deck.playerError?.errorCodeName}",
+                    )
+                    return@launch
+                }
 
                 // Start Song B simultaneously at volume 0 while Song A is still playing at 1.0
                 deck.volume = 0f
@@ -1085,6 +1092,7 @@ class PlaybackService : MediaSessionService() {
 
                 val blendStartMs = android.os.SystemClock.elapsedRealtime()
                 while (isActive && crossfadeActive) {
+                    if (deck.playerError != null) return@launch
                     if (exo.currentMediaItem?.mediaId != outgoingItem.mediaId) break
                     val elapsed = (android.os.SystemClock.elapsedRealtime() - blendStartMs).coerceAtLeast(0L)
                     val progress = (elapsed.toFloat() / actualBlendMs.toFloat()).coerceIn(0f, 1f)
@@ -1095,6 +1103,7 @@ class PlaybackService : MediaSessionService() {
                     delay(16L)
                 }
                 if (!isActive || !crossfadeActive) return@launch
+                if (deck.playerError != null || deck.playbackState != Player.STATE_READY) return@launch
 
                 // ZERO-SEEK DECK SWAP: `incoming` is ALREADY playing uninterrupted PCM at volume 1.0!
                 // Attach surrounding queue items WITHOUT touching the playing item, swap `exo` &
