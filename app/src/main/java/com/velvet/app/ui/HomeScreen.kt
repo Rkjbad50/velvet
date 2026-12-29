@@ -1957,7 +1957,7 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
         if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
-                wavePhase.animateTo(1f, tween(durationMillis = 3800, easing = LinearEasing))
+                wavePhase.animateTo(1f, tween(durationMillis = 6400, easing = LinearEasing))
                 wavePhase.snapTo(0f)
             }
         }
@@ -1966,20 +1966,20 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
         if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
-                breathing.animateTo(0.95f, tween(durationMillis = 2400, easing = FastOutSlowInEasing))
-                breathing.animateTo(0.32f, tween(durationMillis = 2400, easing = FastOutSlowInEasing))
+                breathing.animateTo(0.92f, tween(durationMillis = 3800, easing = FastOutSlowInEasing))
+                breathing.animateTo(0.26f, tween(durationMillis = 3800, easing = FastOutSlowInEasing))
             }
         }
     }
 
-    // Pre-allocated gradients (zero per-frame allocations)
+    // Pre-allocated gradients originating from the LEFT CD side and breathing outward LEFT -> RIGHT
     val accent = velvetColors.accent
     val baseWash = remember(artColor) {
         Brush.horizontalGradient(
             colors = listOf(
-                Color.Transparent,
+                artColor.copy(alpha = 0.34f),
                 artColor.copy(alpha = 0.14f),
-                artColor.copy(alpha = 0.30f),
+                Color.Transparent,
             ),
         )
     }
@@ -1987,8 +1987,8 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
         Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                accent.copy(alpha = 0.24f),
-                artColor.copy(alpha = 0.38f),
+                artColor.copy(alpha = 0.36f),
+                accent.copy(alpha = 0.22f),
                 Color.Transparent,
             ),
         )
@@ -2053,28 +2053,28 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     .background(baseWash),
             )
 
-            // Primary continuous wave gliding smoothly RIGHT -> LEFT toward the CD
+            // Primary slow breathing wave originating from the LEFT CD side flowing LEFT -> RIGHT
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = wavePhase.value
-                        translationX = if (reduceAnimations) 0f else (size.width * (0.95f - 1.90f * p))
-                        scaleX = 1.25f
-                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p * Math.PI).toFloat().coerceIn(0f, 1f) * 0.85f
+                        translationX = if (reduceAnimations) 0f else (size.width * (-0.95f + 1.90f * p))
+                        scaleX = 1.30f
+                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p * Math.PI).toFloat().coerceIn(0f, 1f) * 0.70f
                     }
                     .background(waveRibbon),
             )
 
-            // Secondary phase-offset wave for lush continuous breathing depth
+            // Secondary phase-offset wave for calm continuous breathing depth
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p2 = (wavePhase.value + 0.5f) % 1f
-                        translationX = if (reduceAnimations) 0f else (size.width * (0.95f - 1.90f * p2))
-                        scaleX = 1.15f
-                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p2 * Math.PI).toFloat().coerceIn(0f, 1f) * 0.60f
+                        translationX = if (reduceAnimations) 0f else (size.width * (-0.95f + 1.90f * p2))
+                        scaleX = 1.20f
+                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p2 * Math.PI).toFloat().coerceIn(0f, 1f) * 0.48f
                     }
                     .background(waveRibbon),
             )

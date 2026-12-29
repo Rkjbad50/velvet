@@ -1565,12 +1565,9 @@ private fun SyncedLyricLineBody(
     textColor: Color,
 ) {
     val position = rememberPosition(120)
-    val lineWindow = remember(result, position / 120L) {
+    val lineWindow = remember(result, (position + 300L) / 120L) {
         val lines = result.lines
-        var idx = -1
-        for (i in lines.indices) {
-            if (lines[i].timeMs <= position) idx = i else break
-        }
+        val idx = currentLine(lines, position)
         if (idx < 0) return@remember Triple("", 0f, -1)
         val text = lines[idx].text.trim()
         val startMs = lines[idx].timeMs

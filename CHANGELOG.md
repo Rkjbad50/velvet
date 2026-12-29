@@ -4,6 +4,25 @@ All notable changes to **VELVET** are documented in this file.
 
 ---
 
+## [v2.0.2] - 2026-12-30
+
+### Changed
+- **Home Pill CD Card Wave Origin & Breathing Pace**: Reversed the glowing wave animation in `SpotlightCard` to originate from the **left CD side** and flow slowly **left-to-right** with a calm breathing cadence (`wavePhase` `6.4s`, `breathing` `3.8s`, softer alpha envelope).
+- **Playback Stability Rollup (Steps 2–8)**:
+  - **Rendition-safe `v4` cache keys** (`StreamCacheKeys.kt` + `RenditionPin`) resolved before `CacheDataSource` opens, rejecting mid-stream switches and cleaning legacy `v3:` cache keys on startup.
+  - **403 Fallback Order Experiment**: Tries `ANDROID_VR → NewPipeExtractor → VisionOS`, with `httpCode`, `posMs`, and `client` logged on `onPlayerError` (never logging full URLs).
+  - **Crossfade Safety & Equal Buffer**: Aborts blend/swap if the incoming deck is unready or errored (`A1–A3`) and shares one `buildLoadControl()` (`45s/120s`, `16 MB`) across both decks.
+  - **JioSaavn Reliability**: Retries `resolve()` once after `400ms` on transient network failure.
+  - **Healing & Diagnostics**: Expires `skipped` state after 5 minutes; logs `PauseReason` and both `STATE_ENDED` `QueueEnded` call sites.
+- **Safe Cleanup**: Removed 6 unused imports in `BrowseControls.kt` and 2 compiler warnings in `Library.kt` and `PlayerConnection.kt`.
+
+### Fixed
+- **Lyrics Loading & Live Sync**:
+  - `NowPlaying.kt`: Unified `SyncedLyricLineBody` with `FullLyrics`'s `currentLine(lines, position)` helper (`+300ms` lead-in) so the compact live lyric line stays tightly synced with fullscreen lyrics.
+  - `Lyrics.kt`: Added colon-centisecond LRC timestamp support (`[mm:ss:xx]`), skipped blank separator lines, added short-title fallback query (`Song | Movie` / `Song - Movie`), and added a `<30s` duration fallback after `<15s` when matching edit variants.
+
+---
+
 ## [v2.0.1] - 2026-12-29
 
 ### Added

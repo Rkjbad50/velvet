@@ -43,11 +43,17 @@ object Lyrics {
         misses[song.id]?.let { if (System.currentTimeMillis() - it < MISS_TTL_MS) return null }
 
         val title = cleanTitle(song.title, song.artist)
+        val shortTitle = title.split(Regex("""\s*[|•–—-]\s*""")).firstOrNull()?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
         val primaryArtist = song.artist.split(Regex("""\s*(?:,|&|/|\bfeat\.?|\bft\.?|\bx\b)\s*""", RegexOption.IGNORE_CASE))
             .firstOrNull()?.trim()?.takeIf { it.isNotBlank() && !it.equals(song.artist.trim(), ignoreCase = true) }
         val best = pickBest(search(client, title, song.artist), title, song.durationSec)
             ?: primaryArtist?.let { pickBest(search(client, title, it), title, song.durationSec) }
             ?: pickBest(search(client, title, null), title, song.durationSec)
+            ?: shortTitle?.let { st ->
+                pickBest(search(client, st, primaryArtist ?: song.artist), st, song.durationSec)
+                    ?: pickBest(search(client, st, null), st, song.durationSec)
+            }
 
         if (best == null) {
             misses[song.id] = System.currentTimeMillis()
@@ -61,15 +67,19 @@ object Lyrics {
         return result
     }
 
-    // usable, same title, then synced and closest in length; YouTube durations run a few seconds long
-    private fun pickBest(candidates: List<Track>, title: String, durationSec: Long): Track? = candidates
-        .filter { !it.instrumental && (it.syncedLyrics != null || it.plainLyrics != null) }
-        .filter { titlesMatch(title, it.trackName.orEmpty()) }
-        .sortedWith(
-            compareBy<Track> { if (it.syncedLyrics != null) 0 else 1 }
-                .thenBy { abs((it.duration ?: 0.0) - durationSec) }
-        )
-        .firstOrNull { durationSec <= 0 || abs((it.duration ?: 0.0) - durationSec) < 15 }
+    // usable, same title, then synced and closest in length; prefer <15s match, fall back to <30s for edit variants
+    private fun pickBest(candidates: List<Track>, title: String, durationSec: Long): Track? {
+        val ranked = candidates
+            .filter { !it.instrumental && (it.syncedLyrics != null || it.plainLyrics != null) }
+            .filter { titlesMatch(title, it.trackName.orEmpty()) }
+            .sortedWith(
+                compareBy<Track> { if (it.syncedLyrics != null) 0 else 1 }
+                    .thenBy { abs((it.duration ?: 0.0) - durationSec) }
+            )
+        if (durationSec <= 0) return ranked.firstOrNull()
+        return ranked.firstOrNull { abs((it.duration ?: 0.0) - durationSec) < 15 }
+            ?: ranked.firstOrNull { abs((it.duration ?: 0.0) - durationSec) < 30 }
+    }
 
     /** Loose title comparison; shared with playlist import. */
     internal fun titlesMatch(a: String, b: String): Boolean = PlaylistImport.titlesMatch(a, b)
@@ -97,13 +107,15 @@ object Lyrics {
     }
 
     internal fun parseLrc(lrc: String): List<Line> {
-        val tag = Regex("""\[(\d+):(\d+(?:\.\d+)?)]""")
+        val tag = Regex("""\[(\d+):(\d+(?:[.:]\d+)?)]""")
         return lrc.lines().flatMap { raw ->
             val stamps = tag.findAll(raw).toList()
             if (stamps.isEmpty()) return@flatMap emptyList()
             val text = raw.substring(stamps.last().range.last + 1).trim()
+            if (text.isBlank()) return@flatMap emptyList()
             stamps.map { m ->
-                val ms = m.groupValues[1].toLong() * 60_000 + (m.groupValues[2].toDouble() * 1000).toLong()
+                val sec = m.groupValues[2].replace(':', '.').toDoubleOrNull() ?: 0.0
+                val ms = m.groupValues[1].toLong() * 60_000 + (sec * 1000).toLong()
                 Line(ms, text)
             }
         }.sortedBy { it.timeMs }

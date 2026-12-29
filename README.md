@@ -1,6 +1,6 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v2.0.1-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.2-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -8,11 +8,20 @@ An ad-free Android music streaming and offline playback client built with Kotlin
 
 ---
 
-## Current Release — v2.0.1
+## Current Release — v2.0.2
 
-VELVET v2.0.1 polishes playback resilience, UI fluidity, offline downloads, search history, and discovery on top of the dual-engine v2.0 architecture: **YouTube Music for catalog, search, browse and recommendations**, and **JioSaavn 320K AAC as the primary stream engine** with automatic YouTube Music fallback.
+VELVET v2.0.2 ships major playback-cache resilience, crossfade safety, slower breathing CD wave polish, and tighter lyrics loading/sync on top of the dual-engine v2.0 architecture: **YouTube Music for catalog, search, browse and recommendations**, and **JioSaavn 320K AAC as the primary stream engine** with automatic YouTube Music fallback.
 
-### What's New in v2.0.1
+### What's New in v2.0.2
+
+- **Rendition-Safe `v4` Cache Keys** — resolves and pins the stream rendition (`v4:<id>:<rendition>`) *before* `CacheDataSource` opens, rejects mid-stream rendition switches, cleans legacy `v3:` entries on startup, and recreates the `MediaSource` cleanly on reload.
+- **Crossfade Safety & Equal Buffers** — aborts blend/swap if the incoming deck is unready or errored, and shares a single `buildLoadControl()` (`45s/120s`, `16 MB`) across both decks.
+- **403 Fallback Order & JioSaavn Retry** — YouTube fallback tries `ANDROID_VR → NewPipeExtractor → VisionOS` with `httpCode` / `posMs` logging; JioSaavn `resolve()` retries once after `400ms` on transient failure.
+- **Calm Left-to-Right CD Breathing Waves** — Home pill CD card waves now originate directly from the **left Spinning CD** and breathe slowly outward left-to-right (`6.4s` sweep, `3.8s` breathing glow).
+- **Tighter Lyrics Loading & Live Sync** — unified `SyncedLyricLineBody` with `FullLyrics`'s `+300ms` lead-in helper, added `[mm:ss:xx]` LRC parsing, filtered blank timestamp lines, added short-title fallback queries, and relaxed edit-variant duration matching (`<15s`, then `<30s`).
+- **Healing & Diagnostics** — 5-minute expiry on `skipped` healing state, `PauseReason` & `QueueEnded` diagnostic logs, and safe unused-import/warning cleanup.
+
+### Previously in v2.0.1
 
 - **Rich Search Recents & Swipe Actions** — tapped songs, artists, albums, playlists, and queries persist in `searchRecents` (deduplicated, capped at 20, backward-compatible with legacy queries). Swipe **RIGHT** on a recent song to add to **Queue**, swipe **LEFT** to open the **Playlist picker**, plus quick Like toggle, individual remove, and Clear recent searches.
 - **Pill-Shaped Home Now Playing Card** — compact `94.dp` stadium/pill card with a flush edge-to-edge **left-mounted Spinning CD**, generous `26.dp` breathing gap, crisp left-aligned `• NOW PLAYING` / Title / Artist, a **concentric `52.dp` frosted-glass Play/Pause button** on the right, and continuous GPU-accelerated right-to-left bleeding gradient waves (zero per-frame `Brush` allocation). Toggleable via **Settings → Home Now Playing card**.
