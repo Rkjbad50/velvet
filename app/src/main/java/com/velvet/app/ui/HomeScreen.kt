@@ -7,13 +7,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -1931,145 +1935,191 @@ private fun SpinningCdArtwork(
     }
 }
 
-/** Sleek, lean, and modern NOW PLAYING card with spinning CD artwork, breathing ambient gradient, and no seekbar. */
+/** Compact pure-showcase NOW PLAYING card: half-out spinning vinyl disc, zero buttons, zero-GC glow, tap to open NowPlaying. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
     val nav = LocalNav.current
     val isCurrent = PlayerConnection.current?.id == song.id
     val isPlaying = isCurrent && PlayerConnection.isPlaying
-    val isStreaming = isPlaying && !PlayerConnection.isBuffering
+    val isBuffering = isCurrent && PlayerConnection.isBuffering
+    val isStreaming = isPlaying && !isBuffering
     val openMenu = LocalSongMenu.current
     val artColor = rememberArtColor(song.thumb, fallback = velvetColors.accent)
 
-    // Breathing effect animation gated by lifecycle STARTED and drawn without per-frame Brush allocations
     val lifecycleOwner = LocalLifecycleOwner.current
     val reduceAnimations = LocalReduceAnimations.current
-    val breathingFraction = remember { Animatable(0.35f) }
+    val breathingFraction = remember { Animatable(0.45f) }
     LaunchedEffect(isStreaming, lifecycleOwner, reduceAnimations) {
         if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 breathingFraction.animateTo(
-                    targetValue = 0.9f,
-                    animationSpec = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+                    targetValue = 0.92f,
+                    animationSpec = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
                 )
                 breathingFraction.animateTo(
-                    targetValue = 0.25f,
-                    animationSpec = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+                    targetValue = 0.30f,
+                    animationSpec = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
                 )
             }
         }
     }
 
+    // Cached gradients: zero Brush allocations per animation frame
+    val tintBrush = remember(artColor) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                artColor.copy(alpha = 0.14f),
+                artColor.copy(alpha = 0.36f),
+            ),
+        )
+    }
+    val haloBrush = remember(artColor) {
+        Brush.radialGradient(
+            colors = listOf(
+                artColor.copy(alpha = 0.55f),
+                Color.Transparent,
+            ),
+        )
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && !reduceAnimations) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "spotlightPress",
+    )
+
+    val cardShape = RoundedCornerShape(24.dp)
     GlassSurface(
         modifier = Modifier
             .padding(horizontal = 20.dp)
             .fillMaxWidth()
+            .height(94.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = {
-                    if (isCurrent) nav.nowPlayingOpen = true
-                    else PlayerConnection.play(queue.take(50), queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0))
+                    if (!isCurrent) {
+                        PlayerConnection.play(queue.take(50), queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0))
+                    }
+                    nav.nowPlayingOpen = true
                 },
                 onLongClick = { openMenu(SongMenuRequest(song)) },
             ),
-        shape = RoundedCornerShape(20.dp),
+        shape = cardShape,
         color = velvetColors.surface,
         borderColor = velvetColors.glassBorder,
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    val b = breathingFraction.value
-                    val alphaStart = (0.30f * b).coerceIn(0.06f, 0.42f)
-                    val alphaMid = (0.12f * b).coerceIn(0.02f, 0.20f)
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                artColor.copy(alpha = alphaStart),
-                                artColor.copy(alpha = alphaMid),
-                                Color.Transparent,
-                            ),
-                        ),
-                    )
-                },
+                .fillMaxSize()
+                .clip(cardShape),
         ) {
-            Row(
+            // Atmospheric right-weighted album tint modulated solely via graphicsLayer alpha
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (reduceAnimations) 0.65f else (0.45f + 0.55f * breathingFraction.value)
+                    }
+                    .background(tintBrush),
+            )
+
+            // Tactile jewel-case left rim sheen
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .fillMaxSize()
+                    .align(Alignment.CenterStart)
+                    .background(artColor.copy(alpha = 0.65f)),
+            )
+
+            // Ambient radial glow behind the peeking disc
+            Box(
+                modifier = Modifier
+                    .size(132.dp)
+                    .align(Alignment.CenterEnd)
+                    .offset(x = 24.dp)
+                    .graphicsLayer {
+                        val b = breathingFraction.value
+                        scaleX = if (reduceAnimations) 1f else (1f + 0.14f * b)
+                        scaleY = if (reduceAnimations) 1f else (1f + 0.14f * b)
+                        alpha = if (reduceAnimations) 0.50f else (0.40f + 0.50f * b)
+                    }
+                    .background(haloBrush, CircleShape),
+            )
+
+            // Pure CD centerpiece peeking cleanly from the right edge (no buttons, pure art)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = 18.dp),
+                contentAlignment = Alignment.Center,
             ) {
-            // Circular Spinning CD Album Art with breathing ambient halo
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .graphicsLayer {
-                            scaleX = 1f + 0.12f * breathingFraction.value
-                            scaleY = 1f + 0.12f * breathingFraction.value
-                            alpha = breathingFraction.value
-                        }
-                        .background(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    artColor.copy(alpha = 0.50f),
-                                    Color.Transparent,
-                                ),
-                            ),
-                            shape = CircleShape,
-                        ),
-                )
                 SpinningCdArtwork(
                     url = song.thumb,
-                    size = 64.dp,
+                    size = 104.dp,
                     isPlaying = isStreaming,
                 )
             }
 
-            // Song Info (Title, Artist, and Now Playing header)
+            // Editorial left typography block (kept cleanly clear of the disc)
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 14.dp),
+                    .fillMaxSize()
+                    .padding(start = 18.dp, end = 106.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (isPlaying) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(velvetColors.accentText),
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isStreaming || isBuffering) velvetColors.accentText else velvetColors.muted.copy(alpha = 0.6f),
+                            ),
+                    )
                     Text(
                         when {
+                            isCurrent && isBuffering -> "BUFFERING"
                             isCurrent -> "NOW PLAYING"
                             featured -> "FROM TRENDING"
                             else -> "CONTINUE LISTENING"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 1.1.sp,
                             fontWeight = FontWeight.SemiBold,
                         ),
-                        color = velvetColors.accentText,
+                        color = if (isCurrent) velvetColors.accentText else velvetColors.muted,
+                        maxLines = 1,
                     )
                 }
 
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(5.dp))
 
                 Text(
                     song.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
+                    ),
                     color = velvetColors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+
+                Spacer(Modifier.height(2.dp))
 
                 Text(
                     song.artist,
@@ -2079,19 +2129,8 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            // Sleek Modern Play / Pause Accent Button
-            AccentCircleButton(
-                icon = if (isPlaying) AppIcons.Pause else AppIcons.Play,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                size = 46.dp,
-            ) {
-                if (isCurrent) PlayerConnection.togglePlay()
-                else PlayerConnection.play(queue.take(50), queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0))
-            }
         }
     }
-}
 }
 
 @Composable
