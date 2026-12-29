@@ -117,6 +117,7 @@ class PlaybackHealingLadder(
         var triedNextCandidate: Boolean = false,
         var triedNextClient: Boolean = false,
         var skipped: Boolean = false,
+        var skippedAtMs: Long = 0L,
     )
 
     private val songStates = mutableMapOf<String, SongLadderState>()
@@ -145,7 +146,11 @@ class PlaybackHealingLadder(
             return HealingDecision.NoAction
         }
 
-        val state = getSongState(videoId)
+        var state = getSongState(videoId)
+        if (state.skipped && clock.currentTimeMillis() - state.skippedAtMs > 5 * 60_000L) {
+            songStates.remove(videoId)
+            state = getSongState(videoId)
+        }
 
         // Never loop forever if track was already skipped
         if (state.skipped) {
@@ -194,6 +199,7 @@ class PlaybackHealingLadder(
 
         // 4. Still failing: skip to next queue item (do not stall)
         state.skipped = true
+        state.skippedAtMs = clock.currentTimeMillis()
         val detail = "Step 4: All healing steps exhausted for videoId=$videoId. Skipping track."
         diagnostics.log("SelfHealing", detail)
         diagnostics.recordError(exception, videoId, host, "SKIP_FAILED_TRACK")

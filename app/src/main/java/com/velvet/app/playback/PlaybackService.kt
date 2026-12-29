@@ -720,6 +720,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) {
+                DiagnosticsLogger.i("PauseReason", "playWhenReady=false reason=$reason id=${exo.currentMediaItem?.mediaId}")
                 transientRetryJob?.cancel()
                 transientRetryJob = null
                 if (crossfadeActive && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
@@ -883,6 +884,7 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             is HealingDecision.CircuitBreakerTrip -> {
+                DiagnosticsLogger.w("PauseReason", "circuit_breaker")
                 exo.pause()
                 healingLadder.reset()
                 if (decision.showBanner) {
