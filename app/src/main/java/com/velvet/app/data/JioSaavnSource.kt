@@ -255,12 +255,17 @@ object JioSaavnSource {
             .header("Accept", "application/json")
             .build()
 
-        val body = runCatching {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                resp.body.string()
-            }
-        }.getOrNull() ?: return null
+        var fetched: String? = null
+        for (attempt in 1..2) {
+            fetched = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            }.getOrNull()
+            if (fetched != null) break
+            if (attempt == 1) Thread.sleep(400)
+        }
+        val body = fetched ?: return null
 
         val match = findBestMatch(
             json = body,
