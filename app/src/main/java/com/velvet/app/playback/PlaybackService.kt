@@ -448,6 +448,13 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+    private fun buildLoadControl(): DefaultLoadControl =
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(45_000, 120_000, 1_500, 3_500)
+            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
     private fun buildDeckPlayer(mediaSourceFactory: DefaultMediaSourceFactory): Pair<ExoPlayer, UhqUpscalerProcessor> {
         val deckUhq = UhqUpscalerProcessor().apply {
             mode = UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
@@ -464,13 +471,7 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(45_000, 120_000, 1_500, 3_500)
-                    .setTargetBufferBytes(16 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build(),
-            )
+            .setLoadControl(buildLoadControl())
             .build()
         return p to deckUhq
     }
@@ -931,13 +932,7 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 90_000, 800, 2_000)
-                    .setTargetBufferBytes(12 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build(),
-            )
+            .setLoadControl(buildLoadControl())
             .build()
         if (audioSession != C.AUDIO_SESSION_ID_UNSET && audioSession > 0) {
             runCatching { p.audioSessionId = audioSession }
