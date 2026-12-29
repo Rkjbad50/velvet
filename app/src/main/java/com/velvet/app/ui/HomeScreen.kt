@@ -30,6 +30,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import com.velvet.app.R
 import com.velvet.app.data.ContextRecentsManager
@@ -2099,25 +2100,18 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     .background(haloBrush, CircleShape),
             )
 
-            // Editorial RIGHT typography block (padded cleanly for flush LEFT CD & RIGHT pill arc)
+            // Editorial RIGHT typography block (right-aligned flush against the right pill arc)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = cardHeight + 12.dp, end = 26.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.End,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isStreaming || isBuffering) velvetColors.accentText else velvetColors.muted.copy(alpha = 0.6f),
-                            ),
-                    )
                     Text(
                         when {
                             isCurrent && isBuffering -> "BUFFERING"
@@ -2131,6 +2125,15 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                         ),
                         color = if (isCurrent) velvetColors.accentText else velvetColors.muted,
                         maxLines = 1,
+                        textAlign = TextAlign.End,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isStreaming || isBuffering) velvetColors.accentText else velvetColors.muted.copy(alpha = 0.6f),
+                            ),
                     )
                 }
 
@@ -2145,6 +2148,7 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     color = velvetColors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
 
                 Spacer(Modifier.height(2.dp))
@@ -2155,6 +2159,7 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     color = velvetColors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
             }
 
