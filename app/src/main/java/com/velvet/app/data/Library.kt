@@ -91,6 +91,7 @@ data class LibraryData(
     val musicLanguages: List<String> = listOf("Hindi", "English"),
     val seekbarStyle: String = "MINIMAL",
     val showPulseWave: Boolean = true,
+    val showHomeNowPlayingCard: Boolean = true,
     val pulseVisualizerStyle: String = "FLUID_WAVE",
     val developerOptionsUnlocked: Boolean = false,
     val selfHealingEnabled: Boolean = true,
@@ -865,6 +866,7 @@ class Library(dir: File) {
     fun setSeekbarStyle(style: String) = update { it.copy(seekbarStyle = style) }
 
     fun setShowPulseWave(enabled: Boolean) = update { it.copy(showPulseWave = enabled) }
+    fun setShowHomeNowPlayingCard(enabled: Boolean) = update { it.copy(showHomeNowPlayingCard = enabled) }
 
     fun setPulseVisualizerStyle(style: String) = update { it.copy(pulseVisualizerStyle = style) }
 

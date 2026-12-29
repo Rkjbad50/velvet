@@ -1293,7 +1293,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val featured = recent.isEmpty() && PlayerConnection.current == null
         val spotlightQueue = if (featured) trending else recent
         val hero = PlayerConnection.current ?: spotlightQueue.firstOrNull()
-        if (hero != null) {
+        if (hero != null && data.showHomeNowPlayingCard) {
             item(key = "spotlight") {
                 Box(Modifier.padding(top = 10.dp)) {
                     SpotlightCard(hero, spotlightQueue, featured)

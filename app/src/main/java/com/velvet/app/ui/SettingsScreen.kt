@@ -281,6 +281,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 icon = Icons.Default.Refresh,
                 onChange = library::setReduceAnimations,
             )
+            ToggleRow(
+                title = "Home Now Playing card",
+                subtitle = "Show the spinning CD showcase pill at the top of Home",
+                checked = data.showHomeNowPlayingCard,
+                icon = AppIcons.Album,
+                onChange = library::setShowHomeNowPlayingCard,
+            )
         }
 
         SettingsGroup("Playback & Audio") {
