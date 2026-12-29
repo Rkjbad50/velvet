@@ -8,9 +8,18 @@ An ad-free Android music streaming and offline playback client built with Kotlin
 
 ---
 
-## Current Release — v2.0.0
+## Current Release — v2.0.1
 
-VELVET v2.0.0 is a complete playback and discovery upgrade built on two pillars: **YouTube Music for catalog, search, browse and recommendations**, and **JioSaavn 320K AAC as the primary stream engine** with automatic YouTube Music fallback for exclusive or rare tracks.
+VELVET v2.0.1 polishes playback resilience, UI fluidity, offline downloads, search history, and discovery on top of the dual-engine v2.0 architecture: **YouTube Music for catalog, search, browse and recommendations**, and **JioSaavn 320K AAC as the primary stream engine** with automatic YouTube Music fallback.
+
+### What's New in v2.0.1
+
+- **Rich Search Recents & Swipe Actions** — tapped songs, artists, albums, playlists, and queries persist in `searchRecents` (deduplicated, capped at 20, backward-compatible with legacy queries). Swipe **RIGHT** on a recent song to add to **Queue**, swipe **LEFT** to open the **Playlist picker**, plus quick Like toggle, individual remove, and Clear recent searches.
+- **Pill-Shaped Home Now Playing Showcase Card** — pure-showcase `94.dp` pill card with a flush edge-to-edge **left-mounted Spinning CD**, zero buttons, tap anywhere to open Now Playing, and continuous GPU-accelerated bleeding gradient waves flowing right-to-left (zero per-frame `Brush` allocation). Toggleable via **Settings → Home Now Playing card**.
+- **UI Smoothness & Hang Prevention** — ping-pong **crossfade deck reuse** eliminates per-track `ExoPlayer` build/release stalls on the main thread; `SpinningCdArtwork` respects **Reduce animations** and pauses while buffering; relaxed Now Playing position polling (`140ms → 250ms`) cuts redundant state updates.
+- **Stream Fetching Hardening** — `js_<id>` streams unavailable on JioSaavn now fall back via YouTube Music search into the YouTube cascade (`VISIONOS → ANDROID_VR → NewPipeExtractor`); rendition-aware cache eviction prevents byte-mismatch source errors; `ANDROID_VR` drops candidates when JS deobfuscation fails instead of playing raw throttled URLs.
+- **Live Lyrics Translation & Legacy Android 9+** — automatic device-language lyrics translation inside Fullscreen Lyrics (`LyricsTranslator`), primary-artist LRCLIB fallback, and `minSdk 28` (Android 9 Pie+) support.
+- **Rebuilt Offline Downloads** — dedicated `FileDataSource` offline playback, magic-byte audio container validation with 1x failover retry, system notification progress/completion (`DownloadNotificationManager`), Library `"Offline"` playlist chip, and `forceReload` when switching an active online track to offline.
 
 ### Playback
 

@@ -7,15 +7,23 @@ All notable changes to **VELVET** are documented in this file.
 ## [v2.0.1] - 2026-12-29
 
 ### Added
+- **Rich Search Recents & Swipe Actions**: Persistent `SearchRecentItem` history (`searchRecents`, deduplicated, max 20, synced with legacy `searches`) recording tapped songs, artists, albums, playlists, and queries. Includes Like toggle, individual remove, `Clear recent searches` pill, and synchronous damped-spring swipe gestures on song rows (**Swipe RIGHT → Queue**, **Swipe LEFT → Playlist picker**).
+- **Home Pill CD Showcase Card & Toggle**: Redesigned `SpotlightCard` as a compact (`94.dp`) stadium/pill pure-showcase card with a flush edge-to-edge **left-mounted Spinning CD**, zero buttons, tap anywhere to open Now Playing, and continuous zero-GC GPU-accelerated bleeding gradient waves flowing right-to-left. Added **Settings → Home Now Playing card** (`showHomeNowPlayingCard`, default ON).
 - **Live Lyrics Translation**: Zero-dependency `LyricsTranslator` with automatic device display language detection (no manual setup), batched requests, LRU caching, and a sleek `Translate` pill inside Fullscreen Lyrics (`NowPlaying.kt`) for both synced and plain lyrics.
 - **Legacy Android 9+ Support**: Lowered `minSdk` from `31` (Android 12) to `28` (Android 9 Pie) with all API 29–33 features safely guarded (`lintVitalAnalyzeRelease` verified, zero compromise on Android 12+).
 - **Developer Options**: Listed **JioSaavn Stream API (`v4 (web6dot0)`)** inside *Dependencies, APIs & Updates*.
 
 ### Changed
+- **UI Hang / Freeze Hardening**: Reused the secondary crossfade `ExoPlayer` deck via ping-pong swap instead of building/releasing on every track change (`PlaybackService.kt`); gated `SpinningCdArtwork` on `!LocalReduceAnimations.current` (`HomeScreen.kt`); relaxed `NowPlaying.kt` `rememberPosition(intervalMs = 250)` (`140ms → 250ms`).
 - **Now Playing Play/Pause**: Slightly smaller (`0.185f`) with snappier spring response, lighter press shadow, and crisp tap haptic feedback.
 - **Speed Dial Polish**: Downscaled 18 Speed Dial tiles (`thumbSized(song.thumb, 360)`) to cut bitmap RAM usage and added damped-spring morphing page indicator dots (`LocalReduceAnimations` respected).
 
 ### Fixed
+- **Stream Fetching Hardening (3 Gaps Closed)**:
+  1. `StreamResolver.kt`: Native `js_<id>` tracks unavailable on JioSaavn now search YouTube Music using the track hint and fall back through the YouTube cascade (`VISIONOS → ANDROID_VR → NewPipeExtractor`) instead of immediately throwing.
+  2. `PlaybackService.kt`: Added rendition-aware cache eviction (`cachedRenditionById`) and included `$rendition` on upstream cache keys (`v3:$id:$rendition`) so switching renditions never splices mismatched bytes.
+  3. `YouTubeMusicInnertube.kt`: Dropped `ANDROID_VR` candidates when JS deobfuscation fails (`?: continue`) instead of passing raw throttled URLs to ExoPlayer.
+- **Fast Swipe Gesture Race**: Moved `.pointerInput` onto the stationary outer `Box` in Search Recents and tracked `dragPx` synchronously inside `detectHorizontalDragGestures` so rapid flicks never drop deltas.
 - **CD Rotation During Buffering**: Paused `SpinningCdArtwork` and breathing halo while `PlayerConnection.isBuffering` is true so rotation only runs during active streaming.
 - **Lyrics Lookup & Plain Preview**: Added primary-artist fallback for multi-artist LRCLIB queries (e.g., Bollywood duets) and soft italic preview line for unsynced/plain lyrics on Now Playing.
 - **Downloads Rebuild (v2.0.1 Final)**: Fixed GET vs POST for JioSaavn/ANDROID_VR/VISIONOS streams, switched offline playback to dedicated `FileDataSource`, added magic-byte audio container validation + automatic 1x failover retry, added Android system notification panel progress/completion (`DownloadNotificationManager`), instant haptic/Toast feedback, Library `"Offline"` playlist chip, and `forceReload` when playing a downloaded track already active online.
