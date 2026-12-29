@@ -8,7 +8,7 @@ An ad-free Android music streaming and offline playback client built with Kotlin
 
 ---
 
-## Current Release — v2.0.0
+## Current Release — v2.0.1
 
 VELVET v2.0.0 is a complete playback and discovery upgrade built on two pillars: **YouTube Music for catalog, search, browse and recommendations**, and **JioSaavn 320K AAC as the primary stream engine** with automatic YouTube Music fallback for exclusive or rare tracks.
 
