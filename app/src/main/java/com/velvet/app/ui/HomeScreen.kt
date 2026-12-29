@@ -1751,7 +1751,7 @@ private fun SpeedDialSquareTile(
     ) {
         if (song.thumb != null) {
             AsyncImage(
-                model = song.thumb,
+                model = thumbSized(song.thumb, 360),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

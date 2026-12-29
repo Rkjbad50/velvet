@@ -1524,9 +1524,27 @@ private fun LiveSyncedLyricLine(
     slotHeight: androidx.compose.ui.unit.Dp,
 ) {
     val result = (lyrics as? LyricsState.Found)?.result
-    val position = if (result != null && result.synced) rememberPosition(120) else 0L
+    // Always reserve exact dynamic slot height so cover art NEVER resizes or jumps.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(slotHeight)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (result != null && result.synced) {
+            SyncedLyricLineBody(result = result, textColor = textColor)
+        }
+    }
+}
+
+@Composable
+private fun SyncedLyricLineBody(
+    result: com.velvet.app.data.Lyrics.Result,
+    textColor: Color,
+) {
+    val position = rememberPosition(120)
     val lineWindow = remember(result, position / 120L) {
-        if (result == null || !result.synced) return@remember Triple("", 0f, -1)
         val lines = result.lines
         var idx = -1
         for (i in lines.indices) {
@@ -1554,43 +1572,34 @@ private fun LiveSyncedLyricLine(
             )
         }
     }
-    // Always reserve exact dynamic slot height so cover art NEVER resizes or jumps.
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(slotHeight)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (lineText.isNotBlank()) {
-            val p = smoothProgress.value.coerceIn(0f, 1f)
-            val feather = 0.12f
-            val stopA = (p - feather).coerceIn(0f, 1f)
-            val stopB = (p + feather).coerceIn(0f, 1f)
-            val sweepBrush = Brush.horizontalGradient(
-                colorStops = arrayOf(
-                    0f to textColor.copy(alpha = 0.96f),
-                    stopA to textColor.copy(alpha = 0.96f),
-                    stopB to textColor.copy(alpha = 0.36f),
-                    1f to textColor.copy(alpha = 0.36f),
-                ),
-            )
-            Text(
-                text = lineText,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    brush = sweepBrush,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
-                    letterSpacing = 0.25.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+    if (lineText.isNotBlank()) {
+        val p = smoothProgress.value.coerceIn(0f, 1f)
+        val feather = 0.12f
+        val stopA = (p - feather).coerceIn(0f, 1f)
+        val stopB = (p + feather).coerceIn(0f, 1f)
+        val sweepBrush = Brush.horizontalGradient(
+            colorStops = arrayOf(
+                0f to textColor.copy(alpha = 0.96f),
+                stopA to textColor.copy(alpha = 0.96f),
+                stopB to textColor.copy(alpha = 0.36f),
+                1f to textColor.copy(alpha = 0.36f),
+            ),
+        )
+        Text(
+            text = lineText,
+            style = MaterialTheme.typography.titleMedium.copy(
+                brush = sweepBrush,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.25.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
