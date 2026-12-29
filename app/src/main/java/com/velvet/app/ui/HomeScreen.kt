@@ -1936,7 +1936,7 @@ private fun SpinningCdArtwork(
     }
 }
 
-/** Compact pure-showcase PILL NOW PLAYING card: flush edge-to-edge spinning CD, continuous bleeding gradient waves, zero buttons. */
+/** Fresh stadium-pill showcase card: flush left spinning CD, generous breathing gap, left-aligned typography, right-to-left zero-GC waves. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
@@ -1951,15 +1951,13 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val reduceAnimations = LocalReduceAnimations.current
     val wavePhase = remember { Animatable(0f) }
-    val breathingFraction = remember { Animatable(0.55f) }
+    val breathing = remember { Animatable(0.55f) }
+
     LaunchedEffect(isStreaming, lifecycleOwner, reduceAnimations) {
         if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
-                wavePhase.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 3600, easing = LinearEasing),
-                )
+                wavePhase.animateTo(1f, tween(durationMillis = 3800, easing = LinearEasing))
                 wavePhase.snapTo(0f)
             }
         }
@@ -1968,43 +1966,37 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
         if (!isStreaming || reduceAnimations) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
-                breathingFraction.animateTo(
-                    targetValue = 0.95f,
-                    animationSpec = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-                )
-                breathingFraction.animateTo(
-                    targetValue = 0.35f,
-                    animationSpec = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-                )
+                breathing.animateTo(0.95f, tween(durationMillis = 2400, easing = FastOutSlowInEasing))
+                breathing.animateTo(0.32f, tween(durationMillis = 2400, easing = FastOutSlowInEasing))
             }
         }
     }
 
-    // Cached gradients mirrored for LEFT-mounted CD: waves bleed from the RIGHT edge toward the CD
+    // Pre-allocated gradients (zero per-frame allocations)
     val accent = velvetColors.accent
-    val waveBrushA = remember(artColor, accent) {
+    val baseWash = remember(artColor) {
         Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                accent.copy(alpha = 0.28f),
-                artColor.copy(alpha = 0.42f),
+                artColor.copy(alpha = 0.14f),
+                artColor.copy(alpha = 0.30f),
+            ),
+        )
+    }
+    val waveRibbon = remember(artColor, accent) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                accent.copy(alpha = 0.24f),
+                artColor.copy(alpha = 0.38f),
                 Color.Transparent,
             ),
         )
     }
-    val waveBrushB = remember(artColor) {
-        Brush.horizontalGradient(
-            colors = listOf(
-                Color.Transparent,
-                artColor.copy(alpha = 0.16f),
-                artColor.copy(alpha = 0.34f),
-            ),
-        )
-    }
-    val haloBrush = remember(artColor) {
+    val discHalo = remember(artColor) {
         Brush.radialGradient(
             colors = listOf(
-                artColor.copy(alpha = 0.55f),
+                artColor.copy(alpha = 0.50f),
                 Color.Transparent,
             ),
         )
@@ -2020,6 +2012,8 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
 
     val cardHeight = 94.dp
     val cardShape = RoundedCornerShape(percent = 50)
+    val discToTextGap = 26.dp
+
     GlassSurface(
         modifier = Modifier
             .padding(horizontal = 20.dp)
@@ -2049,18 +2043,17 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                 .fillMaxSize()
                 .clip(cardShape),
         ) {
-            // Wave 1: continuous bleeding ambient gradient sweeping from the RIGHT edge toward the LEFT CD
+            // Soft static right-weighted ambient wash modulated via graphicsLayer alpha
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val b = breathingFraction.value
-                        alpha = if (reduceAnimations) 0.55f else (0.45f + 0.50f * b)
+                        alpha = if (reduceAnimations) 0.6f else (0.5f + 0.5f * breathing.value)
                     }
-                    .background(waveBrushB),
+                    .background(baseWash),
             )
 
-            // Wave 2: flowing luminous ribbon gliding smoothly RIGHT -> LEFT across the pill
+            // Primary continuous wave gliding smoothly RIGHT -> LEFT toward the CD
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2068,12 +2061,12 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                         val p = wavePhase.value
                         translationX = if (reduceAnimations) 0f else (size.width * (0.95f - 1.90f * p))
                         scaleX = 1.25f
-                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p * Math.PI).toFloat().coerceIn(0f, 1f) * 0.90f
+                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p * Math.PI).toFloat().coerceIn(0f, 1f) * 0.85f
                     }
-                    .background(waveBrushA),
+                    .background(waveRibbon),
             )
 
-            // Wave 3: soft delayed secondary glow pulse from the RIGHT edge (creates blowing wave depth)
+            // Secondary phase-offset wave for lush continuous breathing depth
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2081,89 +2074,26 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                         val p2 = (wavePhase.value + 0.5f) % 1f
                         translationX = if (reduceAnimations) 0f else (size.width * (0.95f - 1.90f * p2))
                         scaleX = 1.15f
-                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p2 * Math.PI).toFloat().coerceIn(0f, 1f) * 0.65f
+                        alpha = if (reduceAnimations) 0f else kotlin.math.sin(p2 * Math.PI).toFloat().coerceIn(0f, 1f) * 0.60f
                     }
-                    .background(waveBrushA),
+                    .background(waveRibbon),
             )
 
-            // Ambient radial halo nestled flush behind the LEFT-edge CD
+            // Soft radial glow cradling the flush LEFT disc
             Box(
                 modifier = Modifier
-                    .size(cardHeight + 28.dp)
+                    .size(cardHeight + 30.dp)
                     .align(Alignment.CenterStart)
                     .graphicsLayer {
-                        val b = breathingFraction.value
+                        val b = breathing.value
                         scaleX = if (reduceAnimations) 1f else (1f + 0.12f * b)
                         scaleY = if (reduceAnimations) 1f else (1f + 0.12f * b)
                         alpha = if (reduceAnimations) 0.45f else (0.35f + 0.50f * b)
                     }
-                    .background(haloBrush, CircleShape),
+                    .background(discHalo, CircleShape),
             )
 
-            // Editorial RIGHT typography block (right-aligned flush against the right pill arc)
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = cardHeight + 12.dp, end = 26.dp, top = 12.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.End,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        when {
-                            isCurrent && isBuffering -> "BUFFERING"
-                            isCurrent -> "NOW PLAYING"
-                            featured -> "FROM TRENDING"
-                            else -> "CONTINUE LISTENING"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.1.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = if (isCurrent) velvetColors.accentText else velvetColors.muted,
-                        maxLines = 1,
-                        textAlign = TextAlign.End,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isStreaming || isBuffering) velvetColors.accentText else velvetColors.muted.copy(alpha = 0.6f),
-                            ),
-                    )
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    song.title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.2).sp,
-                    ),
-                    color = velvetColors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                )
-
-                Spacer(Modifier.height(2.dp))
-
-                Text(
-                    song.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = velvetColors.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                )
-            }
-
-            // Flush edge-to-edge Spinning CD matching the exact LEFT pill semicircle radius (94.dp == cardHeight)
+            // Flush edge-to-edge Spinning CD on the LEFT semicircle
             Box(
                 modifier = Modifier
                     .size(cardHeight)
@@ -2174,6 +2104,66 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     url = song.thumb,
                     size = cardHeight,
                     isPlaying = isStreaming,
+                )
+            }
+
+            // Crisp left-aligned typography with generous breathing gap from the disc
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = cardHeight + discToTextGap, end = 30.dp, top = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.Start,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isStreaming || isBuffering) velvetColors.accentText else velvetColors.muted.copy(alpha = 0.6f),
+                            ),
+                    )
+                    Text(
+                        when {
+                            isCurrent && isBuffering -> "BUFFERING"
+                            isCurrent -> "NOW PLAYING"
+                            featured -> "FROM TRENDING"
+                            else -> "CONTINUE LISTENING"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = if (isCurrent) velvetColors.accentText else velvetColors.muted,
+                        maxLines = 1,
+                    )
+                }
+
+                Spacer(Modifier.height(5.dp))
+
+                Text(
+                    song.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
+                    ),
+                    color = velvetColors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Spacer(Modifier.height(2.dp))
+
+                Text(
+                    song.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = velvetColors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
