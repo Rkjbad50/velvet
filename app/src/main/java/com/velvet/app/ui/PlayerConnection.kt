@@ -630,7 +630,7 @@ object PlayerConnection {
         val song = current ?: return
         if (song.id == lastRecordedEventSongId && endReason == null) return
         val posMs = controller?.currentPosition ?: savedInitialPositionMs
-        val dur = if (durationMs > 0) durationMs else (song.durationSec.toLong() * 1000L)
+        val dur = if (durationMs > 0) durationMs else (song.durationSec * 1000L)
         val pct = if (dur > 0) (posMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
 
         val isCompletedThreshold = pct >= 0.70f || (dur > 0L && posMs > 0L && (dur - posMs) <= 15_000L)

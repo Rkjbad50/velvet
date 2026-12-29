@@ -622,7 +622,7 @@ class Library(dir: File) {
         val updatedRecents = if (updatedPlaylist != null) {
             d.contextRecents.map { item ->
                 if (item.type == RecentType.LOCAL_PLAYLIST && item.id == id) {
-                    val p = updatedPlaylist!!
+                    val p = updatedPlaylist
                     val coverUrl = when (p.coverMode) {
                         CoverMode.CUSTOM_IMAGE -> p.coverRef?.let { ref ->
                             if (isValidCoverRef(ref)) "file://${File(coversDir, ref).absolutePath}" else null
