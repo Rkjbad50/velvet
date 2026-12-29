@@ -140,9 +140,8 @@ internal fun CategoryTopBar(
 }
 
 /**
- * Single source-of-truth Hero Card shared across Browse genres, Moods & moments, and Genres.
- * Consistent shape, typography, padding, minimum height, and Play/Shuffle controls so cards
- * never shrink regardless of whether a category has direct tracks or only curated shelves.
+ * Single source-of-truth slim Hero Card shared across Browse genres, Moods & moments, and Genres.
+ * Sizes dynamically around its content with no hardcoded height and no Play/Shuffle buttons.
  */
 @Composable
 internal fun CategoryHeroCard(
@@ -151,24 +150,21 @@ internal fun CategoryHeroCard(
     primaryColor: Color,
     secondaryColor: Color,
     sourceLabel: String = "YouTube Music",
-    canPlay: Boolean,
     onRefresh: () -> Unit,
-    onPlay: () -> Unit,
-    onShuffle: () -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .defaultMinSize(minHeight = 196.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .clip(cardShape)
             .background(Brush.linearGradient(listOf(primaryColor, secondaryColor)))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-            .padding(20.dp),
+            .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -179,7 +175,7 @@ internal fun CategoryHeroCard(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.24f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                 ) {
                     Text(
                         text = sourceLabel,
@@ -190,7 +186,7 @@ internal fun CategoryHeroCard(
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.22f))
                         .clickable(onClick = onRefresh),
@@ -200,79 +196,28 @@ internal fun CategoryHeroCard(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineMedium.copy(
+                style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 30.sp,
+                    fontSize = 24.sp,
                 ),
                 color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.88f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (canPlay) {
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White,
-                        onClick = onPlay,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.Black,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Play",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.Black,
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.28f),
-                        onClick = onShuffle,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Shuffle,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "Shuffle",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                            )
-                        }
-                    }
-                }
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.88f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

@@ -386,7 +386,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
             )
         }
 
-        // 2. Unified Gradient Hero Card (identical size & shape across all Browse sections)
+        // 2. Unified Slim Gradient Hero Card (dynamic height across all Browse sections)
         item(key = "genre_hero") {
             CategoryHeroCard(
                 title = spec.title,
@@ -394,10 +394,7 @@ fun GenreScreen(name: String, onBack: () -> Unit) {
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
                 sourceLabel = "YouTube Music",
-                canPlay = allSongs.isNotEmpty(),
                 onRefresh = { vm.load(name, force = true) },
-                onPlay = { PlayerConnection.play(allSongs, 0, playlistId = sessionId, context = null) },
-                onShuffle = { PlayerConnection.shufflePlayOrToggle(sessionId, allSongs, context = null) },
             )
         }
 

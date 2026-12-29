@@ -254,7 +254,7 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
             )
         }
 
-        // 2. Unified Gradient Hero Card (identical size & shape across all Browse sections)
+        // 2. Unified Slim Gradient Hero Card (dynamic height across all Browse sections)
         item(key = "mood_hero") {
             CategoryHeroCard(
                 title = resolvedTitle,
@@ -266,20 +266,7 @@ fun MoodCategoryScreen(title: String, params: String, onBack: () -> Unit) {
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
                 sourceLabel = "YouTube Music",
-                canPlay = allPageSongs.isNotEmpty(),
                 onRefresh = { vm.load(title, params, force = true) },
-                onPlay = {
-                    PlayerConnection.play(
-                        songs = allPageSongs,
-                        startIndex = 0,
-                        radio = allPageSongs.size <= 1,
-                        playlistId = sessionId,
-                        context = null,
-                    )
-                },
-                onShuffle = {
-                    PlayerConnection.shufflePlayOrToggle(sessionId, allPageSongs, context = null)
-                },
             )
         }
 
