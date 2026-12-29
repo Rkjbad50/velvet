@@ -415,7 +415,7 @@ object StreamResolver {
                 val isFastAllowed = fastPathAllowed(videoId) && CLIENT_VISIONOS !in failedClients
                 // Unified complementary order (zero conflict, zero racing):
                 //   Tier 1: JioSaavn direct 320 kbps CDN (exact title+artist+duration match; 0% YouTube 403)
-                //   Tier 2: YouTube fallback (VisionOS -> ANDROID_VR -> NewPipeExtractor)
+                //   Tier 2: YouTube fallback (ANDROID_VR -> NewPipeExtractor -> VisionOS; Step 3 403 experiment)
                 (if (hint != null && JioSaavnSource.CLIENT_JIOSAAVN !in failedClients) {
                     clientName = "JioSaavn (320K)"
                     runCatching {
@@ -427,9 +427,6 @@ object StreamResolver {
                             dataSaver = saver,
                         )
                     }.getOrNull()
-                } else null) ?: (if (isFastAllowed) {
-                    clientName = "VisionOS (Fast)"
-                    fetchFastOrNull(videoId, saver)
                 } else null) ?: (if (CLIENT_ANDROID_VR !in failedClients) {
                     clientName = "InnerTube (ANDROID_VR)"
                     runCatching { fetchInnertubeFallback(videoId, saver) }.getOrNull()
@@ -438,14 +435,18 @@ object StreamResolver {
                     runCatching { fetchFull(videoId, saver) }
                         .onFailure { fullError = it }
                         .getOrNull()
+                } else null) ?: (if (isFastAllowed) {
+                    clientName = "VisionOS (Fast)"
+                    fetchFastOrNull(videoId, saver)
                 } else null) ?: (run {
                     if (failedClients.isNotEmpty()) {
                         failedClientsByVideo.remove(videoId)
-                        clientName = "VisionOS/NewPipe (Retry)"
-                        fetchFastOrNull(videoId, saver)
+                        clientName = "ANDROID_VR/NewPipe (Retry)"
+                        runCatching { fetchInnertubeFallback(videoId, saver) }.getOrNull()
                             ?: runCatching { fetchFull(videoId, saver) }
                                 .onFailure { fullError = it }
                                 .getOrNull()
+                            ?: fetchFastOrNull(videoId, saver)
                     } else null
                 }) ?: throw (fullError ?: IOException("No playable audio stream for $videoId"))
                 }

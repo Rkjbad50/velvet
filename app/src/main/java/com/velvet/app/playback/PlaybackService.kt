@@ -742,11 +742,15 @@ class PlaybackService : MediaSessionService() {
         failuresInARow++
         LastErrorTracker.record(error, videoId = id)
 
+        val httpCode = generateSequence(error.cause) { it.cause }
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.responseCode
         DiagnosticsLogger.w(
             "PlaybackService",
-            "onPlayerError: videoId=$id, client=${StreamResolver.peek(id)?.clientId ?: "unknown"}, errorCode=${error.errorCodeName}, " +
+            "onPlayerError: videoId=$id, client=${StreamResolver.peek(id)?.clientId ?: "unknown"}, " +
+                "httpCode=${httpCode ?: "none"}, posMs=${exo.currentPosition}, errorCode=${error.errorCodeName}, " +
                 "playbackState=${exo.playbackState}, playWhenReady=${exo.playWhenReady}, " +
-                "cause=${error.cause?.javaClass?.simpleName}: ${error.cause?.message?.take(100)}"
+                "cause=${error.cause?.javaClass?.simpleName}"
         )
 
         if (!healingLadder.selfHealingEnabled) {
