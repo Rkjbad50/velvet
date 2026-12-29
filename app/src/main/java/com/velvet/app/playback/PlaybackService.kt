@@ -712,7 +712,9 @@ class PlaybackService : MediaSessionService() {
                         exo.prepare()
                         exo.play()
                     } else {
-                        PlayerConnection.onQueueExhaustedAutoplay(exo.currentMediaItem?.toSong())
+                        val endedSong = exo.currentMediaItem?.toSong()
+                        DiagnosticsLogger.i("QueueEnded", "source=PlaybackService seed=${endedSong?.id} t=${System.currentTimeMillis()}")
+                        PlayerConnection.onQueueExhaustedAutoplay(endedSong)
                     }
                 }
                 else -> Unit

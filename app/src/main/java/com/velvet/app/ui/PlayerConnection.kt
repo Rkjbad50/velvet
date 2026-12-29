@@ -718,6 +718,7 @@ object PlayerConnection {
             ) {
                 val seed = current ?: queueManager.current ?: queueManager.history.lastOrNull()
                 if (seed != null) {
+                    com.velvet.app.diagnostics.DiagnosticsLogger.i("QueueEnded", "source=PlayerConnection seed=${seed.id} t=${System.currentTimeMillis()}")
                     val instantAdded = takePreparedInstantSeed(seed)
                     if (instantAdded) {
                         recordCurrentPlaybackEnd(endReason = com.velvet.app.data.ListenEndReason.COMPLETED)
