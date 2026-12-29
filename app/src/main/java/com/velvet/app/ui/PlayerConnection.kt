@@ -474,12 +474,14 @@ object PlayerConnection {
         isRadio: Boolean = isRadioActive,
         autoPlay: Boolean = true,
         startPositionMs: Long = 0L,
+        forceReload: Boolean = false,
     ) {
         val directPlayer = controller ?: PlaybackService.player
         val parentArt = activeParentAlbumArt
         pendingExpectedExoSongId = queueManager.current?.id
         pendingExpectedExoUntilMs = monoNowMs() + 900L
-        val isQueueOnlyMutation = directPlayer != null &&
+        val isQueueOnlyMutation = !forceReload &&
+            directPlayer != null &&
             directPlayer.mediaItemCount > 0 &&
             directPlayer.currentMediaItem?.mediaId == queueManager.current?.id &&
             startPositionMs == 0L &&
@@ -495,6 +497,7 @@ object PlayerConnection {
                     autoPlay = autoPlay,
                     startPositionMs = startPositionMs,
                     fallbackAlbumArt = parentArt,
+                    forceReload = forceReload,
                 )
             } else {
                 withController { c ->
@@ -1041,6 +1044,7 @@ object PlayerConnection {
         playlistId: String? = null,
         context: PlaybackContext? = null,
         attribution: PlaybackAttribution = PlaybackAttribution(),
+        forceReload: Boolean = false,
     ) {
         if (songs.isEmpty()) return
         val outgoingPos = controller?.currentPosition ?: savedInitialPositionMs
@@ -1157,7 +1161,7 @@ object PlayerConnection {
         isPlaying = true
 
         syncQueueState()
-        syncToExoPlayer(playlistStart = start, isRadio = radio)
+        syncToExoPlayer(playlistStart = start, isRadio = radio, forceReload = forceReload)
         if (queueManager.shuffleMode == ShuffleMode.SMART && isUserPlaylist) {
             loadSmartShuffleRecommendations()
         }

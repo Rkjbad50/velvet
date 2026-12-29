@@ -572,7 +572,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
             item { EmptyHint("Download songs, albums or playlists to play them without internet.") }
         }
         itemsIndexed(songs, key = { _, s -> s.id }) { i, song ->
-            SongRow(song, onClick = { PlayerConnection.play(songs, i, playlistId = downloadsSessionId) })
+            SongRow(song, onClick = { PlayerConnection.play(songs, i, playlistId = downloadsSessionId, forceReload = true) })
         }
     }
 }

@@ -112,6 +112,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            val context = this
+            val notifPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { /* optional: notifications power live download progress */ }
+            LaunchedEffect(Unit) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    val prefs = context.getSharedPreferences("velvet_setup", MODE_PRIVATE)
+                    val alreadyAsked = prefs.getBoolean("notif_permission_prompted", false)
+                    val granted = context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!granted && !alreadyAsked) {
+                        prefs.edit().putBoolean("notif_permission_prompted", true).apply()
+                        notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
             val library = VelvetApp.library
             val initialDark = remember(library) { library.data.value.isDarkTheme }
             val dark by remember(library) {

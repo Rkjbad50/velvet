@@ -643,8 +643,8 @@ fun SongRow(
     showArt: Boolean = true,
     sourceHint: String? = null,
     onArtistClick: (() -> Unit)? = null,
-    /** Search rows disable this to stop accidental artist taps while trying to play a song. */
-    artistSubtitleClickable: Boolean = true,
+    /** Disabled by default across track lists to prevent accidental artist jumps while playing a song. */
+    artistSubtitleClickable: Boolean = false,
 ) {
     val openMenu = LocalSongMenu.current
     val nav = LocalNav.current

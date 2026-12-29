@@ -53,6 +53,7 @@ object QueueExoAdapter {
         autoPlay: Boolean = true,
         startPositionMs: Long = 0L,
         fallbackAlbumArt: String? = null,
+        forceReload: Boolean = false,
     ) {
         val currentItem = state.current
         if (currentItem == null) {
@@ -64,11 +65,11 @@ object QueueExoAdapter {
 
         val targetUpcoming = state.userQueue + state.upNext
 
-        // Case 1: ExoPlayer is empty or its current track does not match state.current
+        // Case 1: ExoPlayer is empty, forceReload requested (e.g., switching to offline file), or current track does not match state.current
         val exoCurrentId = player.currentMediaItem?.mediaId
-        if (player.mediaItemCount == 0 || exoCurrentId != currentItem.song.id) {
+        if (forceReload || player.mediaItemCount == 0 || exoCurrentId != currentItem.song.id) {
             // Never nuke a freshly swapped live crossfade deck back to 0:00 during userQueue/upNext reconciliation!
-            if (startPositionMs == 0L && PlaybackService.isWithinCrossfadeSwapGrace(exoCurrentId)) {
+            if (!forceReload && startPositionMs == 0L && PlaybackService.isWithinCrossfadeSwapGrace(exoCurrentId)) {
                 syncPlaybackModes(player, state)
                 return
             }
