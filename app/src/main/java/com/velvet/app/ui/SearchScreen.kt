@@ -1653,7 +1653,55 @@ private fun FocusedRecentsView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp)),
+                            .clip(RoundedCornerShape(14.dp))
+                            .pointerInput(item.key) {
+                                var dragPx = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        triggered = false
+                                        dragPx = offsetX.value
+                                        scope.launch { offsetX.stop() }
+                                    },
+                                    onDragEnd = {
+                                        val cur = dragPx
+                                        if (cur <= -thresholdPx && !triggered) {
+                                            triggered = true
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                            onAddToQueue(song)
+                                        } else if (cur >= thresholdPx && !triggered) {
+                                            triggered = true
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                            onAddToPlaylist(song)
+                                        }
+                                        dragPx = 0f
+                                        scope.launch {
+                                            offsetX.animateTo(
+                                                0f,
+                                                animationSpec = androidx.compose.animation.core.spring(
+                                                    dampingRatio = 0.78f,
+                                                    stiffness = 460f,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragPx = 0f
+                                        scope.launch {
+                                            offsetX.animateTo(0f)
+                                        }
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val prev = dragPx
+                                        dragPx = (dragPx + dragAmount).coerceIn(-maxSwipePx, maxSwipePx)
+                                        if (!triggered && kotlin.math.abs(dragPx) >= thresholdPx && kotlin.math.abs(prev) < thresholdPx) {
+                                            runCatching { haptic.tapFeedback() }
+                                        }
+                                        val target = dragPx
+                                        scope.launch { offsetX.snapTo(target) }
+                                    },
+                                )
+                            },
                     ) {
                         val dx = offsetX.value
                         if (dx != 0f) {
@@ -1705,46 +1753,7 @@ private fun FocusedRecentsView(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .offset { androidx.compose.ui.unit.IntOffset(dx.toInt(), 0) }
-                                .pointerInput(item.key) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { triggered = false },
-                                        onDragEnd = {
-                                            val cur = offsetX.value
-                                            if (cur <= -thresholdPx && !triggered) {
-                                                triggered = true
-                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                                onAddToQueue(song)
-                                            } else if (cur >= thresholdPx && !triggered) {
-                                                triggered = true
-                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                                onAddToPlaylist(song)
-                                            }
-                                            scope.launch {
-                                                offsetX.animateTo(
-                                                    0f,
-                                                    animationSpec = androidx.compose.animation.core.spring(
-                                                        dampingRatio = 0.78f,
-                                                        stiffness = 460f,
-                                                    ),
-                                                )
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            scope.launch {
-                                                offsetX.animateTo(0f)
-                                            }
-                                        },
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val next = (offsetX.value + dragAmount).coerceIn(-maxSwipePx, maxSwipePx)
-                                            if (!triggered && kotlin.math.abs(next) >= thresholdPx && kotlin.math.abs(offsetX.value) < thresholdPx) {
-                                                runCatching { haptic.tapFeedback() }
-                                            }
-                                            scope.launch { offsetX.snapTo(next) }
-                                        },
-                                    )
-                                },
+                                .offset { androidx.compose.ui.unit.IntOffset(dx.toInt(), 0) },
                         ) {
                             rowContent()
                         }
