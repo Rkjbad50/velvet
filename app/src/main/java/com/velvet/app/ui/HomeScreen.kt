@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -94,7 +95,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -2107,11 +2107,18 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                 )
             }
 
-            // Crisp left-aligned typography with generous breathing gap from the disc
+            // Crisp left-aligned typography with generous breathing gap from the disc and space for right Play/Pause button
+            val buttonSize = 52.dp
+            val buttonEndPadding = (cardHeight - buttonSize) / 2 // 21.dp — mathematically concentric with right pill arc
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = cardHeight + discToTextGap, end = 30.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(
+                        start = cardHeight + discToTextGap,
+                        end = buttonSize + buttonEndPadding + 14.dp,
+                        top = 12.dp,
+                        bottom = 12.dp,
+                    ),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.Start,
             ) {
@@ -2164,6 +2171,54 @@ private fun SpotlightCard(song: Song, queue: List<Song>, featured: Boolean) {
                     color = velvetColors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Concentric frosted-glass Play/Pause button on the RIGHT pill curve
+            val btnInteraction = remember { MutableInteractionSource() }
+            val btnPressed by btnInteraction.collectIsPressedAsState()
+            val btnScale by animateFloatAsState(
+                targetValue = if (btnPressed && !reduceAnimations) 0.88f else 1f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+                label = "spotlightPlayScale",
+            )
+            val haptic = LocalHapticFeedback.current
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = buttonEndPadding)
+                    .size(buttonSize)
+                    .graphicsLayer {
+                        scaleX = btnScale
+                        scaleY = btnScale
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        if (isPlaying) velvetColors.accent.copy(alpha = 0.92f) else Color(0x28FFFFFF),
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isPlaying) Color(0x55FFFFFF) else Color(0x40FFFFFF),
+                        shape = CircleShape,
+                    )
+                    .clickable(
+                        interactionSource = btnInteraction,
+                        indication = null,
+                    ) {
+                        runCatching { haptic.tapFeedback() }
+                        if (isCurrent) {
+                            PlayerConnection.togglePlay()
+                        } else {
+                            PlayerConnection.play(queue.take(50), queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0))
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) AppIcons.Pause else AppIcons.Play,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = if (isPlaying) velvetColors.onAccent else Color.White,
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
