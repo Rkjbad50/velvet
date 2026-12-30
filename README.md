@@ -1,18 +1,30 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v2.0.2-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.3-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-An ad-free Android music streaming and offline playback client built with Kotlin, Jetpack Compose and Media3.
+An ad-free Android music streaming and offline playback app built with Kotlin, Jetpack Compose, and Media3.
 
 ---
 
-## Current Release — v2.0.2
+## Current Release — v2.0.3
 
-VELVET v2.0.2 ships major playback-cache resilience, crossfade safety, slower breathing CD wave polish, and tighter lyrics loading/sync on top of the dual-engine v2.0 architecture: **YouTube Music for catalog, search, browse and recommendations**, and **JioSaavn 320K AAC as the primary stream engine** with automatic YouTube Music fallback.
+VELVET v2.0.3 brings a completely rebuilt playback engine with true zero-restart crossfading, a redesigned modular Home screen with smart recommendation-driven Speed Dial and Arrange Home drag reordering, live quality badges, parallel lyrics loading, and clean shutdown when cleared from Recents.
 
-### What's New in v2.0.2
+### What's New in v2.0.3
+
+- **Rebuilt Playback Engine & Seamless Crossfade** — New `EnginePlaybackService` with `EngineSwapPlayer` deck handoff eliminates track restarts, UI freezes, and audio-focus drops across transitions. Streams JioSaavn `320K AAC` as primary with resilient multi-tier fallback, 403/410 refresh-and-switch recovery, network-loss pause/resume, and single-path `RDAMVM` endless autoplay.
+- **Complete Stop on Clear from Recents** — Clearing VELVET from the Android Recents switcher now immediately cancels active tasks, persists the queue, pauses/stops playback, removes the foreground notification, and stops the service cleanly (`android:stopWithTask="true"`).
+- **Live Resolved Quality Badge** — Now Playing displays the actual resolved streaming codec and bitrate for the active track (for example `AAC 320K` when streaming from JioSaavn).
+- **Redesigned Dynamic Home Screen** — Clean modular `ui/home` architecture powered by live feed shelves, wide **Mixes** cards, circular **Followed Artists**, **Community playlists**, **Trending 20** (Top 3 preview + full Top 20 overlay), **New releases** (2-column grid), and **Because you listened to** (rotates across top recent tracks every 45s with fresh radio recommendations).
+- **Smart Recommendation-Driven Speed Dial** — 2-page 3×3 Speed Dial keeps 0–3 recent tracks scattered in non-fixed positions and fills the remaining 15–18 tiles with interleaved recommendations derived from those seeds, automatically refreshing every 3 songs played.
+- **Fixed-Height Quick Play Carousel** — Balanced `92.dp` horizontal banner cards with `74.dp` artwork and clean typography (no play button clutter, no stretched heights on long titles).
+- **Arrange Home with Drag Handle** — Long-press any section heading or tap **Arrange Home** to hide/restore sections or reorder them smoothly with a triple-bar drag handle.
+- **Listening History Fix & Faster Parallel Lyrics** — Fixed `EnginePlaybackService` history recording (`addRecent` + session history with crossfade dedupe), and parallelized multi-source lyrics fetching with disk caching and automatic preloading.
+- **Codebase Cleanup & Size Optimization** — Pruned 984 lines of dead legacy Home code, R8-minified and resource-shrunk release build (`~8.57 MB`).
+
+### Previously in v2.0.2
 
 - **Rendition-Safe `v4` Cache Keys** — resolves and pins the stream rendition (`v4:<id>:<rendition>`) *before* `CacheDataSource` opens, rejects mid-stream rendition switches, cleans legacy `v3:` entries on startup, and recreates the `MediaSource` cleanly on reload.
 - **Crossfade Safety & Equal Buffers** — aborts blend/swap if the incoming deck is unready or errored, and shares a single `buildLoadControl()` (`45s/120s`, `16 MB`) across both decks.

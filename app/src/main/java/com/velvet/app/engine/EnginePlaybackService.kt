@@ -408,9 +408,22 @@ class EnginePlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!exoPlayer.playWhenReady || exoPlayer.mediaItemCount == 0) {
-            stopSelf()
+        // Complete stop when the user clears the app from Recents.
+        retryJob?.cancel()
+        retryJob = null
+        checkpointJob?.cancel()
+        checkpointJob = null
+        networkWait.over()
+        crossfader.cancel()
+        runCatching { persistQueueAsync() }
+        runCatching {
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+            exoPlayer.stop()
         }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun restoreQueueIfNeeded() {

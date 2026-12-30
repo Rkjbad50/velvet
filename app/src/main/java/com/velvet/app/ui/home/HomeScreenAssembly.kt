@@ -417,8 +417,8 @@ private fun QuickPlayBannerCarousel(
             val song = shown[index]
             Row(
                 modifier = Modifier
-                    .width(268.dp)
-                    .height(76.dp)
+                    .width(282.dp)
+                    .height(92.dp)
                     .clip(cardShape)
                     .background(velvetColors.surface)
                     .border(1.dp, velvetColors.glassBorder, cardShape)
@@ -426,11 +426,11 @@ private fun QuickPlayBannerCarousel(
                         onClick = { onPlay(index) },
                         onLongClick = { openMenu(com.velvet.app.ui.SongMenuRequest(song)) },
                     )
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                com.velvet.app.ui.Artwork(song.thumb, 60.dp, corner = 11.dp)
+                com.velvet.app.ui.Artwork(song.thumb, 74.dp, corner = 13.dp)
                 Column(
                     modifier = Modifier
                         .weight(1f)
