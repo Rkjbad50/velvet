@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
@@ -399,7 +398,7 @@ private fun ArrangeHomePill(onClick: () -> Unit) {
 }
 
 /**
- * Wide banner carousel for Home "Quick play" (capped at 10).
+ * Mature fixed-height horizontal banner carousel for Home "Quick play" (capped at 10).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -409,6 +408,7 @@ private fun QuickPlayBannerCarousel(
 ) {
     val openMenu = com.velvet.app.ui.LocalSongMenu.current
     val shown = songs.take(10)
+    val cardShape = RoundedCornerShape(16.dp)
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -417,52 +417,56 @@ private fun QuickPlayBannerCarousel(
             val song = shown[index]
             Row(
                 modifier = Modifier
-                    .width(276.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .width(268.dp)
+                    .height(76.dp)
+                    .clip(cardShape)
                     .background(velvetColors.surface)
-                    .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, velvetColors.glassBorder, cardShape)
                     .combinedClickable(
                         onClick = { onPlay(index) },
                         onLongClick = { openMenu(com.velvet.app.ui.SongMenuRequest(song)) },
                     )
-                    .padding(10.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                com.velvet.app.ui.Artwork(song.thumb, 64.dp, corner = 12.dp)
+                com.velvet.app.ui.Artwork(song.thumb, 60.dp, corner = 11.dp)
                 Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        song.title,
+                        text = song.title,
                         color = velvetColors.text,
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        song.artist,
-                        color = velvetColors.muted,
-                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(velvetColors.accent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = com.velvet.app.ui.AppIcons.Play,
-                        contentDescription = "Play ${song.title}",
-                        tint = velvetColors.onAccent,
-                        modifier = Modifier.size(16.dp),
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = song.artist,
+                        color = velvetColors.muted,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    val album = song.album?.takeIf { it.isNotBlank() && !it.equals(song.title, ignoreCase = true) }
+                    if (album != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = album,
+                            color = velvetColors.muted.copy(alpha = 0.65f),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
