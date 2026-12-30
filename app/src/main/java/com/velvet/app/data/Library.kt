@@ -95,7 +95,7 @@ data class LibraryData(
     val pulseVisualizerStyle: String = "FLUID_WAVE",
     val developerOptionsUnlocked: Boolean = false,
     val selfHealingEnabled: Boolean = true,
-    val newPlaybackEngine: Boolean = false,
+    val newPlaybackEngine: Boolean = true,
     val includePrereleases: Boolean = false,
     val autoUpdateCheck: Boolean = true,
     val skipNearDuplicatesInShuffle: Boolean = true,

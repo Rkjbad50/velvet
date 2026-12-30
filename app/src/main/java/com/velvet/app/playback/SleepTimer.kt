@@ -21,9 +21,12 @@ object SleepTimer {
     val state: StateFlow<State> = _state
 
     private val fire = Runnable {
-        PlaybackService.player?.pause()
+        activePlayer()?.pause()
         _state.value = State.Off
     }
+
+    private fun activePlayer() =
+        com.velvet.app.engine.EnginePlaybackService.activeServicePlayer ?: PlaybackService.player
 
     fun start(minutes: Int) {
         cancel()
@@ -34,19 +37,19 @@ object SleepTimer {
     fun endOfSong() {
         cancel()
         _state.value = State.EndOfSong
-        PlaybackService.player?.pauseAtEndOfMediaItems = true
+        activePlayer()?.pauseAtEndOfMediaItems = true
     }
 
     fun cancel() {
         handler.removeCallbacks(fire)
-        if (_state.value == State.EndOfSong) PlaybackService.player?.pauseAtEndOfMediaItems = false
+        if (_state.value == State.EndOfSong) activePlayer()?.pauseAtEndOfMediaItems = false
         _state.value = State.Off
     }
 
     /** Called by the service once the "end of song" pause has happened. */
     internal fun onSongEndPause() {
         if (_state.value == State.EndOfSong) {
-            PlaybackService.player?.pauseAtEndOfMediaItems = false
+            activePlayer()?.pauseAtEndOfMediaItems = false
             _state.value = State.Off
         }
     }

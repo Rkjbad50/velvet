@@ -124,7 +124,7 @@ and every feature that must remain working when switching to `com.velvet.app.eng
 - [x] `NetworkLossDetector` + `ConnectivityManager.NetworkCallback` (`NET_CAPABILITY_VALIDATED`) resume on network return
 - [x] 403/410 refresh once → 10-minute refusal block → next source (`EngineRefusalTracker`)
 - [x] Structured logging (`EngineStream` / `EngineService` / `EngineQueue` / `EngineAutoplay`, NO URLs)
-- [ ] Crossfade / Deck player (`buildDeckPlayer`) & `UhqUpscalerProcessor` *(kept on legacy engine until Phase 6 decision)*
+- [x] Crossfade / Aeri `SwapPlayer` (`EngineCrossfader` + `EngineSwapPlayer` with `ListenerSet`, audio focus handoff, explicit `active` delegates)
 - [x] Equalizer / audio session broadcast (`ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION` / `CLOSE`)
 - [x] Persistent playback state save/restore (`EngineQueueStore` + 10s periodic checkpoint + one-time legacy import)
 
@@ -133,14 +133,16 @@ and every feature that must remain working when switching to `com.velvet.app.eng
 ## 5. Must Keep Working (Cross-Cutting Parity)
 - [x] Media notification & lock-screen controls
 - [x] Background playback
-- [x] Audio focus handling (`handleAudioFocus = true`)
+- [x] Audio focus handling (`handleAudioFocus = true` + clean `SwapPlayer` transfer)
 - [x] Headphone unplug (`setHandleAudioBecomingNoisy(true)`)
 - [x] Gapless playback (ExoPlayer native playlist)
-- [ ] Crossfade *(kept on legacy engine until Phase 6)*
-- [x] Sleep timer (`SleepTimer` observes active `MediaController`)
+- [x] Crossfade (Aeri `SwapPlayer` zero-restart dual-player crossfade)
+- [x] Sleep timer (`SleepTimer` observes `EnginePlaybackService.activeServicePlayer`)
 - [x] EQ / audio session broadcast (`onAudioSessionIdChanged`)
 - [x] Lyrics auto-preload & sync (`LyricsController`, `Lyrics.kt`, `NowPlaying.kt`)
 - [x] Downloads & offline playback (`VelvetDownloads`, legacy file priority)
 - [x] Likes, history & listening events (`Library`, `EventRecorder`)
 - [x] Data saver (`dataSaver` read dynamically in `EngineResolvingMediaSource`)
-- [x] Developer option toggle `New playback engine` (default OFF, requires restart)
+- [x] Phase 6 cutover complete (`EnginePlaybackService` is now the sole registered `MediaSessionService` and default engine; experimental Developer toggle removed)
+
+> Note: `playback/PlaybackService.kt` is no longer registered in `AndroidManifest.xml` and never runs as a service. A few static helper references (`DiagnosticRunner`, `DeveloperScreen` cache stats, `PlayerConnection` reload shim) remain safe and non-breaking.

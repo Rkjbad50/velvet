@@ -230,6 +230,7 @@ class EnginePlaybackService : MediaSessionService() {
                 if (newActive.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                     announceAudioSession(newActive.audioSessionId)
                 }
+                activeServicePlayer = newActive
                 persistQueueAsync()
             },
         )
@@ -239,6 +240,7 @@ class EnginePlaybackService : MediaSessionService() {
         if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
             announceAudioSession(exoPlayer.audioSessionId)
         }
+        activeServicePlayer = exoPlayer
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -525,10 +527,16 @@ class EnginePlaybackService : MediaSessionService() {
             runCatching { cm?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
+        activeServicePlayer = null
         session?.release()
         session = null
         exoPlayer.release()
         scope.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        internal var activeServicePlayer: ExoPlayer? = null
     }
 }
