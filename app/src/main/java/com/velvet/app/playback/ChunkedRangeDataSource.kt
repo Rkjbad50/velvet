@@ -70,6 +70,173 @@ internal object ChunkedRangeMath {
 }
 
 /**
+ * Pure JVM-testable state machine for opening, reading, retrying (strictly capped at
+ * [ChunkedRangeMath.MAX_ATTEMPTS] total attempts per piece), and reliably closing upstream.
+ */
+@OptIn(UnstableApi::class)
+internal class ChunkedRangeController(
+    private val openUpstream: (url: String, position: Long, length: Long, stripRangeHeader: Boolean) -> Long,
+    private val readUpstream: (buffer: ByteArray, offset: Int, length: Int) -> Int,
+    private val closeUpstream: () -> Unit,
+    private val sleepMs: (Long) -> Unit = { Thread.sleep(it) },
+    private val httpCodeOf: (IOException) -> Int? = { e ->
+        (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+    },
+) {
+    private var baseUrl: String? = null
+    private var chunkedActive = false
+    private var totalLength = 0L
+    private var requestedEndExclusive = C.LENGTH_UNSET.toLong()
+    private var cursor = 0L
+    private var chunkRemaining = 0L
+    private var chunkOpen = false
+    private var upstreamOpen = false
+    var activeUrl: String? = null
+        private set
+
+    fun open(url: String, host: String?, query: String?, position: Long, length: Long): Long {
+        baseUrl = url
+        val clen = if (ChunkedRangeMath.isYouTubeGoogleVideo(host)) {
+            ChunkedRangeMath.extractClen(query)
+        } else {
+            null
+        }
+        if (clen == null) {
+            chunkedActive = false
+            activeUrl = url
+            upstreamOpen = true
+            return try {
+                openUpstream(url, position, length, false)
+            } catch (e: Throwable) {
+                upstreamOpen = false
+                throw e
+            }
+        }
+
+        chunkedActive = true
+        totalLength = clen
+        cursor = position.coerceAtLeast(0L)
+        requestedEndExclusive = if (length != C.LENGTH_UNSET.toLong()) cursor + length else clen
+        activeUrl = url
+        if (cursor >= requestedEndExclusive || cursor >= clen) {
+            chunkRemaining = 0L
+            return 0L
+        }
+
+        var lastError: IOException? = null
+        for (attempt in 0 until ChunkedRangeMath.MAX_ATTEMPTS) {
+            try {
+                openNextChunkOnce()
+                return (minOf(requestedEndExclusive, clen) - cursor).coerceAtLeast(0L)
+            } catch (e: IOException) {
+                val code = httpCodeOf(e)
+                if (code == 403 || code == 410) throw e
+                lastError = e
+            }
+            closeQuietly()
+            if (attempt < ChunkedRangeMath.MAX_ATTEMPTS - 1) {
+                sleepOrThrow(attempt, lastError)
+            }
+        }
+        throw lastError ?: IOException("Failed to open ranged stream at cursor=$cursor")
+    }
+
+    /** Opens the next ranged piece ONCE (no internal retry loop; caller enforces MAX_ATTEMPTS). */
+    private fun openNextChunkOnce() {
+        val url = baseUrl ?: throw IOException("Missing base URL")
+        val range = ChunkedRangeMath.nextChunkRange(cursor, totalLength, requestedEndExclusive)
+        if (range == null) {
+            chunkRemaining = 0L
+            chunkOpen = false
+            return
+        }
+        val rangedUrl = ChunkedRangeMath.replaceRangeParam(url, range.first, range.last)
+        closeQuietly()
+        upstreamOpen = true
+        try {
+            openUpstream(rangedUrl, 0L, C.LENGTH_UNSET.toLong(), true)
+            chunkOpen = true
+            chunkRemaining = range.last - range.first + 1L
+            activeUrl = rangedUrl
+        } catch (e: Throwable) {
+            upstreamOpen = false
+            chunkOpen = false
+            throw e
+        }
+    }
+
+    fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (!chunkedActive) return readUpstream(buffer, offset, length)
+        if (length == 0) return 0
+        if (cursor >= minOf(requestedEndExclusive, totalLength)) return C.RESULT_END_OF_INPUT
+
+        var lastError: IOException? = null
+        for (attempt in 0 until ChunkedRangeMath.MAX_ATTEMPTS) {
+            try {
+                if (!chunkOpen || chunkRemaining <= 0L) {
+                    openNextChunkOnce()
+                    if (!chunkOpen) return C.RESULT_END_OF_INPUT
+                }
+                val toRead = minOf(length.toLong(), chunkRemaining).toInt()
+                val read = readUpstream(buffer, offset, toRead)
+                if (read == C.RESULT_END_OF_INPUT) {
+                    closeQuietly()
+                    chunkRemaining = 0L
+                    continue
+                }
+                if (read > 0) {
+                    cursor += read
+                    chunkRemaining -= read
+                }
+                return read
+            } catch (e: IOException) {
+                val code = httpCodeOf(e)
+                if (code == 403 || code == 410) throw e
+                lastError = e
+            }
+            closeQuietly()
+            chunkRemaining = 0L
+            if (attempt < ChunkedRangeMath.MAX_ATTEMPTS - 1) {
+                sleepOrThrow(attempt, lastError)
+            }
+        }
+        throw lastError ?: IOException("Failed reading ranged chunk at cursor=$cursor")
+    }
+
+    fun close() {
+        chunkedActive = false
+        chunkRemaining = 0L
+        if (upstreamOpen || chunkOpen) {
+            upstreamOpen = false
+            chunkOpen = false
+            closeUpstream()
+        }
+        baseUrl = null
+    }
+
+    private fun closeQuietly() {
+        if (upstreamOpen || chunkOpen) {
+            upstreamOpen = false
+            chunkOpen = false
+            try {
+                closeUpstream()
+            } catch (_: Throwable) {
+                // ignore close errors during retry teardown
+            }
+        }
+    }
+
+    private fun sleepOrThrow(attempt: Int, lastError: IOException?) {
+        try {
+            sleepMs(ChunkedRangeMath.retryDelayMs(attempt))
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw lastError ?: IOException("Interrupted during chunk retry")
+        }
+    }
+}
+
+/**
  * Wraps an HTTP [DataSource] so YouTube `googlevideo.com` URLs containing `clen` are fetched
  * in 512 KB `&range=a-b` pieces (no `Range` header). Everything else — including JioSaavn —
  * passes through completely unchanged.
@@ -82,13 +249,29 @@ class ChunkedRangeDataSource(
 ) : DataSource {
 
     private var baseSpec: DataSpec? = null
-    private var chunkedActive = false
-    private var totalLength = 0L
-    private var requestedEndExclusive = C.LENGTH_UNSET.toLong()
-    private var cursor = 0L
-    private var chunkRemaining = 0L
-    private var chunkOpen = false
-    private var activeUri: Uri? = null
+    private val controller = ChunkedRangeController(
+        openUpstream = { url, position, length, stripRangeHeader ->
+            val spec = baseSpec ?: throw IOException("Missing DataSpec")
+            val nextSpec = if (!stripRangeHeader && url == spec.uri.toString()) {
+                spec
+            } else {
+                val headers = if (stripRangeHeader) {
+                    spec.httpRequestHeaders.filterKeys { !it.equals("Range", ignoreCase = true) }
+                } else {
+                    spec.httpRequestHeaders
+                }
+                spec.buildUpon()
+                    .setUri(Uri.parse(url))
+                    .setPosition(position)
+                    .setLength(length)
+                    .setHttpRequestHeaders(headers)
+                    .build()
+            }
+            upstream.open(nextSpec)
+        },
+        readUpstream = { buffer, offset, length -> upstream.read(buffer, offset, length) },
+        closeUpstream = { upstream.close() },
+    )
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -97,141 +280,24 @@ class ChunkedRangeDataSource(
     override fun open(dataSpec: DataSpec): Long {
         baseSpec = dataSpec
         val uri = dataSpec.uri
-        val clen = if (ChunkedRangeMath.isYouTubeGoogleVideo(uri.host)) {
-            ChunkedRangeMath.extractClen(uri.encodedQuery)
-        } else {
-            null
-        }
-        if (clen == null) {
-            chunkedActive = false
-            activeUri = uri
-            return upstream.open(dataSpec)
-        }
-
-        chunkedActive = true
-        totalLength = clen
-        cursor = dataSpec.position.coerceAtLeast(0L)
-        requestedEndExclusive = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-            cursor + dataSpec.length
-        } else {
-            clen
-        }
-        activeUri = uri
-        if (cursor >= requestedEndExclusive || cursor >= clen) {
-            chunkRemaining = 0L
-            return 0L
-        }
-        openNextChunk()
-        return (minOf(requestedEndExclusive, clen) - cursor).coerceAtLeast(0L)
+        return controller.open(
+            url = uri.toString(),
+            host = uri.host,
+            query = uri.encodedQuery,
+            position = dataSpec.position,
+            length = dataSpec.length,
+        )
     }
 
-    private fun openNextChunk() {
-        val spec = baseSpec ?: throw IOException("Missing DataSpec")
-        val range = ChunkedRangeMath.nextChunkRange(cursor, totalLength, requestedEndExclusive)
-        if (range == null) {
-            chunkRemaining = 0L
-            chunkOpen = false
-            return
-        }
-        val rangedUrl = ChunkedRangeMath.replaceRangeParam(spec.uri.toString(), range.first, range.last)
-        val headersWithoutRange = spec.httpRequestHeaders.filterKeys { !it.equals("Range", ignoreCase = true) }
-        val chunkSpec = spec.buildUpon()
-            .setUri(Uri.parse(rangedUrl))
-            .setPosition(0L)
-            .setLength(C.LENGTH_UNSET.toLong())
-            .setHttpRequestHeaders(headersWithoutRange)
-            .build()
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        controller.read(buffer, offset, length)
 
-        var lastError: IOException? = null
-        for (attempt in 0 until ChunkedRangeMath.MAX_ATTEMPTS) {
-            try {
-                if (chunkOpen) {
-                    runCatching { upstream.close() }
-                    chunkOpen = false
-                }
-                upstream.open(chunkSpec)
-                chunkOpen = true
-                chunkRemaining = range.last - range.first + 1L
-                activeUri = chunkSpec.uri
-                return
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                // Propagate 403/410 directly up to Step 2 handling.
-                if (e.responseCode == 403 || e.responseCode == 410) throw e
-                lastError = e
-            } catch (e: IOException) {
-                lastError = e
-            }
-            if (attempt < ChunkedRangeMath.MAX_ATTEMPTS - 1) {
-                try {
-                    Thread.sleep(ChunkedRangeMath.retryDelayMs(attempt))
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw lastError ?: IOException("Interrupted during chunk retry")
-                }
-            }
-        }
-        throw lastError ?: IOException("Failed to open ranged chunk $range")
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (!chunkedActive) return upstream.read(buffer, offset, length)
-        if (length == 0) return 0
-        if (cursor >= minOf(requestedEndExclusive, totalLength)) return C.RESULT_END_OF_INPUT
-
-        var lastError: IOException? = null
-        for (attempt in 0 until ChunkedRangeMath.MAX_ATTEMPTS) {
-            try {
-                if (!chunkOpen || chunkRemaining <= 0L) {
-                    openNextChunk()
-                    if (!chunkOpen) return C.RESULT_END_OF_INPUT
-                }
-                val toRead = minOf(length.toLong(), chunkRemaining).toInt()
-                val read = upstream.read(buffer, offset, toRead)
-                if (read == C.RESULT_END_OF_INPUT) {
-                    runCatching { upstream.close() }
-                    chunkOpen = false
-                    chunkRemaining = 0L
-                    continue
-                }
-                if (read > 0) {
-                    cursor += read
-                    chunkRemaining -= read
-                }
-                return read
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                if (e.responseCode == 403 || e.responseCode == 410) throw e
-                lastError = e
-            } catch (e: IOException) {
-                lastError = e
-            }
-            runCatching { upstream.close() }
-            chunkOpen = false
-            chunkRemaining = 0L
-            if (attempt < ChunkedRangeMath.MAX_ATTEMPTS - 1) {
-                try {
-                    Thread.sleep(ChunkedRangeMath.retryDelayMs(attempt))
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw lastError ?: IOException("Interrupted during chunk read retry")
-                }
-            }
-        }
-        throw lastError ?: IOException("Failed reading ranged chunk at cursor=$cursor")
-    }
-
-    override fun getUri(): Uri? = activeUri ?: upstream.uri
+    override fun getUri(): Uri? = controller.activeUrl?.let(Uri::parse) ?: upstream.uri
 
     override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
 
     override fun close() {
-        chunkedActive = false
-        chunkRemaining = 0L
-        if (chunkOpen) {
-            chunkOpen = false
-            upstream.close()
-        } else if (baseSpec != null && !ChunkedRangeMath.isYouTubeGoogleVideo(baseSpec?.uri?.host)) {
-            upstream.close()
-        }
+        controller.close()
         baseSpec = null
     }
 }
