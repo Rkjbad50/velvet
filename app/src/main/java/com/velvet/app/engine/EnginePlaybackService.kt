@@ -260,6 +260,7 @@ class EnginePlaybackService : MediaSessionService() {
 
         session = MediaSession.Builder(this, swapPlayer)
             .setSessionActivity(openApp)
+            .setBitmapLoader(EngineBitmapLoader(this))
             .build()
     }
 

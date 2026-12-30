@@ -1163,6 +1163,38 @@ object PlayerConnection {
         playWhenReady = true
         isPlaying = true
 
+        val targetSong = preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()
+        val isSameTrackReplay = targetSong != null &&
+            (current?.id == targetSong.id ||
+                (controller ?: PlaybackService.player)?.currentMediaItem?.mediaId == targetSong.id)
+        if (isSameTrackReplay) {
+            // Spotify-style behavior: tapping the currently playing track treats it as a fresh play from 0:00.
+            savedInitialPositionMs = 0L
+            pendingSeekTargetMs = 0L
+            pendingSeekUntilMs = monoNowMs() + 900L
+            optimisticPlayState = true
+            optimisticPlayUntilMs = monoNowMs() + 750L
+            playWhenReady = true
+            isPlaying = true
+            val activePlayer = controller ?: PlaybackService.player
+            if (activePlayer != null) {
+                activePlayer.seekTo(0L)
+                activePlayer.playWhenReady = true
+                activePlayer.play()
+            } else {
+                withController { c ->
+                    c.seekTo(0L)
+                    c.playWhenReady = true
+                    c.play()
+                }
+            }
+            if (forceReload) {
+                syncQueueState()
+                syncToExoPlayer(playlistStart = start, isRadio = radio, forceReload = true)
+            }
+            return
+        }
+
         syncQueueState()
         syncToExoPlayer(playlistStart = start, isRadio = radio, forceReload = forceReload)
         if (queueManager.shuffleMode == ShuffleMode.SMART && isUserPlaylist) {
@@ -1564,6 +1596,25 @@ object PlayerConnection {
             applySessionContract(freezeSessionContract(song, RecommendationMode.SONG_RADIO))
             com.velvet.app.playback.DismissedTrackRegistry.clear()
             queueManager.clearUpcoming(clearRemoved = true)
+            savedInitialPositionMs = 0L
+            pendingSeekTargetMs = 0L
+            pendingSeekUntilMs = monoNowMs() + 900L
+            optimisticPlayState = true
+            optimisticPlayUntilMs = monoNowMs() + 750L
+            playWhenReady = true
+            isPlaying = true
+            val activePlayer = controller ?: PlaybackService.player
+            if (activePlayer != null) {
+                activePlayer.seekTo(0L)
+                activePlayer.playWhenReady = true
+                activePlayer.play()
+            } else {
+                withController { c ->
+                    c.seekTo(0L)
+                    c.playWhenReady = true
+                    c.play()
+                }
+            }
             syncQueueState()
             syncToExoPlayer(isRadio = true)
             requestRunwayRefill(RunwayTrigger.TRACK_CHANGE, seedId = song.id, force = true)

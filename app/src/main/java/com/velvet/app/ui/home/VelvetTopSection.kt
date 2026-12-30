@@ -598,9 +598,19 @@ private fun SpeedDialTile(
             .prefetchOnTouch(song.id)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        if (song.thumb != null) {
+        if (!song.thumb.isNullOrBlank()) {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val artReq = remember(ctx, song.thumb) {
+                val sized = thumbSized(song.thumb, 360) ?: song.thumb
+                coil3.request.ImageRequest.Builder(ctx)
+                    .data(sized)
+                    .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
+                    .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
+                    .networkCachePolicy(coil3.request.CachePolicy.ENABLED)
+                    .build()
+            }
             AsyncImage(
-                model = thumbSized(song.thumb, 360),
+                model = artReq,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
