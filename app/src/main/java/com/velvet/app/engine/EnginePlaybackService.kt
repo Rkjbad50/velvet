@@ -141,7 +141,19 @@ class EnginePlaybackService : MediaSessionService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     radioRefill.onQueueReplaced()
                 }
-                mediaItem?.let(::recordSongHistory)
+                mediaItem?.let { mi ->
+                    if (mi.mediaMetadata.artworkUri == null && com.velvet.app.data.isValidVideoId(mi.mediaId)) {
+                        val idx = exoPlayer.currentMediaItemIndex
+                        if (idx in 0 until exoPlayer.mediaItemCount) {
+                            val fallbackUri = android.net.Uri.parse("https://i.ytimg.com/vi/${mi.mediaId}/hqdefault.jpg")
+                            val repaired = mi.buildUpon()
+                                .setMediaMetadata(mi.mediaMetadata.buildUpon().setArtworkUri(fallbackUri).build())
+                                .build()
+                            runCatching { exoPlayer.replaceMediaItem(idx, repaired) }
+                        }
+                    }
+                    recordSongHistory(mi)
+                }
                 mediaItem?.mediaId?.let { radioRefill.onSongStarted(it) }
                 updateNotificationLikeButton()
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {

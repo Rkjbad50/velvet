@@ -23,7 +23,7 @@ object QueueExoAdapter {
         val curIdx = player.currentMediaItemIndex
         if (curIdx < 0 || curIdx >= player.mediaItemCount) return
         val byId = upcomingSongs.associateBy { it.id }
-        val maxIdx = minOf(player.mediaItemCount, curIdx + 1 + ARTWORK_AHEAD)
+        val maxIdx = player.mediaItemCount
         for (idx in (curIdx + 1) until maxIdx) {
             val existing = player.getMediaItemAt(idx)
             val updated = byId[existing.mediaId] ?: continue
@@ -78,7 +78,7 @@ object QueueExoAdapter {
                     radio = isRadio && i == 0,
                     playlistStart = if (i == 0) playlistStart else null,
                     fallbackAlbumArt = fallbackAlbumArt,
-                    includeArtwork = i <= ARTWORK_AHEAD,
+                    includeArtwork = true,
                 )
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
@@ -99,7 +99,7 @@ object QueueExoAdapter {
                     radio = isRadio && i == 0,
                     playlistStart = if (i == 0) playlistStart else null,
                     fallbackAlbumArt = fallbackAlbumArt,
-                    includeArtwork = i <= ARTWORK_AHEAD,
+                    includeArtwork = true,
                 )
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
@@ -133,7 +133,7 @@ object QueueExoAdapter {
                     targetUpcoming.drop(common).mapIndexed { index, item ->
                         item.song.toMediaItem(
                             fallbackAlbumArt = fallbackAlbumArt,
-                            includeArtwork = (common + index) < ARTWORK_AHEAD,
+                            includeArtwork = true,
                         )
                     },
                 )

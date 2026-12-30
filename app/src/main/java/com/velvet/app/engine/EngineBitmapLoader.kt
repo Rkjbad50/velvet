@@ -91,7 +91,7 @@ internal class EngineBitmapLoader(context: Context) : BitmapLoader {
     }.getOrNull()
 
     private fun fetchFromDataSource(uri: Uri): Bitmap? = runCatching {
-        fallbackLoader.loadBitmap(uri).get()
+        fallbackLoader.loadBitmap(uri).get(5, java.util.concurrent.TimeUnit.SECONDS)
     }.getOrNull()
 
     private fun ensureSoftwareArgb8888(bmp: Bitmap): Bitmap {
