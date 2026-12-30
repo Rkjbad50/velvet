@@ -123,20 +123,25 @@ object VelvetBrowse {
             ?.getArray("contents")
             ?: return emptyList()
 
-        val cards = mutableListOf<BrowseCard>()
+        val gridCards = mutableListOf<BrowseCard>()
+        val carouselCards = mutableListOf<BrowseCard>()
         for (i in 0 until sections.size) {
             val sec = sections.getObject(i) ?: continue
             val grid = sec.getObject("gridRenderer")
             if (grid.isNotEmpty()) {
-                cards.addAll(parseTwoRowCards(grid.getArray("items")))
+                gridCards.addAll(parseTwoRowCards(grid.getArray("items")))
                 continue
             }
             val carousel = sec.getObject("musicCarouselShelfRenderer")
             if (carousel.isNotEmpty()) {
-                cards.addAll(parseTwoRowCards(carousel.getArray("contents")))
+                carouselCards.addAll(parseTwoRowCards(carousel.getArray("contents")))
             }
         }
-        return cards.distinctBy { it.stableKey }
+        // Match Aeri Mobile's FEmusic_new_releases_albums contract: official Album/Single/EP releases only.
+        val source = if (gridCards.isNotEmpty()) gridCards else carouselCards
+        return source
+            .filter { it.target is BrowseTarget.AlbumTarget }
+            .distinctBy { it.stableKey }
     }
 
     /**

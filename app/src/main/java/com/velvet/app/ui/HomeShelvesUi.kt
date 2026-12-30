@@ -49,6 +49,7 @@ import com.velvet.app.search.BrowseCard
 import com.velvet.app.search.BrowseTarget
 
 internal const val HOME_SHELF_LIMIT = 10
+internal const val TRENDING_TOP_LIMIT = 20
 
 /**
  * Wide banner carousel for Home Quick Picks (capped at [HOME_SHELF_LIMIT]).
@@ -118,17 +119,17 @@ internal fun QuickPicksBannerCarousel(
 }
 
 /**
- * Screenshot-style numbered vertical rows (`1 / 2 / 3 ...`) for Home Trending Now.
+ * Compact Top 3 numbered preview rows (`1 / 2 / 3`) on Home Trending Now.
+ * Full Top 20 opens in [TrendingTop20Overlay] for a clean, uncluttered feed.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TrendingNumberedRows(
     songs: List<Song>,
-    expanded: Boolean,
     onPlay: (Int) -> Unit,
 ) {
     val openMenu = LocalSongMenu.current
-    val visible = if (expanded) songs.take(HOME_SHELF_LIMIT) else songs.take(3)
+    val visible = songs.take(3)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -136,47 +137,121 @@ internal fun TrendingNumberedRows(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         visible.forEachIndexed { index, song ->
-            Row(
+            TrendingSongRowItem(
+                rank = index + 1,
+                song = song,
+                onClick = { onPlay(index) },
+                onMenu = { openMenu(SongMenuRequest(song)) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TrendingSongRowItem(
+    rank: Int,
+    song: Song,
+    onClick: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    val isTop3 = rank <= 3
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onMenu)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "$rank",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = if (isTop3) FontWeight.ExtraBold else FontWeight.SemiBold,
+                fontSize = if (isTop3) 18.sp else 16.sp,
+            ),
+            color = if (isTop3) velvetColors.accentText else velvetColors.muted,
+            modifier = Modifier.width(28.dp),
+        )
+        Artwork(song.thumb, 52.dp, corner = 10.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = velvetColors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = velvetColors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onMenu) {
+            Icon(Icons.Default.MoreVert, contentDescription = "More", tint = velvetColors.muted)
+        }
+    }
+}
+
+/**
+ * Clean full-screen Top 20 Trending list overlay (keeps Home feed sleek and uncluttered).
+ */
+@Composable
+internal fun TrendingTop20Overlay(
+    songs: List<Song>,
+    country: String,
+    onBack: () -> Unit,
+    onPlay: (Int) -> Unit,
+) {
+    val openMenu = LocalSongMenu.current
+    val top20 = songs.take(TRENDING_TOP_LIMIT)
+    BackHandler(onBack = onBack)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(velvetColors.background)
+            .statusBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = velvetColors.text)
+            }
+            Text(
+                "Trending 20",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = velvetColors.text,
+            )
+            Text(
+                country,
+                style = MaterialTheme.typography.labelSmall,
+                color = velvetColors.accentText,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .combinedClickable(
-                        onClick = { onPlay(index) },
-                        onLongClick = { openMenu(SongMenuRequest(song)) },
-                    )
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "${index + 1}",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                    ),
-                    color = velvetColors.text,
-                    modifier = Modifier.width(24.dp),
+                    .background(velvetColors.accent.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        androidx.compose.foundation.lazy.LazyColumn(
+            contentPadding = PaddingValues(start = 18.dp, end = 12.dp, bottom = 120.dp, top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            itemsIndexed(top20, key = { _, s -> "top20_${s.id}" }) { index, song ->
+                TrendingSongRowItem(
+                    rank = index + 1,
+                    song = song,
+                    onClick = { onPlay(index) },
+                    onMenu = { openMenu(SongMenuRequest(song)) },
                 )
-                Artwork(song.thumb, 52.dp, corner = 10.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = velvetColors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = song.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = velvetColors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { openMenu(SongMenuRequest(song)) }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More", tint = velvetColors.muted)
-                }
             }
         }
     }

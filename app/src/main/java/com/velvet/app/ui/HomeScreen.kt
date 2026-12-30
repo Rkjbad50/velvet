@@ -1078,7 +1078,7 @@ fun HomeScreen(vm: HomeViewModel) {
         }
     }
     var showNewReleasesGrid by remember { mutableStateOf(false) }
-    var trendingExpanded by remember { mutableStateOf(false) }
+    var trendingTop20Songs by remember { mutableStateOf<List<Song>?>(null) }
 
     // Top 4 shortcut playlist tiles allocated strictly ranking-wise by recency of play:
     // 1st tile (top-left) = Very newest recently played playlist
@@ -1356,7 +1356,7 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 2. Trending now (numbered vertical list 1/2/3 matching reference screenshot)
+        // 2. Trending now (Top 3 preview on Home -> sleek full Top 20 overlay)
         item(key = "home-trending-now") {
             RegionTrendingRail(
                 state = regionTrending,
@@ -1364,8 +1364,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 preferredLanguageIds = languages.mapTo(mutableSetOf()) { it.trim().lowercase() },
                 fallbackTrending = trending,
                 homeVisitRequestId = homeVisitRequestId,
-                expanded = trendingExpanded,
-                onToggleExpanded = { trendingExpanded = !trendingExpanded },
+                onOpenTop20 = { list -> trendingTop20Songs = list },
                 onRetry = { vm.loadChart(chartCountry) },
             )
         }
@@ -1688,6 +1687,26 @@ fun HomeScreen(vm: HomeViewModel) {
             onOpenAlbum = { album ->
                 showNewReleasesGrid = false
                 nav.open(Route.Album(album))
+            },
+        )
+    }
+    trendingTop20Songs?.let { topSongs ->
+        TrendingTop20Overlay(
+            songs = topSongs,
+            country = chartCountry,
+            onBack = { trendingTop20Songs = null },
+            onPlay = { index ->
+                PlayerConnection.play(
+                    songs = topSongs.take(TRENDING_TOP_LIMIT),
+                    startIndex = index,
+                    attribution = PlaybackAttribution(
+                        surface = RecommendationSurface.HOME_SONG_RAIL,
+                        mode = RecommendationMode.HOME_SONGS,
+                        requestId = homeVisitRequestId,
+                        shelfId = "trending_region",
+                        resultPosition = index,
+                    ),
+                )
             },
         )
     }
@@ -2450,10 +2469,27 @@ private fun RegionTrendingRail(
     preferredLanguageIds: Set<String>,
     fallbackTrending: List<Song>,
     homeVisitRequestId: String,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
+    onOpenTop20: (List<Song>) -> Unit,
     onRetry: () -> Unit,
 ) {
+    val computedSongs = when (state) {
+        is ChartResult.Ready -> remember(state.tracks, preferredLanguageIds, fallbackTrending) {
+            val regional = TrendingFeedPolicy.filterAllowedLanguages(
+                songs = state.tracks.map { it.asSong() },
+                preferredLanguageIds = preferredLanguageIds,
+            )
+            if (regional.size >= 20 || fallbackTrending.isEmpty()) {
+                regional.distinctBy { it.id }
+            } else {
+                val extra = TrendingFeedPolicy.filterAllowedLanguages(
+                    songs = fallbackTrending,
+                    preferredLanguageIds = preferredLanguageIds,
+                )
+                (regional + extra).distinctBy { it.id }
+            }
+        }
+        else -> emptyList()
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -2462,7 +2498,7 @@ private fun RegionTrendingRail(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "Trending now",
+            "Trending 20",
             Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
         )
@@ -2478,9 +2514,9 @@ private fun RegionTrendingRail(
             Text("Offline copy", style = MaterialTheme.typography.labelSmall, color = velvetColors.muted)
         }
         HorizontalDivider(Modifier.weight(1f), color = velvetColors.rule)
-        if (state is ChartResult.Ready && state.tracks.size > 3) {
-            TextButton(onClick = onToggleExpanded) {
-                Text(if (expanded) "Less" else "More", color = velvetColors.accentText)
+        if (computedSongs.size > 3) {
+            TextButton(onClick = { onOpenTop20(computedSongs) }) {
+                Text("See all", color = velvetColors.accentText)
             }
         }
     }
@@ -2506,24 +2542,9 @@ private fun RegionTrendingRail(
         }
 
         is ChartResult.Ready -> {
-            val songs = remember(state.tracks, preferredLanguageIds, fallbackTrending) {
-                val regional = TrendingFeedPolicy.filterAllowedLanguages(
-                    songs = state.tracks.map { it.asSong() },
-                    preferredLanguageIds = preferredLanguageIds,
-                )
-                if (regional.size >= 6 || fallbackTrending.isEmpty()) {
-                    regional.distinctBy { it.id }
-                } else {
-                    val extra = TrendingFeedPolicy.filterAllowedLanguages(
-                        songs = fallbackTrending,
-                        preferredLanguageIds = preferredLanguageIds,
-                    )
-                    (regional + extra).distinctBy { it.id }
-                }
-            }
-            TrendingNumberedRows(songs = songs, expanded = expanded) { index ->
+            TrendingNumberedRows(songs = computedSongs) { index ->
                 PlayerConnection.play(
-                    songs = songs,
+                    songs = computedSongs,
                     startIndex = index,
                     attribution = PlaybackAttribution(
                         surface = RecommendationSurface.HOME_SONG_RAIL,
