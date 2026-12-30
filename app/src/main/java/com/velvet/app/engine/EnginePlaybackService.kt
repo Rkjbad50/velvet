@@ -53,7 +53,9 @@ import java.util.concurrent.ConcurrentHashMap
 class EnginePlaybackService : MediaSessionService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val audioFxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val uhqProcessors = java.util.concurrent.CopyOnWriteArraySet<com.velvet.app.playback.UhqUpscalerProcessor>()
     private val refusals = EngineRefusalTracker()
     private val failedSongs = EngineFailedSongs()
     private val networkWait = EngineNetworkWait()
@@ -100,7 +102,12 @@ class EnginePlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val initialPlayer = ExoPlayer.Builder(this)
+        val initialUhq = com.velvet.app.playback.UhqUpscalerProcessor().apply {
+            mode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
+        }
+        uhqProcessors += initialUhq
+
+        val initialPlayer = ExoPlayer.Builder(this, toneRenderersFactory(initialUhq))
             .setMediaSourceFactory(resolvingFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -223,7 +230,11 @@ class EnginePlaybackService : MediaSessionService() {
             swapPlayer = swapPlayer,
             mainHandler = mainHandler,
             createSparePlayer = {
-                ExoPlayer.Builder(this)
+                val spareUhq = com.velvet.app.playback.UhqUpscalerProcessor().apply {
+                    mode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
+                }
+                uhqProcessors += spareUhq
+                ExoPlayer.Builder(this, toneRenderersFactory(spareUhq))
                     .setMediaSourceFactory(resolvingFactory)
                     .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
                     .build()
@@ -248,6 +259,19 @@ class EnginePlaybackService : MediaSessionService() {
             announceAudioSession(exoPlayer.audioSessionId)
         }
         activeServicePlayer = exoPlayer
+
+        // Keep 10-Band EQ, ULT Bass, Virtualizer, LoudnessEnhancer & UHQ Upscaler live-synced with Library settings.
+        scope.launch {
+            var lastEq: com.velvet.app.data.EqSettings? = null
+            VelvetApp.library.data.collect { data ->
+                val eq = data.eq
+                if (eq == lastEq) return@collect
+                lastEq = eq
+                val uhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
+                uhqProcessors.forEach { it.mode = uhqMode }
+                audioFxScope.launch { com.velvet.app.playback.AudioFx.apply(eq) }
+            }
+        }
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -525,6 +549,23 @@ class EnginePlaybackService : MediaSessionService() {
         }
     }
 
+    private fun toneRenderersFactory(
+        uhq: com.velvet.app.playback.UhqUpscalerProcessor,
+    ): androidx.media3.exoplayer.DefaultRenderersFactory =
+        object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): androidx.media3.exoplayer.audio.AudioSink {
+                return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput || uhq.mode != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(uhq))
+                    .build()
+            }
+        }
+
     private fun announceAudioSession(sessionId: Int) {
         if (sessionId == announcedAudioSessionId) return
         val prev = announcedAudioSessionId
@@ -546,6 +587,10 @@ class EnginePlaybackService : MediaSessionService() {
                     putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
                 },
             )
+            val initialEq = VelvetApp.library.data.value.eq
+            audioFxScope.launch { com.velvet.app.playback.AudioFx.attach(sessionId, initialEq) }
+        } else {
+            audioFxScope.launch { com.velvet.app.playback.AudioFx.release() }
         }
     }
 
@@ -555,6 +600,7 @@ class EnginePlaybackService : MediaSessionService() {
         checkpointJob = null
         crossfader.cancel()
         snapshotQueue()?.let { queueStore.save(it) }
+        val destroyedSessionId = announcedAudioSessionId
         if (announcedAudioSessionId != C.AUDIO_SESSION_ID_UNSET && announcedAudioSessionId != 0) {
             sendBroadcast(
                 Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
@@ -565,6 +611,9 @@ class EnginePlaybackService : MediaSessionService() {
             )
             announcedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
         }
+        audioFxScope.cancel()
+        CoroutineScope(Dispatchers.IO).launch { runCatching { com.velvet.app.playback.AudioFx.releaseIfSession(destroyedSessionId) } }
+        uhqProcessors.clear()
         retryJob?.cancel()
         networkCallback?.let { cb ->
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
