@@ -1700,6 +1700,8 @@ private fun FocusedRecentsView(
     }
 }
 
+private val moodTileArtCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
 @Composable
 private fun SearchHome(
     gridState: LazyGridState,
@@ -1710,6 +1712,51 @@ private fun SearchHome(
     onMoodClick: (MoodTile) -> Unit,
     onGenre: (GenreTileSpec) -> Unit,
 ) {
+    val moodArtUrls = remember(moodGroups) {
+        androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+            moodGroups.forEach { group ->
+                group.moods.forEach { mood ->
+                    moodTileArtCache[mood.params]?.let { put(mood.params, it) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(moodGroups) {
+        val pending = moodGroups
+            .asSequence()
+            .flatMap { it.moods.asSequence() }
+            .distinctBy { it.params }
+            .filter { it.params.isNotBlank() && it.params !in moodArtUrls }
+            .toList()
+        if (pending.isEmpty()) return@LaunchedEffect
+        val sem = kotlinx.coroutines.sync.Semaphore(4)
+        kotlinx.coroutines.coroutineScope {
+            pending.forEach { mood ->
+                launch(Dispatchers.IO) {
+                    sem.acquire()
+                    try {
+                        val thumb = runCatching {
+                            VelvetBrowse.moodPage(mood.params)
+                                ?.shelves
+                                ?.asSequence()
+                                ?.flatMap { it.cards.asSequence() }
+                                ?.mapNotNull { it.thumb?.takeIf(String::isNotBlank) }
+                                ?.firstOrNull()
+                        }.getOrNull()
+                        if (!thumb.isNullOrBlank()) {
+                            moodTileArtCache[mood.params] = thumb
+                            withContext(Dispatchers.Main) {
+                                moodArtUrls[mood.params] = thumb
+                            }
+                        }
+                    } finally {
+                        sem.release()
+                    }
+                }
+            }
+        }
+    }
+
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(minSize = 156.dp),
@@ -1762,7 +1809,7 @@ private fun SearchHome(
                         rotatingSeeds = listOf(mood.title),
                     )
                 }
-                SpotifyGenreTile(spec = spec, artworkUrl = null, onClick = { onMoodClick(mood) })
+                SpotifyGenreTile(spec = spec, artworkUrl = moodArtUrls[mood.params], onClick = { onMoodClick(mood) })
             }
         }
     }
