@@ -69,6 +69,8 @@ class EnginePlaybackService : MediaSessionService() {
     private var announcedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPlaybackState: Int = Player.STATE_IDLE
+    private var lastLikeSongId: String? = null
+    private var lastLikeState: Boolean? = null
 
     private lateinit var swapPlayer: EngineSwapPlayer
     private val exoPlayer: ExoPlayer get() = swapPlayer.active
@@ -82,6 +84,11 @@ class EnginePlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 5 + Aeri SwapCrossfade)")
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
+                .build()
+                .apply { setSmallIcon(com.velvet.app.R.drawable.ic_velvet_mono) },
+        )
         queueStore = EngineQueueStore(File(filesDir, "engine_queue.json"))
 
         val fallbackFactory = DefaultMediaSourceFactory(this)
@@ -136,6 +143,7 @@ class EnginePlaybackService : MediaSessionService() {
                 }
                 mediaItem?.let(::recordSongHistory)
                 mediaItem?.mediaId?.let { radioRefill.onSongStarted(it) }
+                updateNotificationLikeButton()
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
                     val autoEnabled = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
                     if (EngineQueuePlan.shouldPauseForAutoplayOff(mediaItem.engineOrigin(), autoEnabled)) {
@@ -259,6 +267,7 @@ class EnginePlaybackService : MediaSessionService() {
                 if (newActive.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                     announceAudioSession(newActive.audioSessionId)
                 }
+                updateNotificationLikeButton(force = true)
                 activeServicePlayer = newActive
                 persistQueueAsync()
             },
@@ -285,6 +294,13 @@ class EnginePlaybackService : MediaSessionService() {
             }
         }
 
+        // Keep notification / lock-screen Like button synced with Library likes across all tracks & OEM skins.
+        scope.launch {
+            VelvetApp.library.likedIds.collect {
+                mainHandler.post { updateNotificationLikeButton() }
+            }
+        }
+
         val openApp = PendingIntent.getActivity(
             this,
             0,
@@ -297,9 +313,107 @@ class EnginePlaybackService : MediaSessionService() {
         val loader = EngineBitmapLoader(this)
         bitmapLoader = loader
         session = MediaSession.Builder(this, swapPlayer)
+            .setCallback(sessionCallback)
             .setSessionActivity(openApp)
-            .setBitmapLoader(loader)
+            .setBitmapLoader(androidx.media3.session.CacheBitmapLoader(loader))
             .build()
+        updateNotificationLikeButton(force = true)
+    }
+
+    private fun currentSongFromItem(item: MediaItem?): Song? {
+        val mi = item ?: return null
+        val id = mi.mediaId.takeIf { it.isNotBlank() } ?: return null
+        val md = mi.mediaMetadata
+        val title = md.title?.toString()?.takeIf { it.isNotBlank() } ?: return null
+        val artist = md.artist?.toString().orEmpty()
+        val album = md.albumTitle?.toString()
+        val thumb = md.artworkUri?.toString()?.takeIf { it.isNotBlank() }
+            ?: runCatching { VelvetApp.library.data.value.recent.firstOrNull { it.id == id }?.thumb }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: if (com.velvet.app.data.isValidVideoId(id)) "https://i.ytimg.com/vi/$id/hqdefault.jpg" else null
+        return Song(id = id, title = title, artist = artist, album = album, thumb = thumb)
+    }
+
+    private fun updateNotificationLikeButton(force: Boolean = false) {
+        val sess = session ?: return
+        val song = currentSongFromItem(exoPlayer.currentMediaItem) ?: return
+        val isLiked = song.id in VelvetApp.library.likedIds.value
+        if (!force && lastLikeSongId == song.id && lastLikeState == isLiked) return
+        lastLikeSongId = song.id
+        lastLikeState = isLiked
+        val likeCommand = androidx.media3.session.SessionCommand(
+            com.velvet.app.playback.ACTION_TOGGLE_LIKE,
+            android.os.Bundle.EMPTY,
+        )
+        val likeButton = androidx.media3.session.CommandButton.Builder(
+            if (isLiked) androidx.media3.session.CommandButton.ICON_HEART_FILLED
+            else androidx.media3.session.CommandButton.ICON_HEART_UNFILLED,
+        )
+            .setSessionCommand(likeCommand)
+            .setIconResId(
+                if (isLiked) com.velvet.app.R.drawable.ic_heart_filled
+                else com.velvet.app.R.drawable.ic_heart_outline,
+            )
+            .setDisplayName(if (isLiked) "Unlike" else "Like")
+            .setEnabled(true)
+            .setSlots(
+                androidx.media3.session.CommandButton.SLOT_FORWARD_SECONDARY,
+                androidx.media3.session.CommandButton.SLOT_BACK_SECONDARY,
+                androidx.media3.session.CommandButton.SLOT_OVERFLOW,
+            )
+            .build()
+        sess.setCustomLayout(listOf(likeButton))
+    }
+
+    private val sessionCallback = object : MediaSession.Callback {
+        override fun onConnect(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(
+                    androidx.media3.session.SessionCommand(
+                        com.velvet.app.playback.ACTION_TOGGLE_LIKE,
+                        android.os.Bundle.EMPTY,
+                    ),
+                )
+                .build()
+            val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_STOP)
+                .build()
+            return MediaSession.ConnectionResult.accept(sessionCommands, playerCommands)
+        }
+
+        override fun onPostConnect(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ) {
+            super.onPostConnect(mediaSession, controller)
+            updateNotificationLikeButton(force = true)
+        }
+
+        override fun onCustomCommand(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: androidx.media3.session.SessionCommand,
+            args: android.os.Bundle,
+        ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
+            if (customCommand.customAction == com.velvet.app.playback.ACTION_TOGGLE_LIKE) {
+                val song = currentSongFromItem(exoPlayer.currentMediaItem)
+                if (song != null) {
+                    mainHandler.post {
+                        VelvetApp.library.toggleLike(song)
+                        updateNotificationLikeButton(force = true)
+                    }
+                }
+                return com.google.common.util.concurrent.Futures.immediateFuture(
+                    androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS),
+                )
+            }
+            return super.onCustomCommand(mediaSession, controller, customCommand, args)
+        }
     }
 
     private fun recordSongHistory(item: MediaItem) {
