@@ -417,6 +417,9 @@ class PlaybackService : MediaSessionService() {
         } catch (e: IOException) {
             return stored ?: throw e
         }
+        if (stored != null && stored != fresh) {
+            DiagnosticsLogger.i("SourceSwitch", "videoId=$id oldRendition=$stored newRendition=$fresh posMs=${if (::exo.isInitialized) exo.currentPosition else 0L}")
+        }
         renditionStore.edit().putString(id, fresh).apply()
         return fresh
     }
@@ -1501,6 +1504,8 @@ class PlaybackService : MediaSessionService() {
                 val position = p.currentPosition.coerceAtLeast(0L)
                 val currentItem = p.getMediaItemAt(index)
                 runCatching {
+                    val currentRendition = StreamResolver.peek(currentItem.mediaId)?.rendition ?: "unknown"
+                    DiagnosticsLogger.i("SourceSwitch", "reloadQueue videoId=${currentItem.mediaId} rendition=$currentRendition posMs=$position resume=$resume")
                     p.removeMediaItem(index)
                     p.addMediaItem(index, currentItem)
                     p.seekTo(index, position)
