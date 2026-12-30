@@ -83,20 +83,55 @@ internal class EngineSwapPlayer(
     private val detachListeners: (ExoPlayer) -> Unit,
 ) : ForwardingPlayer(initial) {
 
+    /** Tracks ALL listeners (including MediaSession's internal listeners) so they move with the active deck. */
+    private val forwardedListeners = java.util.concurrent.CopyOnWriteArraySet<Player.Listener>()
+
     var active: ExoPlayer = initial
         private set
 
     override fun getWrappedPlayer(): Player = active
 
+    override fun addListener(listener: Player.Listener) {
+        forwardedListeners.add(listener)
+        active.addListener(listener)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        forwardedListeners.remove(listener)
+        active.removeListener(listener)
+    }
+
     /**
      * Atomically swaps the active deck to [next] (which is already buffered & playing).
-     * Re-attaches all service listeners onto [next] and returns the old outgoing player.
+     * Re-attaches ALL service + MediaSession listeners onto [next], notifies them of the new
+     * timeline/mediaItem/state, and returns the old outgoing player.
      */
     fun swapTo(next: ExoPlayer): ExoPlayer {
         val old = active
         detachListeners(old)
+        for (l in forwardedListeners) {
+            runCatching { old.removeListener(l) }
+        }
         active = next
         attachListeners(next)
+        for (l in forwardedListeners) {
+            runCatching { next.addListener(l) }
+        }
+        // Push the new deck's state immediately so MediaSession, UI, notification, and lyrics update.
+        val timeline = next.currentTimeline
+        val item = next.currentMediaItem
+        val state = next.playbackState
+        val pwr = next.playWhenReady
+        val playing = next.isPlaying
+        for (l in forwardedListeners) {
+            runCatching {
+                l.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
+                l.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+                l.onPlaybackStateChanged(state)
+                l.onPlayWhenReadyChanged(pwr, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                l.onIsPlayingChanged(playing)
+            }
+        }
         return old
     }
 }
@@ -288,6 +323,7 @@ internal class EngineCrossfader(
 
     private fun releaseTail() {
         tail?.runCatching {
+            playWhenReady = false
             stop()
             release()
         }
