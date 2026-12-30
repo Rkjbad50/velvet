@@ -65,7 +65,9 @@ class EnginePlaybackService : MediaSessionService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPlaybackState: Int = Player.STATE_IDLE
 
-    private lateinit var exoPlayer: ExoPlayer
+    private lateinit var swapPlayer: EngineSwapPlayer
+    private val exoPlayer: ExoPlayer get() = swapPlayer.active
+    private lateinit var playerListener: Player.Listener
     private lateinit var queueStore: EngineQueueStore
     private lateinit var radioRefill: EngineRadioRefill
     private lateinit var crossfader: EngineCrossfader
@@ -74,7 +76,7 @@ class EnginePlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 5 + Crossfade)")
+        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 5 + Aeri SwapCrossfade)")
         queueStore = EngineQueueStore(File(filesDir, "engine_queue.json"))
 
         val fallbackFactory = DefaultMediaSourceFactory(this)
@@ -96,31 +98,13 @@ class EnginePlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        exoPlayer = ExoPlayer.Builder(this)
+        val initialPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(resolvingFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        radioRefill = EngineRadioRefill(
-            player = exoPlayer,
-            scope = scope,
-            mainHandler = mainHandler,
-            onAppended = { persistQueueAsync() },
-        )
-
-        crossfader = EngineCrossfader(
-            mainPlayer = exoPlayer,
-            mainHandler = mainHandler,
-            createSparePlayer = {
-                ExoPlayer.Builder(this)
-                    .setMediaSourceFactory(resolvingFactory)
-                    .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-                    .build()
-            },
-        )
-
-        exoPlayer.addListener(object : Player.Listener {
+        playerListener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     exoPlayer.currentMediaItem?.mediaId?.let { id ->
@@ -215,7 +199,40 @@ class EnginePlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 handleError(error)
             }
-        })
+        }
+
+        swapPlayer = EngineSwapPlayer(
+            initial = initialPlayer,
+            attachListeners = { p -> p.addListener(playerListener) },
+            detachListeners = { p -> p.removeListener(playerListener) },
+        )
+        initialPlayer.addListener(playerListener)
+
+        radioRefill = EngineRadioRefill(
+            player = initialPlayer,
+            scope = scope,
+            mainHandler = mainHandler,
+            onAppended = { persistQueueAsync() },
+        )
+
+        crossfader = EngineCrossfader(
+            swapPlayer = swapPlayer,
+            mainHandler = mainHandler,
+            createSparePlayer = {
+                ExoPlayer.Builder(this)
+                    .setMediaSourceFactory(resolvingFactory)
+                    .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+                    .build()
+            },
+            onSwapped = { newActive ->
+                radioRefill.updatePlayer(newActive)
+                newActive.currentMediaItem?.mediaId?.let { radioRefill.onSongStarted(it) }
+                if (newActive.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                    announceAudioSession(newActive.audioSessionId)
+                }
+                persistQueueAsync()
+            },
+        )
 
         restoreQueueIfNeeded()
         registerNetworkCallback()
@@ -232,7 +249,7 @@ class EnginePlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        session = MediaSession.Builder(this, exoPlayer)
+        session = MediaSession.Builder(this, swapPlayer)
             .setSessionActivity(openApp)
             .build()
     }

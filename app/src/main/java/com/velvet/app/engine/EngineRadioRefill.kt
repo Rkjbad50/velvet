@@ -100,11 +100,14 @@ internal object EngineRadioRules {
  */
 @OptIn(UnstableApi::class)
 internal class EngineRadioRefill(
-    private val player: ExoPlayer,
+    @Volatile private var player: ExoPlayer,
     private val scope: CoroutineScope,
     private val mainHandler: Handler,
     private val onAppended: () -> Unit,
 ) {
+    fun updatePlayer(next: ExoPlayer) {
+        player = next
+    }
     private val heardIds = HashSet<String>()
     private var job: Job? = null
     private var askedSeed: String? = null

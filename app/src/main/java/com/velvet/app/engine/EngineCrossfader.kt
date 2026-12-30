@@ -2,14 +2,15 @@
  * Copyright (C) 2026 Aeri Mobile contributors (https://github.com/grapedjuice/aeri-mobile)
  * Adapted for VELVET under GNU General Public License v3.0 (GPL-3.0).
  *
- * Crossfade curve, planning state machine, and dual-player fade ramp ported directly from
- * Aeri Mobile's player/Fades.kt and player/Crossfader.kt.
+ * True zero-restart dual-player swap crossfade ported from Aeri Mobile's
+ * player/Fades.kt, player/Crossfader.kt, and player/SwapPlayer.kt.
  */
 package com.velvet.app.engine
 
 import android.os.Handler
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -70,18 +71,60 @@ internal object EngineCrossfadePlan {
 }
 
 /**
- * Aeri-style crossfader for [EnginePlaybackService].
- * Smoothly fades out the outgoing track and fades in a second [ExoPlayer] playing the next
- * track using [EngineFades.curve], then hands playback cleanly back to the main player.
+ * Lightweight Aeri-style `SwapPlayer` so [MediaSession] stays bound to one stable [Player]
+ * while the underlying [ExoPlayer] seamlessly trades places during a crossfade.
+ *
+ * ZERO `seekTo()`, ZERO `prepare()`, ZERO restart when the next track fades in!
+ */
+@OptIn(UnstableApi::class)
+internal class EngineSwapPlayer(
+    initial: ExoPlayer,
+    private val attachListeners: (ExoPlayer) -> Unit,
+    private val detachListeners: (ExoPlayer) -> Unit,
+) : ForwardingPlayer(initial) {
+
+    var active: ExoPlayer = initial
+        private set
+
+    override fun getWrappedPlayer(): Player = active
+
+    /**
+     * Atomically swaps the active deck to [next] (which is already buffered & playing).
+     * Re-attaches all service listeners onto [next] and returns the old outgoing player.
+     */
+    fun swapTo(next: ExoPlayer): ExoPlayer {
+        val old = active
+        detachListeners(old)
+        active = next
+        attachListeners(next)
+        return old
+    }
+}
+
+/**
+ * True zero-restart crossfader for [EnginePlaybackService].
+ *
+ * Flow (matching Aeri Mobile's `Crossfader.kt`):
+ * 1. `READY_AHEAD_MS` (10s) before the fade, prepares a spare [ExoPlayer] with the **full queue**
+ *    starting at `nextIndex`.
+ * 2. When `until <= 0` AND the spare player is `STATE_READY`, swaps the active deck immediately
+ *    via [EngineSwapPlayer.swapTo] — the incoming song is now the active track (UI, notification,
+ *    lyrics, progress bar all move to it smoothly).
+ * 3. Ramps `incoming` volume `0f -> 1f` and `outgoing` tail volume `1f -> 0f` over `durationMs`
+ *    using [EngineFades.curve], then stops and releases the tail cleanly.
+ * 4. ZERO restart, ZERO gap, ZERO re-resolve!
  */
 @OptIn(UnstableApi::class)
 internal class EngineCrossfader(
-    private val mainPlayer: ExoPlayer,
+    private val swapPlayer: EngineSwapPlayer,
     private val mainHandler: Handler,
     private val createSparePlayer: () -> ExoPlayer,
+    private val onSwapped: (newActive: ExoPlayer) -> Unit,
 ) {
     private var spare: ExoPlayer? = null
+    private var tail: ExoPlayer? = null
     private var preparedNextIndex: Int = -1
+    private var preparedQueueCount: Int = -1
     private var fadeStartElapsedMs: Long = 0L
     private var fadeDurationMs: Long = 0L
     private var isFading: Boolean = false
@@ -89,6 +132,8 @@ internal class EngineCrossfader(
 
     private val planRunnable = Runnable { schedule() }
     private val rampRunnable = Runnable { tickRamp() }
+
+    private val mainPlayer: ExoPlayer get() = swapPlayer.active
 
     fun schedule() {
         mainHandler.removeCallbacks(planRunnable)
@@ -107,7 +152,6 @@ internal class EngineCrossfader(
         }
         val curItem = mainPlayer.currentMediaItem
         val nextItem = mainPlayer.getMediaItemAt(nextIdx)
-        // Skip fade between sequential tracks from the same album (matching Aeri Fades.length).
         val sameAlbumSeq = !mainPlayer.shuffleModeEnabled &&
             nextIdx == mainPlayer.currentMediaItemIndex + 1 &&
             !curItem?.mediaMetadata?.albumTitle.isNullOrBlank() &&
@@ -127,80 +171,101 @@ internal class EngineCrossfader(
             EngineCrossfadePlan.Step.None -> releaseSpare()
             is EngineCrossfadePlan.Step.Wait -> mainHandler.postDelayed(planRunnable, step.ms.coerceIn(250L, 5_000L))
             is EngineCrossfadePlan.Step.Prepare -> {
-                prepareSpare(nextIdx, nextItem)
+                prepareSpare(nextIdx)
                 mainHandler.postDelayed(planRunnable, step.ms.coerceIn(100L, 1_000L))
             }
             is EngineCrossfadePlan.Step.Start -> {
-                prepareSpare(nextIdx, nextItem)
-                startFade(step.lengthMs, nextIdx)
+                prepareSpare(nextIdx)
+                val ready = spare?.playbackState == Player.STATE_READY
+                if (!ready) {
+                    // Incoming track is still buffering: wait briefly without fading into silence.
+                    val left = mainPlayer.duration - mainPlayer.currentPosition
+                    if (left > EngineCrossfadePlan.TOO_LATE_MS + 400L) {
+                        mainHandler.postDelayed(planRunnable, 200L)
+                    } else {
+                        releaseSpare()
+                    }
+                    return
+                }
+                startSwapAndFade(step.lengthMs, nextIdx)
             }
         }
     }
 
-    private fun prepareSpare(nextIdx: Int, nextItem: MediaItem) {
-        if (spare != null && preparedNextIndex == nextIdx) return
+    private fun prepareSpare(nextIdx: Int) {
+        val count = mainPlayer.mediaItemCount
+        if (spare != null && preparedNextIndex == nextIdx && preparedQueueCount == count) return
         releaseSpare()
+        val items = (0 until count).map { mainPlayer.getMediaItemAt(it) }
         val p = createSparePlayer().apply {
+            repeatMode = mainPlayer.repeatMode
+            shuffleModeEnabled = mainPlayer.shuffleModeEnabled
+            playbackParameters = mainPlayer.playbackParameters
             volume = 0f
-            setMediaItem(nextItem)
+            setMediaItems(items, nextIdx, 0L)
             prepare()
         }
         spare = p
         preparedNextIndex = nextIdx
-        DiagnosticsLogger.i("EngineCrossfade", "Prepared spare for index=$nextIdx id=${nextItem.mediaId}")
+        preparedQueueCount = count
+        DiagnosticsLogger.i("EngineCrossfade", "Prepared spare deck index=$nextIdx count=$count id=${items[nextIdx].mediaId}")
     }
 
-    private fun startFade(durationMs: Long, nextIdx: Int) {
+    private fun startSwapAndFade(durationMs: Long, nextIdx: Int) {
         val incoming = spare ?: return
         if (durationMs <= 200L) {
             releaseSpare()
             return
         }
+        spare = null
+        preparedNextIndex = -1
+        preparedQueueCount = -1
+
+        // Start incoming softly BEFORE swapping so audio is already flowing.
+        incoming.volume = 0f
+        incoming.playWhenReady = true
+
+        // Swap decks atomically: incoming becomes the live active player with ZERO restart!
+        val outgoing = swapPlayer.swapTo(incoming)
+        onSwapped(incoming)
+
+        tail = outgoing
         isFading = true
         fadeStartElapsedMs = SystemClock.elapsedRealtime()
         fadeDurationMs = durationMs
-        incoming.volume = 0f
-        incoming.playWhenReady = true
-        DiagnosticsLogger.i("EngineCrossfade", "Starting crossfade style=$fadeStyle durationMs=$durationMs nextIndex=$nextIdx")
+        DiagnosticsLogger.i("EngineCrossfade", "Swapped decks & fading style=$fadeStyle durationMs=$durationMs nextIndex=$nextIdx")
         mainHandler.post(rampRunnable)
     }
 
     private fun tickRamp() {
-        val incoming = spare ?: run {
-            finishFade(advanceMain = false)
+        val outgoing = tail ?: run {
+            finishFade()
             return
         }
-        if (!mainPlayer.playWhenReady) {
-            finishFade(advanceMain = false)
+        val incoming = swapPlayer.active
+        if (!incoming.playWhenReady) {
+            finishFade()
             return
         }
         val elapsed = (SystemClock.elapsedRealtime() - fadeStartElapsedMs).coerceAtLeast(0L)
         val x = (elapsed.toFloat() / fadeDurationMs.toFloat()).coerceIn(0f, 1f)
-        val gainIn = EngineFades.curve(fadeStyle, x)
-        val gainOut = EngineFades.curve(fadeStyle, 1f - x)
-        mainPlayer.volume = gainOut
-        incoming.volume = gainIn
+        incoming.volume = EngineFades.curve(fadeStyle, x)
+        outgoing.volume = EngineFades.curve(fadeStyle, 1f - x)
 
         if (x >= 1f) {
-            val pos = incoming.currentPosition.coerceAtLeast(0L)
-            val idx = preparedNextIndex
-            finishFade(advanceMain = true, nextIndex = idx, startPosMs = pos)
+            finishFade()
         } else {
             mainHandler.postDelayed(rampRunnable, 50L)
         }
     }
 
-    private fun finishFade(advanceMain: Boolean, nextIndex: Int = -1, startPosMs: Long = 0L) {
+    private fun finishFade() {
         mainHandler.removeCallbacks(rampRunnable)
         isFading = false
-        mainPlayer.volume = 1f
-        if (advanceMain && nextIndex in 0 until mainPlayer.mediaItemCount) {
-            mainPlayer.seekTo(nextIndex, startPosMs)
-            mainPlayer.prepare()
-            mainPlayer.playWhenReady = true
-            DiagnosticsLogger.i("EngineCrossfade", "Completed crossfade handoff to index=$nextIndex posMs=$startPosMs")
-        }
-        releaseSpare()
+        swapPlayer.active.volume = 1f
+        releaseTail()
+        DiagnosticsLogger.i("EngineCrossfade", "Crossfade complete (zero restart)")
+        schedule()
     }
 
     fun cancel() {
@@ -208,8 +273,9 @@ internal class EngineCrossfader(
         mainHandler.removeCallbacks(rampRunnable)
         if (isFading) {
             isFading = false
-            mainPlayer.volume = 1f
+            swapPlayer.active.volume = 1f
         }
+        releaseTail()
         releaseSpare()
     }
 
@@ -217,6 +283,15 @@ internal class EngineCrossfader(
         spare?.runCatching { release() }
         spare = null
         preparedNextIndex = -1
+        preparedQueueCount = -1
+    }
+
+    private fun releaseTail() {
+        tail?.runCatching {
+            stop()
+            release()
+        }
+        tail = null
     }
 
     private fun nextIndexOrMinusOne(): Int {
