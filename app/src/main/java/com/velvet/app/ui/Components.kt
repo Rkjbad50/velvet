@@ -170,8 +170,10 @@ fun Artwork(
     val px = with(LocalDensity.current) { size.roundToPx() }
     val decodePx = (px / 2).coerceAtLeast(60)
     val sizedUrl = remember(url, px) { url?.let { thumbSized(it, px) } }
-    val request = remember(context, sizedUrl, decodePx, crossfade, memoryCacheKey) {
-        sizedUrl?.let { target ->
+    var useRawFallback by remember(url) { mutableStateOf(false) }
+    val activeUrl = if (useRawFallback) url?.takeIf { it.isNotBlank() } else sizedUrl
+    val request = remember(context, activeUrl, decodePx, crossfade, memoryCacheKey) {
+        activeUrl?.let { target ->
             ImageRequest.Builder(context)
                 .data(target)
                 .size(decodePx, decodePx)
@@ -210,7 +212,12 @@ fun Artwork(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onState = { painterState = it },
+                onState = { state ->
+                    painterState = state
+                    if (state is AsyncImagePainter.State.Error && !useRawFallback && !url.isNullOrBlank() && url != sizedUrl) {
+                        useRawFallback = true
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -658,7 +658,14 @@ class Library(dir: File) {
     // ---------------------------------------------------------------- history & downloads
 
     fun addRecent(song: Song) = update(urgent = false) { d ->
-        d.copy(recent = (listOf(song) + d.recent.filterNot { it.id == song.id }).take(MAX_RECENT))
+        val existingThumb = d.recent.firstOrNull { it.id == song.id }?.thumb
+        val merged = when {
+            !song.thumb.isNullOrBlank() -> song
+            !existingThumb.isNullOrBlank() -> song.copy(thumb = existingThumb)
+            isValidVideoId(song.id) -> song.copy(thumb = "https://i.ytimg.com/vi/${song.id}/hqdefault.jpg")
+            else -> song
+        }
+        d.copy(recent = (listOf(merged) + d.recent.filterNot { it.id == song.id }).take(MAX_RECENT))
     }
 
     fun clearRecent() = update { it.copy(recent = emptyList()) }

@@ -271,7 +271,10 @@ class EnginePlaybackService : MediaSessionService() {
         val title = md.title?.toString()?.takeIf { it.isNotBlank() } ?: return
         val artist = md.artist?.toString().orEmpty()
         val album = md.albumTitle?.toString().orEmpty()
-        val thumb = md.artworkUri?.toString()
+        val thumb = md.artworkUri?.toString()?.takeIf { it.isNotBlank() }
+            ?: runCatching { com.velvet.app.ui.PlayerConnection.current?.takeIf { it.id == id }?.thumb }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching { VelvetApp.library.data.value.recent.firstOrNull { it.id == id }?.thumb }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: if (com.velvet.app.data.isValidVideoId(id)) "https://i.ytimg.com/vi/$id/hqdefault.jpg" else null
         val song = com.velvet.app.data.Song(
             id = id,
             title = title,

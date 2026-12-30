@@ -375,7 +375,12 @@ fun HistoryScreen(onBack: () -> Unit) {
             item { EmptyHint("Songs you listen to will appear here in chronological order.") }
         }
         itemsIndexed(songs, key = { _, s -> s.id }) { i, song ->
-            SongRow(song, onClick = { PlayerConnection.play(songs, i) })
+            val displaySong = if (song.thumb.isNullOrBlank() && com.velvet.app.data.isValidVideoId(song.id)) {
+                song.copy(thumb = "https://i.ytimg.com/vi/${song.id}/hqdefault.jpg")
+            } else {
+                song
+            }
+            SongRow(displaySong, onClick = { PlayerConnection.play(songs, i) })
         }
     }
 }
