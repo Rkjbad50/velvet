@@ -99,7 +99,11 @@ internal fun HomeSkeleton(
                     TitleBone(share = 0.38f)
                     CardStripBones(172.dp, round = false)
                 }
-                PartKind.Forgotten, PartKind.Artists, PartKind.Shelf -> {
+                PartKind.QuickPlay -> {
+                    TitleBone(share = 0.36f)
+                    CardStripBones(220.dp, round = false)
+                }
+                PartKind.Because, PartKind.Community, PartKind.Forgotten, PartKind.Artists, PartKind.Shelf -> {
                     TitleBone(share = 0.40f)
                     CardStripBones(144.dp, round = false)
                 }

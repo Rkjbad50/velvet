@@ -2,16 +2,29 @@
 // Copyright (c) grapedjuice — Licensed under GPL-3.0.
 package com.velvet.app.ui.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
@@ -37,8 +50,12 @@ internal data class HomeDynamicData(
     val cdQueue: List<Song>,
     val cdFeatured: Boolean,
     val showCdCard: Boolean,
+    val quickPlaySongs: List<Song>,
     val speedDialSongs: List<Song>,
     val homeVisitRequestId: String,
+    val becauseTitle: String?,
+    val becauseSongs: List<Song>,
+    val communityCards: List<BrowseCard>,
     val trendingSongs: List<Song>,
     val trendingTitle: String,
     val followedArtists: List<ArtistRef>,
@@ -73,6 +90,12 @@ internal fun buildDynamicHomeParts(data: HomeDynamicData): List<HomePart> {
         cdArt = data.cdSong?.thumb.orEmpty(),
         hasDial = data.speedDialSongs.isNotEmpty(),
         dialArt = data.speedDialSongs.firstOrNull()?.thumb.orEmpty(),
+        hasQuickPlay = data.quickPlaySongs.isNotEmpty(),
+        quickPlayArt = data.quickPlaySongs.firstOrNull()?.thumb.orEmpty(),
+        becauseTitle = if (data.becauseSongs.isNotEmpty()) data.becauseTitle else null,
+        becauseArt = data.becauseSongs.firstOrNull()?.thumb.orEmpty(),
+        communityCount = data.communityCards.size,
+        communityArt = data.communityCards.firstOrNull()?.thumb.orEmpty(),
         mixesTitle = data.mixesShelf?.title,
         mixesArt = data.mixesShelf?.cards?.firstOrNull()?.thumb.orEmpty(),
         followedCount = data.followedArtists.size,
@@ -101,6 +124,8 @@ internal fun LazyListScope.homeDynamicSections(
     onOpenArtist: (ArtistRef) -> Unit,
     onOpenTrendingTop20: (List<Song>) -> Unit,
     onPlayTrending: (Int) -> Unit,
+    onPlayQuickPlay: (Int) -> Unit,
+    onPlayBecause: (Int) -> Unit,
     onOpenNewReleases: (() -> Unit)?,
     onArrange: () -> Unit,
 ) {
@@ -156,6 +181,22 @@ internal fun LazyListScope.homeDynamicSections(
                 }
             }
 
+            PartKind.QuickPlay -> {
+                item(key = "title/${part.key}") {
+                    HomeHeading(
+                        title = "Quick play",
+                        modifier = Modifier.padding(top = (topGap - HEADING_ROOM).coerceAtLeast(0.dp)),
+                        onArrange = onArrange,
+                    )
+                }
+                item(key = "part/${part.key}") {
+                    QuickPlayBannerCarousel(
+                        songs = data.quickPlaySongs,
+                        onPlay = onPlayQuickPlay,
+                    )
+                }
+            }
+
             PartKind.Dial -> {
                 item(key = "title/${part.key}") {
                     HomeHeading(
@@ -168,6 +209,45 @@ internal fun LazyListScope.homeDynamicSections(
                     SpeedDialPager(
                         songs = data.speedDialSongs,
                         homeVisitRequestId = data.homeVisitRequestId,
+                    )
+                }
+            }
+
+            PartKind.Because -> {
+                val title = data.becauseTitle ?: continue
+                item(key = "title/${part.key}") {
+                    HomeHeading(
+                        title = title,
+                        modifier = Modifier.padding(top = (topGap - HEADING_ROOM).coerceAtLeast(0.dp)),
+                        onArrange = onArrange,
+                    )
+                }
+                item(key = "part/${part.key}") {
+                    val cards = data.becauseSongs.take(12)
+                    AeriCoverRow(
+                        cards = cards.map { it.asBrowseCard() },
+                        onOpen = { clicked ->
+                            val idx = cards.indexOfFirst { it.id == (clicked.target as? BrowseTarget.SongTarget)?.song?.id }
+                            if (idx >= 0) onPlayBecause(idx) else onOpenCard(clicked)
+                        },
+                        onLongPress = onLongPressCard,
+                    )
+                }
+            }
+
+            PartKind.Community -> {
+                item(key = "title/${part.key}") {
+                    HomeHeading(
+                        title = "Community playlists",
+                        modifier = Modifier.padding(top = (topGap - HEADING_ROOM).coerceAtLeast(0.dp)),
+                        onArrange = onArrange,
+                    )
+                }
+                item(key = "part/${part.key}") {
+                    AeriCoverRow(
+                        cards = data.communityCards,
+                        onOpen = onOpenCard,
+                        onLongPress = onLongPressCard,
                     )
                 }
             }
@@ -314,6 +394,77 @@ private fun ArrangeHomePill(onClick: () -> Unit) {
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+    }
+}
+
+/**
+ * Wide banner carousel for Home "Quick play" (capped at 10).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickPlayBannerCarousel(
+    songs: List<Song>,
+    onPlay: (Int) -> Unit,
+) {
+    val openMenu = com.velvet.app.ui.LocalSongMenu.current
+    val shown = songs.take(10)
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(shown.size, key = { idx -> "qp_banner_${shown[idx].id}" }) { index ->
+            val song = shown[index]
+            Row(
+                modifier = Modifier
+                    .width(276.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(velvetColors.surface)
+                    .border(1.dp, velvetColors.glassBorder, RoundedCornerShape(18.dp))
+                    .combinedClickable(
+                        onClick = { onPlay(index) },
+                        onLongClick = { openMenu(com.velvet.app.ui.SongMenuRequest(song)) },
+                    )
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                com.velvet.app.ui.Artwork(song.thumb, 64.dp, corner = 12.dp)
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        song.title,
+                        color = velvetColors.text,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        song.artist,
+                        color = velvetColors.muted,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(velvetColors.accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = com.velvet.app.ui.AppIcons.Play,
+                        contentDescription = "Play ${song.title}",
+                        tint = velvetColors.onAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

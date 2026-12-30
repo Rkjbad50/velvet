@@ -59,6 +59,7 @@ class EnginePlaybackService : MediaSessionService() {
     private val networkWait = EngineNetworkWait()
     private val activeSourceById = ConcurrentHashMap<String, String>()
     private val networkRetriesById = ConcurrentHashMap<String, Int>()
+    private var lastRecordedSongId: String? = null
     private var retryJob: Job? = null
     private var checkpointJob: Job? = null
     private var announcedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
@@ -124,6 +125,7 @@ class EnginePlaybackService : MediaSessionService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     radioRefill.onQueueReplaced()
                 }
+                mediaItem?.let(::recordSongHistory)
                 mediaItem?.mediaId?.let { radioRefill.onSongStarted(it) }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
                     val autoEnabled = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
@@ -140,6 +142,7 @@ class EnginePlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    exoPlayer.currentMediaItem?.let(::recordSongHistory)
                     radioRefill.check()
                     crossfader.schedule()
                     startPeriodicCheckpoint()
@@ -227,7 +230,10 @@ class EnginePlaybackService : MediaSessionService() {
             },
             onSwapped = { newActive ->
                 radioRefill.updatePlayer(newActive)
-                newActive.currentMediaItem?.mediaId?.let { radioRefill.onSongStarted(it) }
+                newActive.currentMediaItem?.let {
+                    recordSongHistory(it)
+                    radioRefill.onSongStarted(it.mediaId)
+                }
                 if (newActive.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                     announceAudioSession(newActive.audioSessionId)
                 }
@@ -255,6 +261,26 @@ class EnginePlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, swapPlayer)
             .setSessionActivity(openApp)
             .build()
+    }
+
+    private fun recordSongHistory(item: MediaItem) {
+        val id = item.mediaId.takeIf { it.isNotBlank() } ?: return
+        if (id == lastRecordedSongId) return
+        val md = item.mediaMetadata
+        val title = md.title?.toString()?.takeIf { it.isNotBlank() } ?: return
+        val artist = md.artist?.toString().orEmpty()
+        val album = md.albumTitle?.toString().orEmpty()
+        val thumb = md.artworkUri?.toString()
+        val song = com.velvet.app.data.Song(
+            id = id,
+            title = title,
+            artist = artist,
+            album = album,
+            thumb = thumb,
+        )
+        lastRecordedSongId = id
+        runCatching { VelvetApp.library.addRecent(song) }
+        runCatching { VelvetApp.sessionHistory.record(song) }
     }
 
     private fun handleError(error: PlaybackException) {

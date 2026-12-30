@@ -1261,20 +1261,81 @@ fun HomeScreen(vm: HomeViewModel) {
             "mix" in t || "made for you" in t
         }
     }
-    val otherShelves = remember(allYtmShelves, mixesShelf, newReleasesCards, communityPlaylistCards, featuredForYou) {
-        val base = allYtmShelves.filter { it !== mixesShelf }.toMutableList()
+    // Dynamic interval-rotating seed for "Because you listened to {song}" based on listening history
+    var becauseTick by remember { mutableStateOf(0) }
+    LaunchedEffect(recent.isNotEmpty()) {
+        if (!recent.isNotEmpty()) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(45_000L)
+            becauseTick++
+        }
+    }
+    val rotatingBecauseSeed = remember(recent, becauseTick) {
+        val pool = recent.take(6)
+        if (pool.isEmpty()) null else pool[becauseTick % pool.size]
+    }
+    var rotatingBecauseSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    LaunchedEffect(rotatingBecauseSeed?.id) {
+        val seed = rotatingBecauseSeed ?: run {
+            rotatingBecauseSongs = emptyList()
+            return@LaunchedEffect
+        }
+        val fetched = runCatching {
+            withContext(Dispatchers.IO) {
+                com.velvet.app.search.VelvetBrowse.radio(seed.id)
+                    .filter { it.id != seed.id }
+                    .distinctBy { it.id }
+                    .take(12)
+            }
+        }.getOrDefault(emptyList())
+        if (fetched.isNotEmpty()) rotatingBecauseSongs = fetched
+    }
+    val effectiveBecauseTitle = remember(rotatingBecauseSeed, becauseTitle, visibleBecauseSongs) {
+        when {
+            rotatingBecauseSeed != null && rotatingBecauseSongs.isNotEmpty() ->
+                "Because you listened to ${rotatingBecauseSeed.title}"
+            !becauseTitle.isNullOrBlank() && visibleBecauseSongs.isNotEmpty() -> becauseTitle
+            else -> null
+        }
+    }
+    val effectiveBecauseSongs = remember(rotatingBecauseSongs, visibleBecauseSongs) {
+        if (rotatingBecauseSongs.isNotEmpty()) rotatingBecauseSongs else visibleBecauseSongs
+    }
+
+    // Dynamic Speed Dial refreshed immediately from listening history (newest plays lead, filled to 18)
+    val dynamicSpeedDialSongs = remember(recent, speedDialSongs, chartSongs) {
+        (recent.take(6) + speedDialSongs + chartSongs)
+            .distinctBy { SongIdentity.canonicalKeyOf(it) }
+            .take(SPEED_DIAL_TOTAL)
+    }
+
+    // Quick Play banner carousel (capped at 10)
+    val quickPlaySongs = remember(visibleQuickPicks, chartSongs, dynamicSpeedDialSongs) {
+        (visibleQuickPicks + chartSongs + dynamicSpeedDialSongs)
+            .distinctBy { SongIdentity.canonicalKeyOf(it) }
+            .take(HOME_SHELF_LIMIT)
+    }
+
+    // Dedicated Community playlists shelf (from YTM home OR communityPlaylistCards fallback)
+    val dedicatedCommunityCards = remember(allYtmShelves, communityPlaylistCards) {
+        val fromHome = allYtmShelves.firstOrNull {
+            val t = it.title.lowercase()
+            "community" in t
+        }?.cards.orEmpty()
+        (fromHome + communityPlaylistCards)
+            .distinctBy { it.stableKey }
+            .take(HOME_SHELF_LIMIT)
+    }
+
+    val otherShelves = remember(allYtmShelves, mixesShelf, newReleasesCards, featuredForYou) {
+        val base = allYtmShelves.filter {
+            it !== mixesShelf && "community" !in it.title.lowercase()
+        }.toMutableList()
         val hasNewReleases = base.any { it.title.equals("New releases", ignoreCase = true) }
         if (!hasNewReleases && newReleasesCards.isNotEmpty()) {
             base += com.velvet.app.search.BrowseShelf(
                 title = "New releases",
                 cards = newReleasesCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT),
-            )
-        }
-        val hasCommunity = base.any { it.title.equals("From the community", ignoreCase = true) }
-        if (!hasCommunity && communityPlaylistCards.isNotEmpty()) {
-            base += com.velvet.app.search.BrowseShelf(
-                title = "From the community",
-                cards = communityPlaylistCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT),
             )
         }
         if (featuredForYou.isNotEmpty() && base.none { it.title.equals("Featured for you", ignoreCase = true) }) {
@@ -1299,8 +1360,12 @@ fun HomeScreen(vm: HomeViewModel) {
         spotlightQueue,
         featured,
         data.showHomeNowPlayingCard,
-        speedDialSongs,
+        quickPlaySongs,
+        dynamicSpeedDialSongs,
         homeVisitRequestId,
+        effectiveBecauseTitle,
+        effectiveBecauseSongs,
+        dedicatedCommunityCards,
         chartSongs,
         chartCountry,
         data.artists,
@@ -1322,8 +1387,12 @@ fun HomeScreen(vm: HomeViewModel) {
             cdQueue = spotlightQueue,
             cdFeatured = featured,
             showCdCard = data.showHomeNowPlayingCard,
-            speedDialSongs = speedDialSongs,
+            quickPlaySongs = quickPlaySongs,
+            speedDialSongs = dynamicSpeedDialSongs,
             homeVisitRequestId = homeVisitRequestId,
+            becauseTitle = effectiveBecauseTitle,
+            becauseSongs = effectiveBecauseSongs,
+            communityCards = dedicatedCommunityCards,
             trendingSongs = chartSongs.take(TRENDING_TOP_LIMIT),
             trendingTitle = trendingTitle,
             followedArtists = data.artists,
@@ -1439,6 +1508,36 @@ fun HomeScreen(vm: HomeViewModel) {
                             mode = RecommendationMode.HOME_SONGS,
                             requestId = homeVisitRequestId,
                             shelfId = "trending_region",
+                            resultPosition = index,
+                        ),
+                    )
+                }
+            },
+            onPlayQuickPlay = { index ->
+                val q = dynamicHomeData.quickPlaySongs
+                if (q.isNotEmpty()) {
+                    PlayerConnection.startRadio(
+                        song = q[index.coerceIn(0, q.lastIndex)],
+                        attribution = PlaybackAttribution(
+                            surface = RecommendationSurface.HOME_SONG_RAIL,
+                            mode = RecommendationMode.SONG_RADIO,
+                            requestId = homeVisitRequestId,
+                            shelfId = "quick_play",
+                            resultPosition = index,
+                        ),
+                    )
+                }
+            },
+            onPlayBecause = { index ->
+                val q = dynamicHomeData.becauseSongs
+                if (q.isNotEmpty()) {
+                    PlayerConnection.startRadio(
+                        song = q[index.coerceIn(0, q.lastIndex)],
+                        attribution = PlaybackAttribution(
+                            surface = RecommendationSurface.HOME_SONG_RAIL,
+                            mode = RecommendationMode.SONG_RADIO,
+                            requestId = homeVisitRequestId,
+                            shelfId = "because_you_listened",
                             resultPosition = index,
                         ),
                     )

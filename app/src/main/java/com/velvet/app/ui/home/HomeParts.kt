@@ -12,8 +12,17 @@ internal enum class PartKind {
     /** VELVET preserved: CD animation Now Playing card. */
     CdNowPlaying,
 
-    /** VELVET preserved: 2-page Speed Dial. */
+    /** VELVET preserved: 2-page Speed Dial (dynamically refreshed from listening history). */
     Dial,
+
+    /** Banner carousel of Quick Play recommendations. */
+    QuickPlay,
+
+    /** Interval-rotating recommendations based on listening history ("Because you listened to ..."). */
+    Because,
+
+    /** Dedicated Community playlists shelf. */
+    Community,
 
     /** Aeri-style wide "Mixed for you" shelf. */
     Mixes,
@@ -66,6 +75,9 @@ internal object HomeParts {
     const val TOP_PLAYLISTS = "top_playlists"
     const val CD_NOW_PLAYING = "cd_now_playing"
     const val DIAL = "speed_dial"
+    const val QUICK_PLAY = "quick_play"
+    const val BECAUSE = "because_you_listened"
+    const val COMMUNITY = "community_playlists"
     const val MIXES = "mixes"
     const val FOLLOWED = "artists_you_follow"
     const val FORGOTTEN = "forgotten_favorites"
@@ -115,6 +127,12 @@ internal object HomeParts {
         cdArt: String = "",
         hasDial: Boolean,
         dialArt: String = "",
+        hasQuickPlay: Boolean = false,
+        quickPlayArt: String = "",
+        becauseTitle: String? = null,
+        becauseArt: String = "",
+        communityCount: Int = 0,
+        communityArt: String = "",
         mixesTitle: String? = null,
         mixesArt: String = "",
         followedCount: Int = 0,
@@ -136,11 +154,20 @@ internal object HomeParts {
         if (!isMoodFeed && showCdCard) {
             out += HomePart(PartKind.CdNowPlaying, CD_NOW_PLAYING, "Now playing", artUrl = cdArt)
         }
+        if (hasQuickPlay) {
+            out += HomePart(PartKind.QuickPlay, QUICK_PLAY, "Quick play", artUrl = quickPlayArt)
+        }
         if (hasDial) {
             out += HomePart(PartKind.Dial, DIAL, "Speed dial", artUrl = dialArt)
         }
+        if (!isMoodFeed && !becauseTitle.isNullOrBlank()) {
+            out += HomePart(PartKind.Because, BECAUSE, becauseTitle, artUrl = becauseArt)
+        }
         if (!mixesTitle.isNullOrBlank()) {
             out += HomePart(PartKind.Mixes, mixesTitle, mixesTitle, artUrl = mixesArt)
+        }
+        if (!isMoodFeed && communityCount > 0) {
+            out += HomePart(PartKind.Community, COMMUNITY, "Community playlists", artUrl = communityArt)
         }
         if (!isMoodFeed && followedCount > 0) {
             out += HomePart(PartKind.Followed, FOLLOWED, "Artists you follow", artUrl = followedArt)
@@ -161,13 +188,16 @@ internal object HomeParts {
         out += shelves.drop(BEFORE_LATE)
 
         // Reserve stable app-owned keys first so no server shelf title can collide with them.
-        val reserved = listOf(TOP_PLAYLISTS, CD_NOW_PLAYING, DIAL, FOLLOWED, FORGOTTEN, ARTISTS, TOP_SONGS)
+        val reserved = listOf(TOP_PLAYLISTS, CD_NOW_PLAYING, QUICK_PLAY, DIAL, BECAUSE, COMMUNITY, FOLLOWED, FORGOTTEN, ARTISTS, TOP_SONGS)
         val keys = distinctKeys(reserved + out.map { it.name }) { it }.drop(reserved.size)
         return out.mapIndexed { index, part ->
             val stable = when (part.kind) {
                 PartKind.TopPlaylists -> TOP_PLAYLISTS
                 PartKind.CdNowPlaying -> CD_NOW_PLAYING
+                PartKind.QuickPlay -> QUICK_PLAY
                 PartKind.Dial -> DIAL
+                PartKind.Because -> BECAUSE
+                PartKind.Community -> COMMUNITY
                 PartKind.Followed -> FOLLOWED
                 PartKind.Forgotten -> FORGOTTEN
                 PartKind.Artists -> ARTISTS

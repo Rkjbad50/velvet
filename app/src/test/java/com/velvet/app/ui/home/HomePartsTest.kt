@@ -13,6 +13,9 @@ class HomePartsTest {
             hasTopPlaylists = true,
             showCdCard = true,
             hasDial = true,
+            hasQuickPlay = true,
+            becauseTitle = "Because you listened to Test",
+            communityCount = 4,
             mixesTitle = "Mixed for you",
             followedCount = 5,
             forgottenCount = 6,
@@ -22,7 +25,7 @@ class HomePartsTest {
                 "Trending" to "",
                 "New releases" to "",
                 "Trending" to "",
-                "From the community" to "",
+                "Hindi Hits" to "",
             ),
         )
 
@@ -30,8 +33,11 @@ class HomePartsTest {
             listOf(
                 PartKind.TopPlaylists,
                 PartKind.CdNowPlaying,
+                PartKind.QuickPlay,
                 PartKind.Dial,
+                PartKind.Because,
                 PartKind.Mixes,
+                PartKind.Community,
                 PartKind.Followed,
                 PartKind.Forgotten,
                 PartKind.Shelf, // Trending
@@ -39,7 +45,7 @@ class HomePartsTest {
                 PartKind.Artists,
                 PartKind.TopSongs,
                 PartKind.Shelf, // Trending (2nd)
-                PartKind.Shelf, // From the community
+                PartKind.Shelf, // Hindi Hits
             ),
             parts.map { it.kind },
         )
