@@ -897,39 +897,48 @@ private fun SearchSuggestionsView(
                 )
             }
             items(suggestions.hits, key = { "hit_${it.stableKey}" }) { card ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onHitClick(card) }
-                        .padding(horizontal = 20.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Artwork(
-                        url = card.thumb,
-                        size = 48.dp,
-                        corner = if (card.round) 24.dp else 8.dp,
-                        placeholder = if (card.round) Icons.Default.Person else AppIcons.Album,
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = card.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = velvetColors.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                val hitRow: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(velvetColors.background)
+                            .clickable { onHitClick(card) }
+                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Artwork(
+                            url = card.thumb,
+                            size = 48.dp,
+                            corner = if (card.round) 24.dp else 8.dp,
+                            placeholder = if (card.round) Icons.Default.Person else AppIcons.Album,
                         )
-                        if (card.subtitle.isNotBlank()) {
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = card.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = velvetColors.muted,
+                                text = card.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = velvetColors.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (card.subtitle.isNotBlank()) {
+                                Text(
+                                    text = card.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = velvetColors.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
+                }
+                val t = card.target
+                if (t is BrowseTarget.SongTarget) {
+                    SwipeableTrack(song = t.song, content = hitRow)
+                } else {
+                    hitRow()
                 }
             }
             if (suggestions.terms.isNotEmpty()) {

@@ -39,12 +39,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.graphics.Brush
@@ -231,6 +233,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         if (raw.startsWith("v")) raw else "v$raw"
     }
     val scrollState = rememberScrollState()
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchResults = remember(searchQuery) { SettingsSearch.filter(searchQuery) }
 
     Column(
         Modifier
@@ -239,6 +243,77 @@ fun SettingsScreen(onBack: () -> Unit) {
             .verticalScroll(scrollState),
     ) {
         SettingsHeading("Settings", onBack)
+
+        // Clean 14.dp vertical gap below the back button & heading so they never touch
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(velvetColors.surface)
+                .border(1.dp, velvetColors.rule, RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Search, "Search settings", tint = velvetColors.muted, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    Text("Search settings…", style = MaterialTheme.typography.bodyMedium, color = velvetColors.muted)
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = velvetColors.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(velvetColors.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                Icon(
+                    Icons.Default.Close,
+                    "Clear search",
+                    tint = velvetColors.muted,
+                    modifier = Modifier.size(18.dp).clickable { searchQuery = "" },
+                )
+            }
+        }
+
+        if (searchQuery.isNotBlank()) {
+            if (searchResults.isEmpty()) {
+                Text(
+                    "No matching settings for \"$searchQuery\"",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = velvetColors.muted,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                )
+            } else {
+                SettingsGroup("Search results (${searchResults.size})", showTopDivider = false) {
+                    searchResults.forEach { entry ->
+                        ActionRow(
+                            title = entry.title,
+                            subtitle = "${entry.group} · ${entry.subtitle}",
+                            icon = Icons.Default.Search,
+                        ) {
+                            when (entry.id) {
+                                "theme" -> nav.open(Route.AccentColor)
+                                "reduce_animations" -> library.setReduceAnimations(!data.reduceAnimations)
+                                "home_cd_card" -> library.setShowHomeNowPlayingCard(!data.showHomeNowPlayingCard)
+                                "languages" -> nav.open(Route.ListeningLanguages)
+                                "country" -> nav.open(Route.ChartRegion)
+                                "equalizer" -> nav.open(Route.Equalizer)
+                                "downloads" -> nav.open(Route.Downloads)
+                                "developer" -> nav.open(Route.Developer)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(48.dp))
+            return@Column
+        }
 
         SettingsGroup("Appearance & Theme", showTopDivider = false) {
             val activePreset = VelvetThemes.find(data.themeId)

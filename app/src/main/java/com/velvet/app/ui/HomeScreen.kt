@@ -1077,6 +1077,8 @@ fun HomeScreen(vm: HomeViewModel) {
             }.getOrDefault(emptyList())
         }
     }
+    var showNewReleasesGrid by remember { mutableStateOf(false) }
+    var trendingExpanded by remember { mutableStateOf(false) }
 
     // Top 4 shortcut playlist tiles allocated strictly ranking-wise by recency of play:
     // 1st tile (top-left) = Very newest recently played playlist
@@ -1327,12 +1329,14 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 1. Quick picks (moved above Speed Dial)
-        if (visibleQuickPicks.isNotEmpty()) {
+        // 1. Quick picks banner carousel (filled to >=8 tracks, capped at 10)
+        val quickPicksFilled = if (visibleQuickPicks.size >= 8) visibleQuickPicks
+            else (visibleQuickPicks + trending + speedDialSongs).distinctBy { it.id }.take(HOME_SHELF_LIMIT)
+        if (quickPicksFilled.isNotEmpty()) {
             item(key = "home-quick-picks") {
-                QuickPicksRail(visibleQuickPicks, homeVisitRequestId) { index ->
+                QuickPicksBannerCarousel(quickPicksFilled) { index ->
                     PlayerConnection.startRadio(
-                        song = visibleQuickPicks[index],
+                        song = quickPicksFilled[index],
                         attribution = PlaybackAttribution(
                             surface = RecommendationSurface.HOME_SONG_RAIL,
                             mode = RecommendationMode.SONG_RADIO,
@@ -1352,7 +1356,7 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 2. Trending now (regional YouTube Music chart, filtered against unselected foreign scripts)
+        // 2. Trending now (numbered vertical list 1/2/3 matching reference screenshot)
         item(key = "home-trending-now") {
             RegionTrendingRail(
                 state = regionTrending,
@@ -1360,6 +1364,8 @@ fun HomeScreen(vm: HomeViewModel) {
                 preferredLanguageIds = languages.mapTo(mutableSetOf()) { it.trim().lowercase() },
                 fallbackTrending = trending,
                 homeVisitRequestId = homeVisitRequestId,
+                expanded = trendingExpanded,
+                onToggleExpanded = { trendingExpanded = !trendingExpanded },
                 onRetry = { vm.loadChart(chartCountry) },
             )
         }
@@ -1452,11 +1458,15 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 2d. New releases (FEmusic_new_releases_albums)
+        // 2d. New releases (FEmusic_new_releases_albums) — capped at 10 + "More" opens 2-col grid
         val hasNewReleasesShelf = officialShelves.any { it.title.equals("New releases", ignoreCase = true) }
         if (!hasNewReleasesShelf && newReleasesCards.isNotEmpty()) {
             item(key = "home-new-releases-header") {
-                BrowseSection("New releases")
+                BrowseSection(
+                    title = "New releases",
+                    action = if (newReleasesCards.size > 3) "More" else null,
+                    onAction = { showNewReleasesGrid = true },
+                )
             }
             item(key = "home-new-releases-rail") {
                 LazyRow(
@@ -1464,7 +1474,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(newReleasesCards.distinctBy { it.stableKey }, key = { "new_rel_${it.stableKey}" }) { card ->
+                    items(newReleasesCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT), key = { "new_rel_${it.stableKey}" }) { card ->
                         when (val t = card.target) {
                             is com.velvet.app.search.BrowseTarget.AlbumTarget ->
                                 AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
@@ -1477,7 +1487,7 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 2e. From the community (VelvetSearchResults.community, language-scoped)
+        // 2e. From the community (VelvetSearchResults.community, language-scoped, capped at 10)
         val hasCommunityShelf = officialShelves.any { it.title.equals("From the community", ignoreCase = true) }
         if (!hasCommunityShelf && communityPlaylistCards.isNotEmpty()) {
             item(key = "home-community-header") {
@@ -1489,7 +1499,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(communityPlaylistCards.distinctBy { it.stableKey }, key = { "community_${it.stableKey}" }) { card ->
+                    items(communityPlaylistCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT), key = { "community_${it.stableKey}" }) { card ->
                         when (val t = card.target) {
                             is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
                                 AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
@@ -1671,6 +1681,16 @@ fun HomeScreen(vm: HomeViewModel) {
         color = velvetColors.accent,
         containerColor = velvetColors.raised,
     )
+    if (showNewReleasesGrid) {
+        NewReleasesFullGridOverlay(
+            cards = newReleasesCards,
+            onBack = { showNewReleasesGrid = false },
+            onOpenAlbum = { album ->
+                showNewReleasesGrid = false
+                nav.open(Route.Album(album))
+            },
+        )
+    }
     }
 }
 
@@ -2430,13 +2450,14 @@ private fun RegionTrendingRail(
     preferredLanguageIds: Set<String>,
     fallbackTrending: List<Song>,
     homeVisitRequestId: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    val openMenu = LocalSongMenu.current
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+            .padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -2457,6 +2478,11 @@ private fun RegionTrendingRail(
             Text("Offline copy", style = MaterialTheme.typography.labelSmall, color = velvetColors.muted)
         }
         HorizontalDivider(Modifier.weight(1f), color = velvetColors.rule)
+        if (state is ChartResult.Ready && state.tracks.size > 3) {
+            TextButton(onClick = onToggleExpanded) {
+                Text(if (expanded) "Less" else "More", color = velvetColors.accentText)
+            }
+        }
     }
 
     when (state) {
@@ -2495,67 +2521,18 @@ private fun RegionTrendingRail(
                     (regional + extra).distinctBy { it.id }
                 }
             }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                itemsIndexed(songs.chunked(3), key = { _, group -> group.first().id }) { page, group ->
-                    GlassSurface(
-                        modifier = Modifier.width(280.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        color = velvetColors.surface,
-                        borderColor = velvetColors.glassBorder,
-                    ) {
-                        Column {
-                            group.forEachIndexed { offset, song ->
-                                val index = page * 3 + offset
-                                LaunchedEffect(homeVisitRequestId, song.id, index) {
-                                    withContext(Dispatchers.Default) {
-                                        VelvetApp.eventRecorderOrNull()?.recordHomeSongImpression(
-                                            homeVisitRequestId = homeVisitRequestId,
-                                            shelfId = "trending_region",
-                                            surface = RecommendationSurface.HOME_SONG_RAIL,
-                                            position = index,
-                                            song = song,
-                                        )
-                                    }
-                                }
-                                if (offset > 0) HorizontalDivider(Modifier.padding(start = 64.dp, end = 12.dp), color = velvetColors.rule)
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .prefetchOnTouch(song.id)
-                                        .combinedClickable(
-                                            onClick = {
-                                                PlayerConnection.play(
-                                                    songs = songs,
-                                                    startIndex = index,
-                                                    attribution = PlaybackAttribution(
-                                                        surface = RecommendationSurface.HOME_SONG_RAIL,
-                                                        mode = RecommendationMode.HOME_SONGS,
-                                                        requestId = homeVisitRequestId,
-                                                        shelfId = "trending_region",
-                                                        resultPosition = index,
-                                                    ),
-                                                )
-                                            },
-                                            onLongClick = { openMenu(SongMenuRequest(song)) },
-                                        )
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Artwork(song.thumb, 44.dp, corner = 10.dp)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(song.artist, style = MaterialTheme.typography.bodySmall, color = velvetColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Icon(AppIcons.Play, null, tint = velvetColors.muted, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
+            TrendingNumberedRows(songs = songs, expanded = expanded) { index ->
+                PlayerConnection.play(
+                    songs = songs,
+                    startIndex = index,
+                    attribution = PlaybackAttribution(
+                        surface = RecommendationSurface.HOME_SONG_RAIL,
+                        mode = RecommendationMode.HOME_SONGS,
+                        requestId = homeVisitRequestId,
+                        shelfId = "trending_region",
+                        resultPosition = index,
+                    ),
+                )
             }
         }
     }
