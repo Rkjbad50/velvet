@@ -700,12 +700,18 @@ private val sharedSteadyPlace = SteadyPlace()
 private fun rememberQuality(song: Song, hiRes: Boolean): String {
     val initial = remember(song.id, hiRes) {
         if (VelvetApp.downloads.fileFor(song.id) != null) "OFFLINE"
-        else StreamResolver.peek(song.id)?.quality ?: if (hiRes) "OPUS 160K" else "OPUS 50K"
+        else com.velvet.app.engine.EnginePlaybackService.qualityOf(song.id)
+            ?: StreamResolver.peek(song.id)?.quality
+            ?: if (hiRes) "OPUS 160K" else "OPUS 50K"
     }
     return produceState(initialValue = initial, song.id, hiRes) {
         repeat(40) {
             if (VelvetApp.downloads.fileFor(song.id) != null) {
                 value = "OFFLINE"
+                return@produceState
+            }
+            com.velvet.app.engine.EnginePlaybackService.qualityOf(song.id)?.let {
+                value = it
                 return@produceState
             }
             StreamResolver.peek(song.id)?.let {

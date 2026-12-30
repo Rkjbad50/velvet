@@ -87,8 +87,9 @@ class EnginePlaybackService : MediaSessionService() {
                     sourceItem = mediaItem,
                     scope = scope,
                     refusals = refusals,
-                    onSourceResolved = { id, source, _ ->
+                    onSourceResolved = { id, source, quality ->
                         activeSourceById[id] = source
+                        qualityById[id] = quality
                     },
                 )
         }
@@ -538,5 +539,10 @@ class EnginePlaybackService : MediaSessionService() {
     companion object {
         @Volatile
         internal var activeServicePlayer: ExoPlayer? = null
+
+        private val qualityById = ConcurrentHashMap<String, String>()
+
+        /** Returns the live resolved quality badge label (e.g. "AAC 320K", "AAC 129K", "OPUS 142K", "OFFLINE"). */
+        fun qualityOf(songId: String): String? = qualityById[songId]
     }
 }
