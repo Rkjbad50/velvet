@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import android.media.audiofx.AudioEffect
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.Song
 import com.velvet.app.diagnostics.DiagnosticsLogger
@@ -59,6 +60,8 @@ class EnginePlaybackService : MediaSessionService() {
     private val activeSourceById = ConcurrentHashMap<String, String>()
     private val networkRetriesById = ConcurrentHashMap<String, Int>()
     private var retryJob: Job? = null
+    private var checkpointJob: Job? = null
+    private var announcedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPlaybackState: Int = Player.STATE_IDLE
 
@@ -70,7 +73,7 @@ class EnginePlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 4)")
+        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 5)")
         queueStore = EngineQueueStore(File(filesDir, "engine_queue.json"))
 
         val fallbackFactory = DefaultMediaSourceFactory(this)
@@ -137,7 +140,18 @@ class EnginePlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) radioRefill.check()
+                if (isPlaying) {
+                    radioRefill.check()
+                    startPeriodicCheckpoint()
+                } else {
+                    checkpointJob?.cancel()
+                    checkpointJob = null
+                    persistQueueAsync()
+                }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                announceAudioSession(audioSessionId)
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -178,6 +192,9 @@ class EnginePlaybackService : MediaSessionService() {
 
         restoreQueueIfNeeded()
         registerNetworkCallback()
+        if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            announceAudioSession(exoPlayer.audioSessionId)
+        }
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -408,9 +425,55 @@ class EnginePlaybackService : MediaSessionService() {
         scope.launch { queueStore.save(snap) }
     }
 
+    private fun startPeriodicCheckpoint() {
+        if (checkpointJob?.isActive == true) return
+        checkpointJob = scope.launch {
+            while (true) {
+                delay(10_000L)
+                mainHandler.post { persistQueueAsync() }
+            }
+        }
+    }
+
+    private fun announceAudioSession(sessionId: Int) {
+        if (sessionId == announcedAudioSessionId) return
+        val prev = announcedAudioSessionId
+        if (prev != C.AUDIO_SESSION_ID_UNSET && prev != 0) {
+            sendBroadcast(
+                Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, prev)
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                },
+            )
+        }
+        announcedAudioSessionId = sessionId
+        if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId != 0) {
+            sendBroadcast(
+                Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                },
+            )
+        }
+    }
+
     override fun onDestroy() {
         DiagnosticsLogger.i("EngineService", "Destroying EnginePlaybackService")
+        checkpointJob?.cancel()
+        checkpointJob = null
         snapshotQueue()?.let { queueStore.save(it) }
+        if (announcedAudioSessionId != C.AUDIO_SESSION_ID_UNSET && announcedAudioSessionId != 0) {
+            sendBroadcast(
+                Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, announcedAudioSessionId)
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                },
+            )
+            announcedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+        }
         retryJob?.cancel()
         networkCallback?.let { cb ->
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

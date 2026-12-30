@@ -115,33 +115,32 @@ and every feature that must remain working when switching to `com.velvet.app.eng
 ---
 
 ## 4. `PlaybackService` Responsibilities (`playback/PlaybackService.kt`)
-- [ ] `MediaSessionService` & `onGetSession()` / notification PendingIntent
-- [ ] `onTaskRemoved()` & `onDestroy()` clean release
-- [ ] `onTrimMemory()` cache/buffer safety
-- [ ] DataSource routing: Media3 offline downloads cache (`VelvetDownloads`) → legacy `filesDir/downloads/<id>` → streaming cache (`media2`) → network
-- [ ] `ChunkedRangeDataSource` for YouTube `googlevideo.com` URLs with `clen` (512 KB pieces, max 6 attempts, fixed `close()`)
-- [ ] `StreamCacheKeys` rendition-scoped cache keys (`v3:<id>:<rendition>`)
-- [ ] `NetworkLossDetector` + `ConnectivityManager.NetworkCallback` resume on validated network return
-- [ ] `SameSourceRefreshPolicy` (first 403/410 refreshes same source without blocking client)
-- [ ] `SourceSwitch` debug logging (old/new rendition, posMs, NO URLs)
-- [ ] Crossfade / Deck player (`buildDeckPlayer`) & `UhqUpscalerProcessor`
-- [ ] Equalizer / audio session broadcast (`ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION` / `CLOSE`)
-- [ ] Persistent playback state save/restore (`PersistedPlaybackState`)
+- [x] `MediaSessionService` & `onGetSession()` / notification PendingIntent (`EnginePlaybackService`)
+- [x] `onTaskRemoved()` & `onDestroy()` clean release
+- [x] `onTrimMemory()` cache/buffer safety (app-level `VelvetApp.onTrimMemory`)
+- [x] DataSource routing: Media3 offline downloads cache (`VelvetDownloads`) → legacy `filesDir/downloads/<id>` → JioSaavn → Aeri `IOS_PRODUCER` → `VISIONOS` → legacy YT fallback
+- [x] `ChunkedRangeDataSource` for YouTube `googlevideo.com` URLs with `clen` (512 KB pieces, max 6 attempts, fixed `close()`)
+- [x] Rendition-scoped cache keys (`EngineSongKey`: `<id>|<source>_<rendition>|<size>`)
+- [x] `NetworkLossDetector` + `ConnectivityManager.NetworkCallback` (`NET_CAPABILITY_VALIDATED`) resume on network return
+- [x] 403/410 refresh once → 10-minute refusal block → next source (`EngineRefusalTracker`)
+- [x] Structured logging (`EngineStream` / `EngineService` / `EngineQueue` / `EngineAutoplay`, NO URLs)
+- [ ] Crossfade / Deck player (`buildDeckPlayer`) & `UhqUpscalerProcessor` *(kept on legacy engine until Phase 6 decision)*
+- [x] Equalizer / audio session broadcast (`ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION` / `CLOSE`)
+- [x] Persistent playback state save/restore (`EngineQueueStore` + 10s periodic checkpoint + one-time legacy import)
 
 ---
 
 ## 5. Must Keep Working (Cross-Cutting Parity)
-- [ ] Media notification & lock-screen controls
-- [ ] Background playback
-- [ ] Audio focus handling
-- [ ] Headphone unplug (`ACTION_AUDIO_BECOMING_NOISY`)
-- [ ] Gapless playback
-- [ ] Crossfade
-- [ ] Sleep timer (`SleepTimer`)
-- [ ] EQ / UHQ upscaler (`EqualizerScreen`, `UhqUpscalerProcessor`)
-- [ ] Lyrics auto-preload & sync (`LyricsController`, `Lyrics.kt`, `NowPlaying.kt`)
-- [ ] Downloads & offline playback (`VelvetDownloads`, `Downloads.kt`)
-- [ ] Likes, history & listening events (`Library`, `EventRecorder`)
-- [ ] Data saver (`StreamResolver.dataSaver`)
-- [ ] Quality badge (`rememberQuality` in `NowPlaying.kt`)
-- [ ] Developer option toggle `New playback engine` (Phase 1, default OFF, requires restart)
+- [x] Media notification & lock-screen controls
+- [x] Background playback
+- [x] Audio focus handling (`handleAudioFocus = true`)
+- [x] Headphone unplug (`setHandleAudioBecomingNoisy(true)`)
+- [x] Gapless playback (ExoPlayer native playlist)
+- [ ] Crossfade *(kept on legacy engine until Phase 6)*
+- [x] Sleep timer (`SleepTimer` observes active `MediaController`)
+- [x] EQ / audio session broadcast (`onAudioSessionIdChanged`)
+- [x] Lyrics auto-preload & sync (`LyricsController`, `Lyrics.kt`, `NowPlaying.kt`)
+- [x] Downloads & offline playback (`VelvetDownloads`, legacy file priority)
+- [x] Likes, history & listening events (`Library`, `EventRecorder`)
+- [x] Data saver (`dataSaver` read dynamically in `EngineResolvingMediaSource`)
+- [x] Developer option toggle `New playback engine` (default OFF, requires restart)
