@@ -6,6 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /** Lyrics from LRCLIB (lrclib.net), a free, keyless lyrics database with time-synced lines. */
@@ -34,25 +35,35 @@ object Lyrics {
     // confirmed "no lyrics" answers, remembered for a while; network errors are never remembered
     private val misses = BoundedCache<String, Long>(500)
 
+    /** Returns cached lyrics immediately without hitting the network, or null if not cached yet. */
+    fun peek(songId: String): Result? = cache[songId]
+
     /**
      * Blocking. Returns null when LRCLIB has no matching lyrics; throws [IOException] when it
      * couldn't be reached, so the caller can offer a retry.
+     * Uses primaryArtist first so multi-artist tracks hit on the first request instead of
+     * firing up to 5 sequential slow searches.
      */
     fun find(client: OkHttpClient, song: Song): Result? {
         cache[song.id]?.let { return it }
         misses[song.id]?.let { if (System.currentTimeMillis() - it < MISS_TTL_MS) return null }
 
+        val fastClient = client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+
         val title = cleanTitle(song.title, song.artist)
         val shortTitle = title.split(Regex("""\s*[|•–—-]\s*""")).firstOrNull()?.trim()
             ?.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
         val primaryArtist = song.artist.split(Regex("""\s*(?:,|&|/|\bfeat\.?|\bft\.?|\bx\b)\s*""", RegexOption.IGNORE_CASE))
-            .firstOrNull()?.trim()?.takeIf { it.isNotBlank() && !it.equals(song.artist.trim(), ignoreCase = true) }
-        val best = pickBest(search(client, title, song.artist), title, song.durationSec)
-            ?: primaryArtist?.let { pickBest(search(client, title, it), title, song.durationSec) }
-            ?: pickBest(search(client, title, null), title, song.durationSec)
+            .firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+
+        val best = pickBest(search(fastClient, title, primaryArtist), title, song.durationSec)
+            ?: pickBest(search(fastClient, title, null), title, song.durationSec)
             ?: shortTitle?.let { st ->
-                pickBest(search(client, st, primaryArtist ?: song.artist), st, song.durationSec)
-                    ?: pickBest(search(client, st, null), st, song.durationSec)
+                pickBest(search(fastClient, st, primaryArtist), st, song.durationSec)
             }
 
         if (best == null) {

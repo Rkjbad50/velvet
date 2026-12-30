@@ -700,21 +700,36 @@ private sealed interface LyricsState {
 // Compose lint misses the producer's value assignments with this Kotlin toolchain.
 @SuppressLint("ProduceStateDoesNotAssignValue")
 @Composable
-private fun rememberLyrics(song: Song, automatic: Boolean, attempt: Int): LyricsState =
-    produceState<LyricsState>(LyricsState.Loading, song.id, automatic, attempt) {
+private fun rememberLyrics(song: Song, automatic: Boolean, attempt: Int): LyricsState {
+    val cached = remember(song.id) { Lyrics.peek(song.id) }
+    val initial: LyricsState = cached?.let { LyricsState.Found(it) } ?: LyricsState.Loading
+    return produceState<LyricsState>(initial, song.id, automatic, attempt) {
+        if (cached != null) {
+            value = LyricsState.Found(cached)
+            return@produceState
+        }
         if (!automatic && attempt == 0) {
             value = LyricsState.NotRequested
             return@produceState
         }
         value = LyricsState.Loading
         value = withContext(Dispatchers.IO) {
-            try {
-                Lyrics.find(VelvetApp.http, song)?.let { LyricsState.Found(it) } ?: LyricsState.Missing
-            } catch (e: Exception) {
-                LyricsState.Failed
+            var lastError: Exception? = null
+            for (tryIdx in 0..1) {
+                try {
+                    return@withContext Lyrics.find(VelvetApp.http, song)?.let { LyricsState.Found(it) }
+                        ?: LyricsState.Missing
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (tryIdx == 0) delay(600L)
+                }
             }
+            LyricsState.Failed
         }
     }.value
+}
 
 /** "OPUS 160K", "OPUS 50K", or "OFFLINE" for downloads; fast-updating stream quality tracker. */
 @SuppressLint("ProduceStateDoesNotAssignValue")
