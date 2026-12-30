@@ -357,9 +357,6 @@ class Library(dir: File) {
     init {
         com.velvet.app.recommendation.vibe.ArtistLanguageRegistry.setDeviceMap(_data.value.artistLanguageMap)
         com.velvet.app.diagnostics.DiagnosticsLogger.verboseLoggingEnabled = _data.value.verboseLogging
-        scope.launch(Dispatchers.IO) {
-            store.syncBackupIfChanged()
-        }
         // one writer: rapid changes (EQ sliders, likes) collapse into a single write of the latest state
         scope.launch {
             for (signal in saveSignals) {
