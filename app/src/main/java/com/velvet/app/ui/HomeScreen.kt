@@ -41,6 +41,8 @@ import com.velvet.app.data.RecentItem
 import com.velvet.app.data.RecentType
 import com.velvet.app.data.thumbSized
 import com.velvet.app.recommendation.identity.ReleaseAudioClassifier
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1302,11 +1304,62 @@ fun HomeScreen(vm: HomeViewModel) {
         if (rotatingBecauseSongs.isNotEmpty()) rotatingBecauseSongs else visibleBecauseSongs
     }
 
-    // Dynamic Speed Dial refreshed immediately from listening history (newest plays lead, filled to 18)
-    val dynamicSpeedDialSongs = remember(recent, speedDialSongs, chartSongs) {
-        (recent.take(6) + speedDialSongs + chartSongs)
-            .distinctBy { SongIdentity.canonicalKeyOf(it) }
-            .take(SPEED_DIAL_TOTAL)
+    // Track unique song plays to advance Speed Dial refresh epoch every 3 songs played.
+    var dialPlayCount by remember { mutableStateOf(0) }
+    var lastDialHeadId by remember { mutableStateOf<String?>(null) }
+    val currentRecentHeadId = recent.firstOrNull()?.id
+    LaunchedEffect(currentRecentHeadId) {
+        if (currentRecentHeadId == null) return@LaunchedEffect
+        if (lastDialHeadId == null) {
+            lastDialHeadId = currentRecentHeadId
+        } else if (currentRecentHeadId != lastDialHeadId) {
+            lastDialHeadId = currentRecentHeadId
+            dialPlayCount++
+        }
+    }
+    val dialEpoch = com.velvet.app.ui.home.SpeedDialPlanner.epochFor(dialPlayCount)
+
+    // Pick at most 3 recent seed tracks (0 is allowed on cold start) for the current 3-song epoch.
+    val dialSeeds = remember(dialEpoch, recent.isEmpty()) {
+        recent.distinctBy { SongIdentity.canonicalKeyOf(it) }
+            .take(com.velvet.app.ui.home.SpeedDialPlanner.MAX_HISTORY_SEEDS)
+    }
+    var dialRecommendations by remember { mutableStateOf<List<Song>>(emptyList()) }
+    LaunchedEffect(dialEpoch, dialSeeds.map { it.id }) {
+        if (dialSeeds.isEmpty()) {
+            dialRecommendations = emptyList()
+            return@LaunchedEffect
+        }
+        val seedKeys = dialSeeds.mapTo(HashSet()) { SongIdentity.canonicalKeyOf(it) }
+        val fetchedLists = withContext(Dispatchers.IO) {
+            coroutineScope {
+                dialSeeds.map { seed ->
+                    async {
+                        runCatching {
+                            com.velvet.app.search.VelvetBrowse.radio(seed.id)
+                                .filter { it.id != seed.id }
+                                .distinctBy { it.id }
+                                .take(10)
+                        }.getOrDefault(emptyList())
+                    }
+                }.map { it.await() }
+            }
+        }
+        val mixed = com.velvet.app.ui.home.SpeedDialPlanner.interleave(fetchedLists, excludeKeys = seedKeys)
+        if (mixed.isNotEmpty()) dialRecommendations = mixed
+    }
+
+    // Smart Speed Dial: max 2-3 recent history tracks scattered in non-fixed positions,
+    // remaining 15-16 slots filled with recommendations from those seeds.
+    val dynamicSpeedDialSongs = remember(dialSeeds, dialRecommendations, speedDialSongs, chartSongs, dialEpoch) {
+        com.velvet.app.ui.home.SpeedDialPlanner.compose(
+            recentSeeds = dialSeeds,
+            recommendations = dialRecommendations,
+            fallback = (speedDialSongs + chartSongs),
+            epoch = dialEpoch,
+            maxHistory = com.velvet.app.ui.home.SpeedDialPlanner.MAX_HISTORY_SEEDS,
+            targetSize = SPEED_DIAL_TOTAL,
+        )
     }
 
     // Quick Play banner carousel (capped at 10)
