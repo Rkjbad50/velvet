@@ -145,7 +145,11 @@ class PlaybackService : MediaSessionService() {
         // 2) CacheDataSource serves contiguous cached bytes from SimpleCache BEFORE any network call.
         // 3) Inner ResolvingDataSource resolves the real stream URL ONLY on cache miss and verifies
         //    the rendition still matches the cache key.
-        val upstreamResolving = ResolvingDataSource.Factory(OkHttpDataSource.Factory(VelvetApp.http)) { spec ->
+        val okHttpFactory = OkHttpDataSource.Factory(VelvetApp.http)
+        val chunkedFactory = androidx.media3.datasource.DataSource.Factory {
+            ChunkedRangeDataSource(okHttpFactory.createDataSource())
+        }
+        val upstreamResolving = ResolvingDataSource.Factory(chunkedFactory) { spec ->
             resolveUpstream(spec)
         }
         val cached = CacheDataSource.Factory()
