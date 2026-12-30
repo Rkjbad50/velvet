@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
@@ -25,10 +26,13 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import com.velvet.app.VelvetApp
+import com.velvet.app.data.JioSaavnSource
+import com.velvet.app.data.Song
 import com.velvet.app.data.StreamResolver
 import com.velvet.app.data.isValidVideoId
 import com.velvet.app.diagnostics.DiagnosticsLogger
 import com.velvet.app.playback.ChunkedRangeDataSource
+import com.velvet.app.playback.ChunkedRangeMath
 import com.velvet.app.playback.downloads.VelvetDownloads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,20 +44,25 @@ import java.io.IOException
 
 /**
  * Resolves a single queue item lazily ONLY when ExoPlayer prepares it.
- * Queue items never hold expiring stream URLs.
  *
- * Order (Phase 1):
+ * Phase 2 order:
  *   1. Media3 offline download cache (`VelvetDownloads`)
  *   2. Legacy downloaded file (`filesDir/downloads/<id>`)
- *   3. `StreamResolver.resolve()` (JioSaavn match + existing YouTube cascade)
+ *   3. JioSaavn exact match (when song hint is available or `js_` id)
+ *   4. Aeri `VISIONOS` (direct, no signature/throttle)
+ *   5. Aeri `IOS_PRODUCER` (direct AAC fallback)
+ *   6. Legacy `StreamResolver.resolve()` (`ANDROID_VR` / `NewPipe` last resort)
  *
- * Logs `client` and `resolveMs` ONLY — never logs URLs.
+ * Skips any source currently blocked by [refusals] (10-minute block after 2nd 403/410).
+ * Logs `client`, `quality`, `rendition`, and `resolveMs` ONLY — never logs URLs.
  */
 @OptIn(UnstableApi::class)
 internal class EngineResolvingMediaSource(
     private val context: Context,
     private val sourceItem: MediaItem,
     private val scope: CoroutineScope,
+    private val refusals: EngineRefusalTracker,
+    private val onSourceResolved: (songId: String, source: String, quality: String) -> Unit = { _, _, _ -> },
 ) : CompositeMediaSource<Int>() {
 
     private var child: MediaSource? = null
@@ -92,6 +101,7 @@ internal class EngineResolvingMediaSource(
             val c = ProgressiveMediaSource.Factory(offlineFactory).createMediaSource(offlineItem)
             child = c
             prepareChildSource(0, c)
+            onSourceResolved(songId, "OFFLINE_MEDIA3", "OFFLINE")
             DiagnosticsLogger.i("EngineStream", "id=$songId client=OFFLINE_MEDIA3 resolveMs=0")
             return
         }
@@ -105,16 +115,19 @@ internal class EngineResolvingMediaSource(
             val c = ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(localItem)
             child = c
             prepareChildSource(0, c)
+            onSourceResolved(songId, "OFFLINE_FILE", "OFFLINE")
             DiagnosticsLogger.i("EngineStream", "id=$songId client=OFFLINE_FILE resolveMs=0")
             return
         }
 
-        // 3. Lazy network resolve (JioSaavn + existing YouTube resolver)
+        // 3. Lazy network resolve with Aeri client order + refusal filtering
+        val dataSaver = runCatching { VelvetApp.library.data.value.dataSaver }.getOrDefault(false)
+        val songHint = songHintFromItem(sourceItem, songId)
         resolveJob = scope.launch {
             val startedMs = System.currentTimeMillis()
             val result = try {
                 val resolved = withContext(Dispatchers.IO) {
-                    StreamResolver.resolve(songId)
+                    resolveInOrder(songId, songHint, dataSaver)
                 }
                 Result.success(resolved)
             } catch (e: CancellationException) {
@@ -127,15 +140,12 @@ internal class EngineResolvingMediaSource(
                 if (gen != generation) return@post
                 val c = result.fold(
                     onSuccess = { resolved ->
-                        val clen = com.velvet.app.playback.ChunkedRangeMath.extractClen(
-                            Uri.parse(resolved.url).encodedQuery,
-                        ) ?: 0L
-                        val clientLabel = if (resolved.quality.startsWith("AAC 320")) "JIOSAAVN" else "YOUTUBE"
+                        onSourceResolved(songId, resolved.source, resolved.quality)
                         DiagnosticsLogger.i(
                             "EngineStream",
-                            "id=$songId client=$clientLabel quality=${resolved.quality} rendition=${resolved.rendition} resolveMs=$elapsedMs",
+                            "id=$songId client=${resolved.source} quality=${resolved.quality} rendition=${resolved.rendition} size=${resolved.contentLength} resolveMs=$elapsedMs",
                         )
-                        val cacheKey = EngineSongKey.build(songId, resolved.rendition, clen)
+                        val cacheKey = EngineSongKey.build(songId, "${resolved.source}_${resolved.rendition}", resolved.contentLength)
                         val httpFactory = OkHttpDataSource.Factory(VelvetApp.http)
                         if (resolved.headers.isNotEmpty()) {
                             httpFactory.setDefaultRequestProperties(resolved.headers)
@@ -168,6 +178,85 @@ internal class EngineResolvingMediaSource(
         }
     }
 
+    private fun resolveInOrder(songId: String, hint: Song?, dataSaver: Boolean): EngineResolvedAudio {
+        var lastError: Throwable? = null
+
+        // Tier 1: JioSaavn exact match (direct id or hint match)
+        if (!refusals.isBlocked(songId, "JIOSAAVN")) {
+            val js = runCatching {
+                when {
+                    JioSaavnSource.isJioSaavnId(songId) ->
+                        JioSaavnSource.resolveById(songId, dataSaver = dataSaver)
+                    hint != null ->
+                        JioSaavnSource.resolve(
+                            videoId = songId,
+                            title = hint.title,
+                            artist = hint.artist,
+                            durationSec = hint.durationSec.toInt(),
+                            dataSaver = dataSaver,
+                        )
+                    else -> null
+                }
+            }.onFailure { lastError = it }.getOrNull()
+            if (js != null) {
+                return EngineResolvedAudio(
+                    url = js.url,
+                    source = "JIOSAAVN",
+                    quality = js.quality,
+                    rendition = js.rendition,
+                    contentLength = 0L,
+                    headers = js.headers,
+                )
+            }
+        }
+
+        // Tier 2: Aeri Mobile YouTube clients in exact order (VISIONOS, then IOS_PRODUCER)
+        for (client in EngineYouTubeClient.CLIENT_ORDER) {
+            if (refusals.isBlocked(songId, client.name)) continue
+            val yt = runCatching {
+                EngineYouTubeFetcher.resolve(VelvetApp.http, songId, client, dataSaver)
+            }.onFailure {
+                lastError = it
+                DiagnosticsLogger.w("EngineStream", "id=$songId client=${client.name} failed=${it.message?.take(80)}")
+            }.getOrNull()
+            if (yt != null) return yt
+        }
+
+        // Tier 3: Existing VELVET StreamResolver fallback (ANDROID_VR / NewPipe)
+        if (!refusals.isBlocked(songId, "LEGACY_YT")) {
+            val legacy = runCatching {
+                if (hint != null) StreamResolver.resolve(songId, hint) else StreamResolver.resolve(songId)
+            }.onFailure { lastError = it }.getOrNull()
+            if (legacy != null) {
+                val clen = ChunkedRangeMath.extractClen(Uri.parse(legacy.url).encodedQuery) ?: 0L
+                return EngineResolvedAudio(
+                    url = legacy.url,
+                    source = "LEGACY_YT",
+                    quality = legacy.quality,
+                    rendition = legacy.rendition,
+                    contentLength = clen,
+                    headers = legacy.headers,
+                )
+            }
+        }
+
+        throw (lastError as? IOException ?: IOException(lastError?.message ?: "All sources unavailable for $songId"))
+    }
+
+    private fun songHintFromItem(item: MediaItem, songId: String): Song? {
+        val md = item.mediaMetadata
+        val title = md.title?.toString()?.takeIf { it.isNotBlank() } ?: return null
+        val artist = md.artist?.toString().orEmpty()
+        return Song(
+            id = songId,
+            title = title,
+            artist = artist,
+            durationSec = 0L,
+            thumb = md.artworkUri?.toString(),
+            album = md.albumTitle?.toString(),
+        )
+    }
+
     override fun createPeriod(
         id: MediaSource.MediaPeriodId,
         allocator: Allocator,
@@ -184,7 +273,7 @@ internal class EngineResolvingMediaSource(
     override fun onChildSourceInfoRefreshed(
         childSourceId: Int,
         mediaSource: MediaSource,
-        newTimeline: androidx.media3.common.Timeline,
+        newTimeline: Timeline,
     ) {
         refreshSourceInfo(newTimeline)
     }
