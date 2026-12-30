@@ -82,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -1053,6 +1054,30 @@ fun HomeScreen(vm: HomeViewModel) {
         ContextRecentsManager.filterDeletedPlaylists(data.contextRecents, data.playlists)
     }
 
+    val primaryCommunityLang = remember(languages) {
+        languages.firstOrNull().orEmpty().ifBlank { "Hindi" }
+    }
+    val newReleasesCards by produceState<List<com.velvet.app.search.BrowseCard>>(
+        initialValue = emptyList(),
+        chartCountry,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                com.velvet.app.search.VelvetBrowse.newReleasesAlbums(glOverride = chartCountry)
+            }.getOrDefault(emptyList())
+        }
+    }
+    val communityPlaylistCards by produceState<List<com.velvet.app.search.BrowseCard>>(
+        initialValue = emptyList(),
+        primaryCommunityLang,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                com.velvet.app.search.VelvetSearch.searchAll("$primaryCommunityLang music playlists").community
+            }.getOrDefault(emptyList())
+        }
+    }
+
     // Top 4 shortcut playlist tiles allocated strictly ranking-wise by recency of play:
     // 1st tile (top-left) = Very newest recently played playlist
     // 2nd tile (top-right) = 2nd newest recently played playlist
@@ -1302,7 +1327,25 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
-        // 1. Speed Dial
+        // 1. Quick picks (moved above Speed Dial)
+        if (visibleQuickPicks.isNotEmpty()) {
+            item(key = "home-quick-picks") {
+                QuickPicksRail(visibleQuickPicks, homeVisitRequestId) { index ->
+                    PlayerConnection.startRadio(
+                        song = visibleQuickPicks[index],
+                        attribution = PlaybackAttribution(
+                            surface = RecommendationSurface.HOME_SONG_RAIL,
+                            mode = RecommendationMode.SONG_RADIO,
+                            requestId = homeVisitRequestId,
+                            shelfId = "quick_picks",
+                            resultPosition = index,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // 1b. Speed Dial
         if (speedDialSongs.isNotEmpty()) {
             item(key = "speed-dial") {
                 SpeedDialSection(speedDialSongs, homeVisitRequestId)
@@ -1409,6 +1452,56 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
 
+        // 2d. New releases (FEmusic_new_releases_albums)
+        val hasNewReleasesShelf = officialShelves.any { it.title.equals("New releases", ignoreCase = true) }
+        if (!hasNewReleasesShelf && newReleasesCards.isNotEmpty()) {
+            item(key = "home-new-releases-header") {
+                BrowseSection("New releases")
+            }
+            item(key = "home-new-releases-rail") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(newReleasesCards.distinctBy { it.stableKey }, key = { "new_rel_${it.stableKey}" }) { card ->
+                        when (val t = card.target) {
+                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
+                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
+                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
+                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2e. From the community (VelvetSearchResults.community, language-scoped)
+        val hasCommunityShelf = officialShelves.any { it.title.equals("From the community", ignoreCase = true) }
+        if (!hasCommunityShelf && communityPlaylistCards.isNotEmpty()) {
+            item(key = "home-community-header") {
+                BrowseSection("From the community")
+            }
+            item(key = "home-community-rail") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(communityPlaylistCards.distinctBy { it.stableKey }, key = { "community_${it.stableKey}" }) { card ->
+                        when (val t = card.target) {
+                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
+                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
+                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
+                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Recently played
         if (filteredRecents.isNotEmpty()) {
             item(key = "home-recently-played") {
@@ -1473,24 +1566,6 @@ fun HomeScreen(vm: HomeViewModel) {
                             mode = RecommendationMode.HOME_SONGS,
                             requestId = homeVisitRequestId,
                             shelfId = "jump_back_in",
-                            resultPosition = index,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // 4. Quick picks
-        if (visibleQuickPicks.isNotEmpty()) {
-            item(key = "home-quick-picks") {
-                QuickPicksRail(visibleQuickPicks, homeVisitRequestId) { index ->
-                    PlayerConnection.startRadio(
-                        song = visibleQuickPicks[index],
-                        attribution = PlaybackAttribution(
-                            surface = RecommendationSurface.HOME_SONG_RAIL,
-                            mode = RecommendationMode.SONG_RADIO,
-                            requestId = homeVisitRequestId,
-                            shelfId = "quick_picks",
                             resultPosition = index,
                         ),
                     )
