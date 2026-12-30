@@ -154,6 +154,7 @@ class AlbumViewModel : ViewModel() {
 
     override fun onCleared() {
         cancelProgressiveArtwork()
+        com.velvet.app.diagnostics.DiagnosticsLogger.i("EntryStores", "AlbumViewModel cleared")
         super.onCleared()
     }
 

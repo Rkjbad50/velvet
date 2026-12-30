@@ -213,7 +213,17 @@ private fun AppRoot() {
     var menu by remember { mutableStateOf<SongMenuRequest?>(null) }
     val homeVm: HomeViewModel = viewModel(key = "home")
     val searchVm: SearchViewModel = viewModel(key = "search")
+    val entryStores: EntryStores = viewModel(key = "entry-stores")
     val context = LocalContext.current
+
+    // Keep Search tab fresh after leaving it when no search detail page is open (history is preserved).
+    var lastTab by remember { mutableIntStateOf(nav.tab) }
+    LaunchedEffect(nav.tab) {
+        if (lastTab == 1 && nav.tab != 1 && nav.entriesForTab(1).isEmpty()) {
+            searchVm.resetToHome()
+        }
+        lastTab = nav.tab
+    }
     val hasPlayer = PlayerConnection.current != null
     // Apply dock/IME bottom room purely during the layout pass so IME animations never recompose AppRoot.
     var dockHeightPx by remember { mutableIntStateOf(0) }
@@ -400,6 +410,7 @@ private fun AppRoot() {
                         nav = nav,
                         homeVm = homeVm,
                         searchVm = searchVm,
+                        entryStores = entryStores,
                         isPlayerOpen = isPlayerOpen,
                         onboardingVisible = onboardingVisible,
                     )
@@ -549,6 +560,7 @@ private fun RouteOverlayHost(
     nav: Navigator,
     homeVm: HomeViewModel,
     searchVm: SearchViewModel,
+    entryStores: EntryStores,
     isPlayerOpen: Boolean,
     onboardingVisible: Boolean,
 ) {
@@ -641,6 +653,14 @@ private fun RouteOverlayHost(
         }
 
         val saveableStateHolder = rememberSaveableStateHolder()
+        val aliveAllUids = nav.allAliveUids()
+        val displayedUids = displayed.map { it.entry.uid }
+        LaunchedEffect(aliveAllUids, displayedUids) {
+            val alive = aliveAllUids + displayedUids
+            entryStores.retain(alive).forEach { removedUid ->
+                saveableStateHolder.removeState(removedUid)
+            }
+        }
 
         displayed.forEachIndexed { index, item ->
             key(item.entry.uid) {
@@ -669,8 +689,12 @@ private fun RouteOverlayHost(
                         .graphicsLayer { alpha = if (coveredByAbove) 0f else 1f },
                 ) {
                     saveableStateHolder.SaveableStateProvider(key = item.entry.uid) {
-                        FrozenOnExit(frozen = item.isExiting) {
-                            RenderDetailRoute(item.entry.route, nav)
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides entryStores.ownerFor(item.entry.uid),
+                        ) {
+                            FrozenOnExit(frozen = item.isExiting) {
+                                RenderDetailRoute(item.entry.route, nav)
+                            }
                         }
                     }
                 }

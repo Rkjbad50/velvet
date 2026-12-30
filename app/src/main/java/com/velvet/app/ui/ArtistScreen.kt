@@ -136,6 +136,10 @@ class ArtistViewModel : ViewModel() {
             }
         }
     }
+
+    override fun onCleared() {
+        com.velvet.app.diagnostics.DiagnosticsLogger.i("EntryStores", "ArtistViewModel cleared")
+    }
 }
 
 internal fun artistPopularCount(expanded: Boolean): Int = if (expanded) 10 else 5

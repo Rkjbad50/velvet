@@ -136,6 +136,11 @@ class MoodCategoryViewModel : ViewModel() {
             }
         }
     }
+
+    override fun onCleared() {
+        loadJob?.cancel()
+        com.velvet.app.diagnostics.DiagnosticsLogger.i("EntryStores", "MoodCategoryViewModel cleared")
+    }
 }
 
 private fun moodGradientFor(title: String): Pair<Color, Color> {

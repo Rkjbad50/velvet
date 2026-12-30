@@ -303,6 +303,10 @@ class GenreViewModel : ViewModel() {
             }
         }
     }
+
+    override fun onCleared() {
+        com.velvet.app.diagnostics.DiagnosticsLogger.i("EntryStores", "GenreViewModel cleared")
+    }
 }
 
 private fun formatGenrePlays(count: Long): String = when {

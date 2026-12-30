@@ -66,6 +66,10 @@ class Navigator(initial: NavState = NavState()) {
     }
 
     val currentEntries: List<RouteStackEntry> get() = stacks[tab]
+    fun entriesForTab(tabIndex: Int): List<RouteStackEntry> = stacks.getOrNull(tabIndex).orEmpty()
+    fun allAliveUids(): Set<Long> = buildSet {
+        stacks.forEach { stack -> stack.forEach { add(it.uid) } }
+    }
     val current: Route? get() = stacks[tab].lastOrNull()?.route
     val canGoBack: Boolean get() = nowPlayingOpen || stacks[tab].isNotEmpty() || tab != 0
 
