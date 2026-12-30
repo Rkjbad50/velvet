@@ -236,10 +236,17 @@ class EnginePlaybackService : MediaSessionService() {
                     mode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
                 }
                 spareUhq = nextUhq
+                val sharedSessionId = exoPlayer.audioSessionId
                 ExoPlayer.Builder(this, toneRenderersFactory(nextUhq))
                     .setMediaSourceFactory(resolvingFactory)
                     .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
                     .build()
+                    .also { spare ->
+                        // Share the primary audioSessionId so EQ / ULT Bass / Virtualizer / Loudness stay active during crossfade!
+                        if (sharedSessionId != C.AUDIO_SESSION_ID_UNSET && sharedSessionId > 0) {
+                            runCatching { spare.audioSessionId = sharedSessionId }
+                        }
+                    }
             },
             onSwapped = { newActive ->
                 activeUhq = spareUhq ?: activeUhq
