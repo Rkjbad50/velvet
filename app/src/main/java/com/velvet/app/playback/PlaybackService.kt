@@ -151,19 +151,41 @@ class PlaybackService : MediaSessionService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         mediaCacheDataSourceFactory = cached
         val fileDataSourceFactory = androidx.media3.datasource.FileDataSource.Factory()
+        val offlineDownloads = com.velvet.app.playback.downloads.VelvetDownloads.get(this, VelvetApp.http)
+        val offlineCacheFactory = CacheDataSource.Factory()
+            .setCache(offlineDownloads.cache)
+            .setUpstreamDataSourceFactory(null)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
         val routed = DefaultDataSource.Factory(this, cached)
         val localDownloadCheck = androidx.media3.datasource.DataSource.Factory {
             val netSource = routed.createDataSource()
             val fileSource = fileDataSourceFactory.createDataSource()
+            val offlineSource = offlineCacheFactory.createDataSource()
             object : androidx.media3.datasource.DataSource {
                 private var active: androidx.media3.datasource.DataSource = netSource
                 override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
                     netSource.addTransferListener(transferListener)
                     fileSource.addTransferListener(transferListener)
+                    offlineSource.addTransferListener(transferListener)
                 }
                 override fun open(dataSpec: DataSpec): Long {
                     if (dataSpec.uri.scheme == SONG_SCHEME) {
                         val id = dataSpec.uri.lastPathSegment?.takeIf(::isValidVideoId)
+                        // 1. New Media3 offline download cache (NoOpCacheEvictor, read-only)
+                        if (id != null && offlineDownloads.isDownloaded(id)) {
+                            active = offlineSource
+                            return offlineSource.open(
+                                dataSpec.buildUpon()
+                                    .setUri(Uri.parse("velvet://track/$id"))
+                                    .setKey(id)
+                                    .setHttpMethod(DataSpec.HTTP_METHOD_GET)
+                                    .setHttpBody(null)
+                                    .setHttpRequestHeaders(emptyMap())
+                                    .build(),
+                            )
+                        }
+                        // 2. Legacy filesDir/downloads/<id> (kept intact for backwards compatibility)
                         val local = id?.let { VelvetApp.downloads.fileFor(it) }
                         if (local != null) {
                             active = fileSource
@@ -178,6 +200,7 @@ class PlaybackService : MediaSessionService() {
                             )
                         }
                     }
+                    // 3. Streaming cache -> network
                     active = netSource
                     return netSource.open(
                         if (dataSpec.uri.scheme == SONG_SCHEME) {
