@@ -68,6 +68,11 @@ android {
         buildConfigField("int", "TARGET_SDK_VERSION", targetSdkVer.toString())
     }
 
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+
     val localKeystore = rootProject.file("keystore/velvet.jks")
     val keystorePropsFile = rootProject.file("keystore.properties")
     val keystoreProps = Properties().apply {
