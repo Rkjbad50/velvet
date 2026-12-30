@@ -64,12 +64,13 @@ class EnginePlaybackService : MediaSessionService() {
 
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var queueStore: EngineQueueStore
+    private lateinit var radioRefill: EngineRadioRefill
     private var lastShuffleOrder: List<Int>? = null
     private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
-        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 3)")
+        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 4)")
         queueStore = EngineQueueStore(File(filesDir, "engine_queue.json"))
 
         val fallbackFactory = DefaultMediaSourceFactory(this)
@@ -97,6 +98,13 @@ class EnginePlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        radioRefill = EngineRadioRefill(
+            player = exoPlayer,
+            scope = scope,
+            mainHandler = mainHandler,
+            onAppended = { persistQueueAsync() },
+        )
+
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
@@ -113,6 +121,10 @@ class EnginePlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retryJob?.cancel()
                 failedSongs.songChanged()
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    radioRefill.onQueueReplaced()
+                }
+                mediaItem?.mediaId?.let { radioRefill.onSongStarted(it) }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
                     val autoEnabled = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
                     if (EngineQueuePlan.shouldPauseForAutoplayOff(mediaItem.engineOrigin(), autoEnabled)) {
@@ -120,7 +132,12 @@ class EnginePlaybackService : MediaSessionService() {
                         exoPlayer.pause()
                     }
                 }
+                radioRefill.check()
                 persistQueueAsync()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) radioRefill.check()
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
