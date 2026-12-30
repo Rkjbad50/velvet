@@ -463,6 +463,38 @@ fun DeveloperScreen(onBack: () -> Unit) {
                     onCheckedChange = { VelvetApp.library.setVerboseLogging(it) },
                 )
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "New playback engine",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = velvetColors.text,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Aeri-style engine (Phase 1 skeleton) · restart app to apply",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = velvetColors.muted,
+                    )
+                }
+                Switch(
+                    checked = libraryData.newPlaybackEngine,
+                    onCheckedChange = {
+                        VelvetApp.library.setNewPlaybackEngine(it)
+                        android.widget.Toast.makeText(
+                            context,
+                            "Restart VELVET to switch playback engine",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
             Button(
                 onClick = {
                     scope.launch { DiagnosticRunner.runDiagnostics(context) }

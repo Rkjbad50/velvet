@@ -95,6 +95,7 @@ data class LibraryData(
     val pulseVisualizerStyle: String = "FLUID_WAVE",
     val developerOptionsUnlocked: Boolean = false,
     val selfHealingEnabled: Boolean = true,
+    val newPlaybackEngine: Boolean = false,
     val includePrereleases: Boolean = false,
     val autoUpdateCheck: Boolean = true,
     val skipNearDuplicatesInShuffle: Boolean = true,
@@ -873,6 +874,8 @@ class Library(dir: File) {
     fun setDeveloperOptions(unlocked: Boolean) = update { it.copy(developerOptionsUnlocked = unlocked) }
 
     fun setSelfHealing(enabled: Boolean) = update { it.copy(selfHealingEnabled = enabled) }
+
+    fun setNewPlaybackEngine(enabled: Boolean) = update { it.copy(newPlaybackEngine = enabled) }
 
     fun setIncludePrereleases(include: Boolean) = update { it.copy(includePrereleases = include) }
 

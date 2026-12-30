@@ -537,8 +537,10 @@ object PlayerConnection {
     fun connect(context: Context) {
         appContext = context.applicationContext
         started = true
-        VelvetApp.runwayControllerOrNull()?.startPeriodicTick(isPlayingProvider = { isPlaying }) {
-            requestRunwayRefill(RunwayTrigger.PERIODIC_TICK)
+        if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
+            VelvetApp.runwayControllerOrNull()?.startPeriodicTick(isPlayingProvider = { isPlaying }) {
+                requestRunwayRefill(RunwayTrigger.PERIODIC_TICK)
+            }
         }
         // PlaybackService owns periodic checkpointing; PlayerConnection only flushes explicitly on disconnect/persistState().
         if (current == null) {
@@ -582,7 +584,7 @@ object PlayerConnection {
     private fun ensureConnected() {
         val context = appContext ?: return
         if (!started || future != null) return
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val token = SessionToken(context, ComponentName(context, com.velvet.app.engine.PlaybackEngineFlag.activeServiceClass()))
         val f = MediaController.Builder(context, token)
             .setListener(object : MediaController.Listener {
                 override fun onDisconnected(controller: MediaController) {
