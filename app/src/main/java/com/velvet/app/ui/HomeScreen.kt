@@ -1,4 +1,4 @@
-package com.velvet.app.ui
+﻿package com.velvet.app.ui
 
 import android.app.Application
 import android.content.Context
@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.velvet.app.ui.home.homeDynamicSections
 import coil3.compose.AsyncImage
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -1213,6 +1214,15 @@ fun HomeScreen(vm: HomeViewModel) {
     var moreYtMusicCards by remember(data.country, data.musicLanguages) {
         mutableStateOf<List<com.velvet.app.search.BrowseCard>>(emptyList())
     }
+    var showArrangeHome by remember { mutableStateOf(false) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var homeSetup by remember { mutableStateOf(com.velvet.app.ui.home.HomeSetupStore.load(appContext)) }
+    var allYtmShelves by remember(data.country, data.musicLanguages) {
+        mutableStateOf<List<com.velvet.app.search.BrowseShelf>>(emptyList())
+    }
+    var homeShelvesLoading by remember(data.country, data.musicLanguages) {
+        mutableStateOf(true)
+    }
     LaunchedEffect(Unit) {
         hasAppUpdate = runCatching {
             withContext(Dispatchers.IO) {
@@ -1227,17 +1237,121 @@ fun HomeScreen(vm: HomeViewModel) {
         }.getOrDefault(false)
     }
     LaunchedEffect(data.country, data.musicLanguages) {
-        val allShelves = runCatching {
+        homeShelvesLoading = true
+        val fetched = runCatching {
             com.velvet.app.search.VelvetBrowse.home()?.shelves.orEmpty()
                 .filter { it.title.isNotBlank() && it.cards.isNotEmpty() }
         }.getOrDefault(emptyList())
-        officialShelves = allShelves.take(3)
-        // Extra YT Music official playlists/albums tailored to the user's chosen language & region
-        moreYtMusicCards = allShelves
-            .drop(3)
-            .flatMap { it.cards }
-            .distinctBy { it.stableKey }
-            .take(16)
+        allYtmShelves = fetched
+        homeShelvesLoading = false
+    }
+
+    val featured = recent.isEmpty() && PlayerConnection.current == null
+    val spotlightQueue = if (featured) trending else recent
+    val hero = PlayerConnection.current ?: spotlightQueue.firstOrNull()
+    val chartSongs = remember(regionTrending, trending) {
+        when (val st = regionTrending) {
+            is ChartResult.Ready -> if (st.tracks.isNotEmpty()) st.tracks.map { it.asSong() } else trending
+            else -> trending
+        }
+    }
+    val mixesShelf = remember(allYtmShelves) {
+        allYtmShelves.firstOrNull {
+            val t = it.title.lowercase()
+            "mix" in t || "made for you" in t
+        }
+    }
+    val otherShelves = remember(allYtmShelves, mixesShelf, newReleasesCards, communityPlaylistCards, featuredForYou) {
+        val base = allYtmShelves.filter { it !== mixesShelf }.toMutableList()
+        val hasNewReleases = base.any { it.title.equals("New releases", ignoreCase = true) }
+        if (!hasNewReleases && newReleasesCards.isNotEmpty()) {
+            base += com.velvet.app.search.BrowseShelf(
+                title = "New releases",
+                cards = newReleasesCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT),
+            )
+        }
+        val hasCommunity = base.any { it.title.equals("From the community", ignoreCase = true) }
+        if (!hasCommunity && communityPlaylistCards.isNotEmpty()) {
+            base += com.velvet.app.search.BrowseShelf(
+                title = "From the community",
+                cards = communityPlaylistCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT),
+            )
+        }
+        if (featuredForYou.isNotEmpty() && base.none { it.title.equals("Featured for you", ignoreCase = true) }) {
+            base += com.velvet.app.search.BrowseShelf(
+                title = "Featured for you",
+                cards = featuredForYou.map { album ->
+                    com.velvet.app.search.BrowseCard(
+                        title = album.title,
+                        subtitle = album.subtitle,
+                        thumb = album.thumb,
+                        round = false,
+                        target = com.velvet.app.search.BrowseTarget.AlbumTarget(album),
+                    )
+                },
+            )
+        }
+        base
+    }
+    val dynamicHomeData = remember(
+        shortcuts,
+        hero,
+        spotlightQueue,
+        featured,
+        data.showHomeNowPlayingCard,
+        speedDialSongs,
+        homeVisitRequestId,
+        chartSongs,
+        chartCountry,
+        data.artists,
+        mixesShelf,
+        visibleJumpBackIn,
+        otherShelves,
+        homeShelvesLoading,
+    ) {
+        val trendingTitle = if (chartCountry.isNotBlank()) "Trending 20 $chartCountry" else "Trending 20"
+        com.velvet.app.ui.home.HomeDynamicData(
+            shortcuts = shortcuts.map { s ->
+                com.velvet.app.ui.home.HomePlaylistShortcut(
+                    title = s.title,
+                    art = s.art,
+                    open = s.open,
+                )
+            },
+            cdSong = hero,
+            cdQueue = spotlightQueue,
+            cdFeatured = featured,
+            showCdCard = data.showHomeNowPlayingCard,
+            speedDialSongs = speedDialSongs,
+            homeVisitRequestId = homeVisitRequestId,
+            trendingSongs = chartSongs.take(TRENDING_TOP_LIMIT),
+            trendingTitle = trendingTitle,
+            followedArtists = data.artists,
+            mixesShelf = mixesShelf,
+            forgottenSongs = visibleJumpBackIn,
+            fromArtistsCards = emptyList(),
+            shelves = otherShelves,
+            isLoading = homeShelvesLoading,
+        )
+    }
+    val allHomeParts = remember(dynamicHomeData) {
+        com.velvet.app.ui.home.buildDynamicHomeParts(dynamicHomeData)
+    }
+    val openHomeCard: (com.velvet.app.search.BrowseCard) -> Unit = { card ->
+        when (val t = card.target) {
+            is com.velvet.app.search.BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is com.velvet.app.search.BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is com.velvet.app.search.BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+            is com.velvet.app.search.BrowseTarget.SongTarget -> PlayerConnection.playSimilarSongs(t.song)
+        }
+    }
+    val longPressHomeCard: (com.velvet.app.search.BrowseCard) -> Unit = { card ->
+        when (val t = card.target) {
+            is com.velvet.app.search.BrowseTarget.SongTarget -> openMenu(SongMenuRequest(t.song))
+            is com.velvet.app.search.BrowseTarget.AlbumTarget -> nav.open(Route.Album(t.album))
+            is com.velvet.app.search.BrowseTarget.PlaylistTarget -> nav.open(Route.Album(t.playlist))
+            is com.velvet.app.search.BrowseTarget.ArtistTarget -> nav.open(Route.Artist(t.artist))
+        }
     }
 
     Box(
@@ -1303,379 +1417,36 @@ fun HomeScreen(vm: HomeViewModel) {
             )
         }
 
-        if (shortcuts.isNotEmpty()) {
-            item {
-                Column(
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    shortcuts.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            pair.forEach { s -> ShortcutTile(s, Modifier.weight(1f)) }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-
-        val featured = recent.isEmpty() && PlayerConnection.current == null
-        val spotlightQueue = if (featured) trending else recent
-        val hero = PlayerConnection.current ?: spotlightQueue.firstOrNull()
-        if (hero != null && data.showHomeNowPlayingCard) {
-            item(key = "spotlight") {
-                Box(Modifier.padding(top = 10.dp)) {
-                    SpotlightCard(hero, spotlightQueue, featured)
-                }
-            }
-        }
-
-        // 1. Quick picks banner carousel (filled to >=8 tracks, capped at 10)
-        val quickPicksFilled = if (visibleQuickPicks.size >= 8) visibleQuickPicks
-            else (visibleQuickPicks + trending + speedDialSongs).distinctBy { it.id }.take(HOME_SHELF_LIMIT)
-        if (quickPicksFilled.isNotEmpty()) {
-            item(key = "home-quick-picks") {
-                QuickPicksBannerCarousel(quickPicksFilled) { index ->
-                    PlayerConnection.startRadio(
-                        song = quickPicksFilled[index],
-                        attribution = PlaybackAttribution(
-                            surface = RecommendationSurface.HOME_SONG_RAIL,
-                            mode = RecommendationMode.SONG_RADIO,
-                            requestId = homeVisitRequestId,
-                            shelfId = "quick_picks",
-                            resultPosition = index,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // 1b. Speed Dial
-        if (speedDialSongs.isNotEmpty()) {
-            item(key = "speed-dial") {
-                SpeedDialSection(speedDialSongs, homeVisitRequestId)
-            }
-        }
-
-        // 2. Trending now (Top 3 preview on Home -> sleek full Top 20 overlay)
-        item(key = "home-trending-now") {
-            RegionTrendingRail(
-                state = regionTrending,
-                country = chartCountry,
-                preferredLanguageIds = languages.mapTo(mutableSetOf()) { it.trim().lowercase() },
-                fallbackTrending = trending,
-                homeVisitRequestId = homeVisitRequestId,
-                onOpenTop20 = { list ->
-                    trendingTop20Songs = list
-                    showTrendingTop20 = true
-                },
-                onRetry = { vm.loadChart(chartCountry) },
-            )
-        }
-
-        // 2b. Official YouTube Music featured & recommended shelves (flat top-level items = ZERO scroll jitter)
-        officialShelves.forEachIndexed { sIdx, shelf ->
-            item(key = "ytm_home_hdr_${sIdx}_${shelf.title}") {
-                BrowseSection(shelf.title)
-            }
-            item(key = "ytm_home_row_${sIdx}_${shelf.title}") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(shelf.cards, key = { "ytm_home_${sIdx}_${it.stableKey}" }) { card ->
-                        when (val t = card.target) {
-                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
-                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
-                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
-                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
-                            is com.velvet.app.search.BrowseTarget.ArtistTarget ->
-                                ArtistCircle(t.artist, 116.dp) { nav.open(Route.Artist(t.artist)) }
-                            is com.velvet.app.search.BrowseTarget.SongTarget ->
-                                AlbumCard(
-                                    AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
-                                ) { PlayerConnection.playSimilarSongs(t.song) }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2c. Featured for you (dynamic albums based on chosen language, region & listening activity)
-        if (featuredForYou.isNotEmpty()) {
-            item(key = "home-featured-for-you-header") {
-                BrowseSection("Featured for you")
-            }
-            item(key = "home-featured-for-you-rail") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    itemsIndexed(featuredForYou, key = { _, album -> "ffy_${album.url}" }) { index, album ->
-                        LaunchedEffect(homeVisitRequestId, album.url, index) {
-                            withContext(Dispatchers.Default) {
-                                VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
-                                    homeVisitRequestId = homeVisitRequestId,
-                                    shelfId = "featured_for_you",
-                                    surface = RecommendationSurface.HOME_PLAYLIST_RAIL,
-                                    mode = RecommendationMode.HOME_PLAYLISTS,
-                                    position = index,
-                                    itemId = album.url,
-                                )
-                            }
-                        }
-                        AlbumCard(album) { nav.open(Route.Album(album)) }
-                    }
-                }
-            }
-        }
-
-        // 2c. More from YT Music (additional region & language-based official playlists)
-        if (moreYtMusicCards.isNotEmpty()) {
-            item(key = "home-more-from-ytm-header") {
-                BrowseSection("More from YT Music")
-            }
-            item(key = "home-more-from-ytm-rail") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(moreYtMusicCards, key = { "more_ytm_${it.stableKey}" }) { card ->
-                        when (val t = card.target) {
-                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
-                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
-                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
-                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
-                            is com.velvet.app.search.BrowseTarget.ArtistTarget ->
-                                ArtistCircle(t.artist, 116.dp) { nav.open(Route.Artist(t.artist)) }
-                            is com.velvet.app.search.BrowseTarget.SongTarget ->
-                                AlbumCard(
-                                    AlbumRef(url = t.song.id, title = t.song.title, subtitle = t.song.artist, thumb = t.song.thumb, isAlbum = false),
-                                ) { PlayerConnection.playSimilarSongs(t.song) }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2d. New releases (FEmusic_new_releases_albums) — capped at 10 + "More" opens 2-col grid
-        val hasNewReleasesShelf = officialShelves.any { it.title.equals("New releases", ignoreCase = true) }
-        if (!hasNewReleasesShelf && newReleasesCards.isNotEmpty()) {
-            item(key = "home-new-releases-header") {
-                BrowseSection(
-                    title = "New releases",
-                    action = if (newReleasesCards.size > 3) "More" else null,
-                    onAction = { showNewReleasesGrid = true },
-                )
-            }
-            item(key = "home-new-releases-rail") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(newReleasesCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT), key = { "new_rel_${it.stableKey}" }) { card ->
-                        when (val t = card.target) {
-                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
-                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
-                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
-                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2e. From the community (VelvetSearchResults.community, language-scoped, capped at 10)
-        val hasCommunityShelf = officialShelves.any { it.title.equals("From the community", ignoreCase = true) }
-        if (!hasCommunityShelf && communityPlaylistCards.isNotEmpty()) {
-            item(key = "home-community-header") {
-                BrowseSection("From the community")
-            }
-            item(key = "home-community-rail") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(communityPlaylistCards.distinctBy { it.stableKey }.take(HOME_SHELF_LIMIT), key = { "community_${it.stableKey}" }) { card ->
-                        when (val t = card.target) {
-                            is com.velvet.app.search.BrowseTarget.PlaylistTarget ->
-                                AlbumCard(t.playlist) { nav.open(Route.Album(t.playlist)) }
-                            is com.velvet.app.search.BrowseTarget.AlbumTarget ->
-                                AlbumCard(t.album) { nav.open(Route.Album(t.album)) }
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Recently played
-        if (filteredRecents.isNotEmpty()) {
-            item(key = "home-recently-played") {
-                BrowseSection("Recently played", action = "See all") { nav.open(Route.Recent) }
-            }
-            item(key = "home-recently-played-rail") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(filteredRecents.take(10), key = { "hr-${it.type}-${it.id}" }) { item ->
-                        val playlist = if (item.type == RecentType.LOCAL_PLAYLIST) data.playlists.find { it.id == item.id } else null
-                        RecentContextTile(
-                            item = item,
-                            playlist = playlist,
-                            onClick = {
-                                when (item.type) {
-                                    RecentType.LOCAL_PLAYLIST -> nav.open(Route.LocalPlaylist(item.id))
-                                    RecentType.REMOTE_PLAYLIST, RecentType.ALBUM -> nav.open(
-                                        Route.Album(
-                                            AlbumRef(
-                                                url = item.id,
-                                                title = item.title,
-                                                subtitle = item.subtitle,
-                                                thumb = item.artworkUrl.orEmpty(),
-                                            ),
-                                        ),
-                                    )
-                                    RecentType.ARTIST -> nav.open(
-                                        Route.Artist(
-                                            ArtistRef(
-                                                url = item.id,
-                                                name = item.title,
-                                                thumb = item.artworkUrl.orEmpty(),
-                                            ),
-                                        ),
-                                    )
-                                    RecentType.GENRE_MIX -> nav.open(Route.Genre(item.title))
-                                    RecentType.UNKNOWN -> {}
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2b. Jump back in (top completed high-affinity tracks, auto-hidden on cold start < 3 completed tracks)
-        if (visibleJumpBackIn.isNotEmpty()) {
-            item(key = "home-jump-back-in") {
-                PersonalizedSongRail(
-                    title = "Jump back in",
-                    shelfId = "jump_back_in",
-                    songs = visibleJumpBackIn,
-                    homeVisitRequestId = homeVisitRequestId,
-                ) { index ->
+        homeDynamicSections(
+            data = dynamicHomeData,
+            allParts = allHomeParts,
+            setup = homeSetup,
+            onOpenCard = openHomeCard,
+            onLongPressCard = longPressHomeCard,
+            onOpenArtist = { artist -> nav.open(Route.Artist(artist)) },
+            onOpenTrendingTop20 = { list ->
+                trendingTop20Songs = list
+                showTrendingTop20 = true
+            },
+            onPlayTrending = { index ->
+                val q = dynamicHomeData.trendingSongs
+                if (q.isNotEmpty()) {
                     PlayerConnection.play(
-                        songs = visibleJumpBackIn,
-                        startIndex = index,
+                        songs = q,
+                        startIndex = index.coerceIn(0, q.lastIndex),
                         attribution = PlaybackAttribution(
                             surface = RecommendationSurface.HOME_SONG_RAIL,
                             mode = RecommendationMode.HOME_SONGS,
                             requestId = homeVisitRequestId,
-                            shelfId = "jump_back_in",
+                            shelfId = "trending_region",
                             resultPosition = index,
                         ),
                     )
                 }
-            }
-        }
-
-        // 4b. Because you listened to [Top Recent Song/Artist]
-        if (!becauseTitle.isNullOrBlank() && visibleBecauseSongs.isNotEmpty()) {
-            item(key = "home-because-you-listened") {
-                PersonalizedSongRail(
-                    title = becauseTitle,
-                    shelfId = "because_you_listened",
-                    songs = visibleBecauseSongs,
-                    homeVisitRequestId = homeVisitRequestId,
-                ) { index ->
-                    PlayerConnection.startRadio(
-                        song = visibleBecauseSongs[index],
-                        attribution = PlaybackAttribution(
-                            surface = RecommendationSurface.HOME_SONG_RAIL,
-                            mode = RecommendationMode.SONG_RADIO,
-                            requestId = homeVisitRequestId,
-                            shelfId = "because_you_listened",
-                            resultPosition = index,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // 5. Made for you
-        if (mixes.isNotEmpty()) {
-            item(key = "home-made-for-you-header") { BrowseSection("Made for you") }
-            item(key = "home-made-for-you-rail") {
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(mixes, key = { _, seed -> "mix-" + seed.id }) { index, seed ->
-                        LaunchedEffect(homeVisitRequestId, seed.id, index) {
-                            withContext(Dispatchers.Default) {
-                                VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
-                                    homeVisitRequestId = homeVisitRequestId,
-                                    shelfId = "made_for_you",
-                                    surface = RecommendationSurface.HOME_RADIO_RAIL,
-                                    mode = RecommendationMode.HOME_RADIOS,
-                                    position = index,
-                                    itemId = seed.id,
-                                )
-                            }
-                        }
-                        MixCard("${seed.artist} Radio", seed.thumb) {
-                            PlayerConnection.startArtistRadio(
-                                seed = seed,
-                                attribution = PlaybackAttribution(
-                                    surface = RecommendationSurface.HOME_RADIO_RAIL,
-                                    mode = RecommendationMode.ARTIST_RADIO,
-                                    requestId = homeVisitRequestId,
-                                    shelfId = "made_for_you",
-                                    resultPosition = index,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 6. More for you (YouTube Music pre-made albums and playlists recommendation section)
-        if (moreForYou.isNotEmpty()) {
-            item(key = "home-more-for-you-header") { BrowseSection("More for you") }
-            item(key = "home-more-for-you-rail") {
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(moreForYou, key = { _, album -> album.url }) { index, album ->
-                        LaunchedEffect(homeVisitRequestId, album.url, index) {
-                            withContext(Dispatchers.Default) {
-                                VelvetApp.eventRecorderOrNull()?.recordHomeCollectionImpression(
-                                    homeVisitRequestId = homeVisitRequestId,
-                                    shelfId = "more_for_you",
-                                    surface = RecommendationSurface.HOME_PLAYLIST_RAIL,
-                                    mode = RecommendationMode.HOME_PLAYLISTS,
-                                    position = index,
-                                    itemId = album.url,
-                                )
-                            }
-                        }
-                        AlbumCard(album) { nav.open(Route.Album(album)) }
-                    }
-                }
-            }
-        }
-
-        if (data.artists.isNotEmpty()) {
-            item(key = "home-your-artists-header") { BrowseSection("Your artists") }
-            item(key = "home-your-artists-rail") {
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    items(data.artists, key = { it.url }) { a -> ArtistCircle(a, 112.dp) { nav.open(Route.Artist(a)) } }
-                }
-            }
-        }
+            },
+            onOpenNewReleases = if (newReleasesCards.isNotEmpty()) ({ showNewReleasesGrid = true }) else null,
+            onArrange = { showArrangeHome = true },
+        )
     }
     PullToRefreshDefaults.Indicator(
         state = pullState,
@@ -1737,6 +1508,17 @@ fun HomeScreen(vm: HomeViewModel) {
                     ),
                 )
             },
+        )
+    }
+    if (showArrangeHome) {
+        com.velvet.app.ui.home.ArrangeHomeSheet(
+            allParts = allHomeParts,
+            setup = homeSetup,
+            onSetupChange = { next ->
+                homeSetup = next
+                com.velvet.app.ui.home.HomeSetupStore.save(appContext, next)
+            },
+            onDismiss = { showArrangeHome = false },
         )
     }
     }
