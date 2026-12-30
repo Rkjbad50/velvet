@@ -55,7 +55,9 @@ class EnginePlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val audioFxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val uhqProcessors = java.util.concurrent.CopyOnWriteArraySet<com.velvet.app.playback.UhqUpscalerProcessor>()
+    @Volatile private var activeUhq: com.velvet.app.playback.UhqUpscalerProcessor? = null
+    @Volatile private var spareUhq: com.velvet.app.playback.UhqUpscalerProcessor? = null
+    private var bitmapLoader: EngineBitmapLoader? = null
     private val refusals = EngineRefusalTracker()
     private val failedSongs = EngineFailedSongs()
     private val networkWait = EngineNetworkWait()
@@ -105,7 +107,7 @@ class EnginePlaybackService : MediaSessionService() {
         val initialUhq = com.velvet.app.playback.UhqUpscalerProcessor().apply {
             mode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
         }
-        uhqProcessors += initialUhq
+        activeUhq = initialUhq
 
         val initialPlayer = ExoPlayer.Builder(this, toneRenderersFactory(initialUhq))
             .setMediaSourceFactory(resolvingFactory)
@@ -230,16 +232,18 @@ class EnginePlaybackService : MediaSessionService() {
             swapPlayer = swapPlayer,
             mainHandler = mainHandler,
             createSparePlayer = {
-                val spareUhq = com.velvet.app.playback.UhqUpscalerProcessor().apply {
+                val nextUhq = com.velvet.app.playback.UhqUpscalerProcessor().apply {
                     mode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(VelvetApp.library.data.value.eq.uhqMode)
                 }
-                uhqProcessors += spareUhq
-                ExoPlayer.Builder(this, toneRenderersFactory(spareUhq))
+                spareUhq = nextUhq
+                ExoPlayer.Builder(this, toneRenderersFactory(nextUhq))
                     .setMediaSourceFactory(resolvingFactory)
                     .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
                     .build()
             },
             onSwapped = { newActive ->
+                activeUhq = spareUhq ?: activeUhq
+                spareUhq = null
                 radioRefill.updatePlayer(newActive)
                 newActive.currentMediaItem?.let {
                     recordSongHistory(it)
@@ -268,7 +272,8 @@ class EnginePlaybackService : MediaSessionService() {
                 if (eq == lastEq) return@collect
                 lastEq = eq
                 val uhqMode = com.velvet.app.playback.UhqUpscalerProcessor.Mode.fromId(eq.uhqMode)
-                uhqProcessors.forEach { it.mode = uhqMode }
+                activeUhq?.mode = uhqMode
+                spareUhq?.mode = uhqMode
                 audioFxScope.launch { com.velvet.app.playback.AudioFx.apply(eq) }
             }
         }
@@ -282,9 +287,11 @@ class EnginePlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val loader = EngineBitmapLoader(this)
+        bitmapLoader = loader
         session = MediaSession.Builder(this, swapPlayer)
             .setSessionActivity(openApp)
-            .setBitmapLoader(EngineBitmapLoader(this))
+            .setBitmapLoader(loader)
             .build()
     }
 
@@ -613,7 +620,12 @@ class EnginePlaybackService : MediaSessionService() {
         }
         audioFxScope.cancel()
         CoroutineScope(Dispatchers.IO).launch { runCatching { com.velvet.app.playback.AudioFx.releaseIfSession(destroyedSessionId) } }
-        uhqProcessors.clear()
+        activeUhq = null
+        spareUhq = null
+        activeSourceById.clear()
+        networkRetriesById.clear()
+        bitmapLoader?.release()
+        bitmapLoader = null
         retryJob?.cancel()
         networkCallback?.let { cb ->
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

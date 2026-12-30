@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -80,6 +81,10 @@ internal class EngineBitmapLoader(context: Context) : BitmapLoader {
         val result = loader.execute(request)
         if (result is SuccessResult) result.image.toBitmap() else null
     }.getOrNull()
+
+    fun release() {
+        scope.cancel()
+    }
 
     private companion object {
         const val MAX_ARTWORK_PX = 512
