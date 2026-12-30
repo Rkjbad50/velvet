@@ -62,8 +62,8 @@ class EnginePhase2Test {
     }
 
     @Test
-    fun `youtube client order puts VISIONOS before IOS_PRODUCER and picks Aeri itags`() {
-        assertEquals(listOf("VISIONOS", "IOS_PRODUCER"), EngineYouTubeClient.CLIENT_ORDER.map { it.name })
+    fun `youtube client order puts IOS_PRODUCER before VISIONOS after Phase 2 measurements`() {
+        assertEquals(listOf("IOS_PRODUCER", "VISIONOS"), EngineYouTubeClient.CLIENT_ORDER.map { it.name })
         assertEquals(listOf(251, 140, 139), EngineYouTubeClient.itagsFor(dataSaver = false))
         assertEquals(listOf(250, 249, 139, 251, 140), EngineYouTubeClient.itagsFor(dataSaver = true))
     }

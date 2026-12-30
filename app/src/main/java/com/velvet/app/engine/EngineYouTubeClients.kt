@@ -63,8 +63,8 @@ internal data class EngineYouTubeClient(
             osVersion = "18.3.2.22D82",
         )
 
-        /** Single ordered list so client order can be adjusted cleanly after measurements. */
-        val CLIENT_ORDER: List<EngineYouTubeClient> = listOf(VISIONOS, IOS_PRODUCER)
+        /** Single ordered list (updated from Phase 2 live phone measurements: IOS_PRODUCER had 0 403s). */
+        val CLIENT_ORDER: List<EngineYouTubeClient> = listOf(IOS_PRODUCER, VISIONOS)
 
         /** Opus WebM itags. */
         val OPUS_ITAGS: Set<Int> = setOf(249, 250, 251, 774)

@@ -23,9 +23,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.velvet.app.VelvetApp
+import com.velvet.app.data.Song
 import com.velvet.app.diagnostics.DiagnosticsLogger
 import com.velvet.app.playback.NetworkLossDetector
 import com.velvet.app.ui.MainActivity
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,11 +63,14 @@ class EnginePlaybackService : MediaSessionService() {
     private var lastPlaybackState: Int = Player.STATE_IDLE
 
     private lateinit var exoPlayer: ExoPlayer
+    private lateinit var queueStore: EngineQueueStore
+    private var lastShuffleOrder: List<Int>? = null
     private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
-        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 2)")
+        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 3)")
+        queueStore = EngineQueueStore(File(filesDir, "engine_queue.json"))
 
         val fallbackFactory = DefaultMediaSourceFactory(this)
         val resolvingFactory = object : MediaSource.Factory by fallbackFactory {
@@ -107,6 +113,37 @@ class EnginePlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retryJob?.cancel()
                 failedSongs.songChanged()
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
+                    val autoEnabled = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
+                    if (EngineQueuePlan.shouldPauseForAutoplayOff(mediaItem.engineOrigin(), autoEnabled)) {
+                        DiagnosticsLogger.i("EngineQueue", "Autoplay off; pausing before Auto item id=${mediaItem.mediaId}")
+                        exoPlayer.pause()
+                    }
+                }
+                persistQueueAsync()
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                if (shuffleModeEnabled && exoPlayer.mediaItemCount > 0) {
+                    val origins = (0 until exoPlayer.mediaItemCount).map {
+                        exoPlayer.getMediaItemAt(it).engineOrigin()
+                    }
+                    val order = EngineQueuePlan.shuffleOrder(
+                        size = exoPlayer.mediaItemCount,
+                        currentIndex = exoPlayer.currentMediaItemIndex,
+                        origins = origins,
+                    )
+                    lastShuffleOrder = order.toList()
+                    exoPlayer.setShuffleOrder(EngineQueueShuffleOrder(order))
+                    DiagnosticsLogger.i("EngineQueue", "Shuffle enabled: size=${order.size} current=${exoPlayer.currentMediaItemIndex}")
+                } else {
+                    lastShuffleOrder = null
+                }
+                persistQueueAsync()
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                persistQueueAsync()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -114,6 +151,7 @@ class EnginePlaybackService : MediaSessionService() {
                     networkWait.over()
                     retryJob?.cancel()
                 }
+                persistQueueAsync()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -121,6 +159,7 @@ class EnginePlaybackService : MediaSessionService() {
             }
         })
 
+        restoreQueueIfNeeded()
         registerNetworkCallback()
 
         val openApp = PendingIntent.getActivity(
@@ -267,8 +306,94 @@ class EnginePlaybackService : MediaSessionService() {
         }
     }
 
+    private fun restoreQueueIfNeeded() {
+        val saved = queueStore.read() ?: run {
+            // One-time import from legacy saved queue when new store is empty.
+            val legacy = runCatching {
+                com.velvet.app.playback.PlaybackStateManager.load(this)
+            }.getOrNull() ?: return
+            val historyItems = legacy.history.map { EngineSavedItem.fromSong(it, EngineOrigin.Context) }
+            val currentItem = EngineSavedItem.fromSong(legacy.song, EngineOrigin.Context)
+            val userItems = legacy.userQueue.map { EngineSavedItem.fromSong(it, EngineOrigin.User) }
+            val upNextItems = legacy.upNext.map { EngineSavedItem.fromSong(it, EngineOrigin.Context) }
+            val all = historyItems + currentItem + userItems + upNextItems
+            if (all.isEmpty()) return
+            EngineSavedQueue(
+                items = all,
+                index = historyItems.size,
+                positionMs = legacy.positionMs,
+                shuffle = legacy.shuffleMode.name != "OFF",
+                repeatMode = when (legacy.repeatMode.name) {
+                    "ONE" -> Player.REPEAT_MODE_ONE
+                    "ALL" -> Player.REPEAT_MODE_ALL
+                    else -> Player.REPEAT_MODE_OFF
+                },
+            )
+        }
+        val items = saved.items.map { si ->
+            val song = si.toSong()
+            MediaItem.Builder()
+                .setMediaId(song.id)
+                .setUri("velvet://track/${song.id}")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(song.title)
+                        .setArtist(song.artist)
+                        .setAlbumTitle(song.album)
+                        .setArtworkUri(song.thumb?.let(android.net.Uri::parse))
+                        .build(),
+                )
+                .build()
+                .withEngineOrigin(si.origin)
+        }
+        if (items.isEmpty()) return
+        exoPlayer.repeatMode = saved.repeatMode
+        exoPlayer.shuffleModeEnabled = saved.shuffle
+        saved.validatedShuffleOrder()?.let { order ->
+            lastShuffleOrder = order.toList()
+            exoPlayer.setShuffleOrder(EngineQueueShuffleOrder(order))
+        }
+        exoPlayer.setMediaItems(items, saved.index.coerceIn(0, items.lastIndex), saved.positionMs)
+        exoPlayer.prepare()
+        DiagnosticsLogger.i(
+            "EngineQueue",
+            "Restored queue items=${items.size} index=${saved.index} posMs=${saved.positionMs} shuffle=${saved.shuffle}",
+        )
+    }
+
+    private fun snapshotQueue(): EngineSavedQueue? {
+        val count = exoPlayer.mediaItemCount
+        if (count == 0) return null
+        val items = (0 until count).map { idx ->
+            val mi = exoPlayer.getMediaItemAt(idx)
+            val md = mi.mediaMetadata
+            EngineSavedItem(
+                id = mi.mediaId,
+                title = md.title?.toString().orEmpty(),
+                artist = md.artist?.toString().orEmpty(),
+                thumb = md.artworkUri?.toString(),
+                album = md.albumTitle?.toString(),
+                origin = mi.engineOrigin(),
+            )
+        }
+        return EngineSavedQueue(
+            items = items,
+            index = exoPlayer.currentMediaItemIndex.coerceIn(0, items.lastIndex),
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+            shuffle = exoPlayer.shuffleModeEnabled,
+            repeatMode = exoPlayer.repeatMode,
+            shuffleOrder = lastShuffleOrder,
+        )
+    }
+
+    private fun persistQueueAsync() {
+        val snap = snapshotQueue() ?: return
+        scope.launch { queueStore.save(snap) }
+    }
+
     override fun onDestroy() {
         DiagnosticsLogger.i("EngineService", "Destroying EnginePlaybackService")
+        snapshotQueue()?.let { queueStore.save(it) }
         retryJob?.cancel()
         networkCallback?.let { cb ->
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
