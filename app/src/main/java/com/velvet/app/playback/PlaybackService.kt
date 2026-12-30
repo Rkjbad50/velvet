@@ -95,6 +95,7 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var crossfadeHandingOff: Boolean = false
 
     private var failuresInARow = 0
+    private val sameSourceRefreshedIds = HashSet<String>()
     @Volatile private var pendingNetworkWaitMediaId: String? = null
     @Volatile private var pendingNetworkWaitPositionMs: Long = 0L
     private var networkWaitCallback: android.net.ConnectivityManager.NetworkCallback? = null
@@ -651,6 +652,7 @@ class PlaybackService : MediaSessionService() {
                 isPlayingNow = exo.isPlaying,
             )
             failuresInARow = 0
+            sameSourceRefreshedIds.remove(newSong.id)
             VelvetApp.library.addRecent(newSong)
             VelvetApp.sessionHistory.record(newSong)
             trimPlayedHistory()
@@ -707,6 +709,7 @@ class PlaybackService : MediaSessionService() {
             if (isPlaying) {
                 failuresInARow = 0
                 exo.currentMediaItem?.mediaId?.let { id ->
+                    sameSourceRefreshedIds.remove(id)
                     healingLadder.onPlaybackSuccess(id)
                 }
             } else {
@@ -870,12 +873,30 @@ class PlaybackService : MediaSessionService() {
             is HealingDecision.InvalidateAndReResolve -> {
                 val retryGeneration = playbackGeneration
                 val failedId = decision.videoId
+                val currentSong = exo.currentMediaItem?.toSong()
+                val isFirstExpiredLink = shouldRefreshSameSource(httpCode, failedId in sameSourceRefreshedIds)
+                if (isFirstExpiredLink) sameSourceRefreshedIds.add(failedId)
                 transientRetryJob?.cancel()
                 transientRetryJob = scope.launch {
-                    // Evict corrupt cache chunks FIRST on IO so reloadQueue never re-reads broken bytes
                     withContext(Dispatchers.IO) {
-                        StreamResolver.invalidate(failedId)
-                        evictCacheForVideoBlocking(failedId)
+                        if (isFirstExpiredLink) {
+                            val prevRendition = StreamResolver.peek(failedId)?.rendition
+                            StreamResolver.refreshSameSource(failedId)
+                            val newRendition = runCatching {
+                                StreamResolver.resolve(failedId, currentSong).rendition
+                            }.getOrNull()
+                            if (shouldEvictOnRefresh(prevRendition, newRendition)) {
+                                evictCacheForVideoBlocking(failedId)
+                            }
+                            DiagnosticsLogger.i(
+                                "SelfHealing",
+                                "First ${httpCode ?: "expired"} refresh same source for $failedId (prev=$prevRendition new=$newRendition)",
+                            )
+                        } else {
+                            // Evict corrupt cache chunks FIRST on IO so reloadQueue never re-reads broken bytes
+                            StreamResolver.invalidate(failedId)
+                            evictCacheForVideoBlocking(failedId)
+                        }
                     }
                     if (!isActive || playbackGeneration != retryGeneration || exo.currentMediaItem?.mediaId != failedId) {
                         return@launch

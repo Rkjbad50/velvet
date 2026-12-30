@@ -693,6 +693,18 @@ object StreamResolver {
     }
 
     /** Drops a stream that failed to play (both qualities) and marks its client failed for 5 min. */
+    /**
+     * Step 2: Removes cached resolved links (and JioSaavn media cache) WITHOUT marking the client
+     * as failed, so a single expired 403/410 URL refreshes cleanly on the same source first.
+     */
+    fun refreshSameSource(videoId: String) {
+        cache.remove(key(videoId, false))
+        cache.remove(key(videoId, true))
+        JioSaavnSource.invalidate(videoId)
+        prefetchStatusById.remove(videoId)
+        publishPrefetchSnapshot()
+    }
+
     fun invalidate(videoId: String) {
         val failed = listOfNotNull(cache.remove(key(videoId, false)), cache.remove(key(videoId, true)))
         JioSaavnSource.invalidate(videoId)
