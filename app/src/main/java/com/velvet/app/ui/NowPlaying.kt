@@ -1137,7 +1137,7 @@ fun NowPlayingScreen(
                                                             artSettleEpoch++
                                                             artDragAnim.animateTo(
                                                                 -stridePx,
-                                                                spring(stiffness = 420f, dampingRatio = 0.88f),
+                                                                spring(stiffness = 240f, dampingRatio = 0.66f),
                                                             )
                                                             PlayerConnection.nextFromSwipe { outcome ->
                                                                 DiagnosticsLogger.i("SWIPE", "art next outcome=$outcome current=${PlayerConnection.current?.id}")
@@ -1169,7 +1169,7 @@ fun NowPlayingScreen(
                                                             artSettleEpoch++
                                                             artDragAnim.animateTo(
                                                                 stridePx,
-                                                                spring(stiffness = 420f, dampingRatio = 0.88f),
+                                                                spring(stiffness = 240f, dampingRatio = 0.66f),
                                                             )
                                                             PlayerConnection.previousFromSwipe { outcome ->
                                                                 DiagnosticsLogger.i("SWIPE", "art prev outcome=$outcome current=${PlayerConnection.current?.id}")
@@ -1187,7 +1187,7 @@ fun NowPlayingScreen(
                                                         }
                                                     }
                                                     else -> {
-                                                        artDragAnim.animateTo(0f, VelvetPopupMotion.sliderSpring)
+                                                        artDragAnim.animateTo(0f, spring(stiffness = 380f, dampingRatio = 0.60f))
                                                     }
                                                 }
                                             }
@@ -1208,11 +1208,14 @@ fun NowPlayingScreen(
                                         isDark = isDark,
                                         artColor = artColor,
                                         modifier = Modifier.graphicsLayer {
-                                            translationX = offset - stridePx
-                                            val s = 0.88f + 0.12f * absProgress
+                                            val x = offset - stridePx
+                                            val t = (x / stridePx.coerceAtLeast(1f)).coerceIn(-1.4f, 1.4f)
+                                            translationX = x
+                                            translationY = 28f * density.density * t * t
+                                            rotationZ = 7f * t
+                                            val s = 1f - 0.06f * abs(t)
                                             scaleX = s
                                             scaleY = s
-                                            alpha = (0.45f + 0.55f * absProgress).coerceIn(0f, 1f)
                                         },
                                     )
                                 }
@@ -1227,11 +1230,13 @@ fun NowPlayingScreen(
                                     artColor = artColor,
                                     isPlaying = isPlaying,
                                     modifier = Modifier.graphicsLayer {
+                                        val t = (offset / stridePx.coerceAtLeast(1f)).coerceIn(-1.4f, 1.4f)
                                         translationX = offset
-                                        val s = artPlayScale * (1f - 0.08f * absProgress)
+                                        translationY = 28f * density.density * t * t
+                                        rotationZ = 7f * t
+                                        val s = artPlayScale * (1f - 0.06f * abs(t))
                                         scaleX = s
                                         scaleY = s
-                                        alpha = (1f - 0.25f * absProgress).coerceIn(0f, 1f)
                                     },
                                 )
                             }
@@ -1245,11 +1250,14 @@ fun NowPlayingScreen(
                                         isDark = isDark,
                                         artColor = artColor,
                                         modifier = Modifier.graphicsLayer {
-                                            translationX = offset + stridePx
-                                            val s = 0.88f + 0.12f * absProgress
+                                            val x = offset + stridePx
+                                            val t = (x / stridePx.coerceAtLeast(1f)).coerceIn(-1.4f, 1.4f)
+                                            translationX = x
+                                            translationY = 28f * density.density * t * t
+                                            rotationZ = 7f * t
+                                            val s = 1f - 0.06f * abs(t)
                                             scaleX = s
                                             scaleY = s
-                                            alpha = (0.45f + 0.55f * absProgress).coerceIn(0f, 1f)
                                         },
                                     )
                                 }

@@ -68,12 +68,13 @@ class EnginePlaybackService : MediaSessionService() {
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var queueStore: EngineQueueStore
     private lateinit var radioRefill: EngineRadioRefill
+    private lateinit var crossfader: EngineCrossfader
     private var lastShuffleOrder: List<Int>? = null
     private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
-        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 5)")
+        DiagnosticsLogger.i("EngineService", "Creating EnginePlaybackService (Phase 5 + Crossfade)")
         queueStore = EngineQueueStore(File(filesDir, "engine_queue.json"))
 
         val fallbackFactory = DefaultMediaSourceFactory(this)
@@ -108,6 +109,17 @@ class EnginePlaybackService : MediaSessionService() {
             onAppended = { persistQueueAsync() },
         )
 
+        crossfader = EngineCrossfader(
+            mainPlayer = exoPlayer,
+            mainHandler = mainHandler,
+            createSparePlayer = {
+                ExoPlayer.Builder(this)
+                    .setMediaSourceFactory(resolvingFactory)
+                    .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+                    .build()
+            },
+        )
+
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
@@ -136,17 +148,32 @@ class EnginePlaybackService : MediaSessionService() {
                     }
                 }
                 radioRefill.check()
+                crossfader.cancel()
+                crossfader.schedule()
                 persistQueueAsync()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     radioRefill.check()
+                    crossfader.schedule()
                     startPeriodicCheckpoint()
                 } else {
+                    crossfader.cancel()
                     checkpointJob?.cancel()
                     checkpointJob = null
                     persistQueueAsync()
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    crossfader.cancel()
+                    crossfader.schedule()
                 }
             }
 
@@ -463,6 +490,7 @@ class EnginePlaybackService : MediaSessionService() {
         DiagnosticsLogger.i("EngineService", "Destroying EnginePlaybackService")
         checkpointJob?.cancel()
         checkpointJob = null
+        crossfader.cancel()
         snapshotQueue()?.let { queueStore.save(it) }
         if (announcedAudioSessionId != C.AUDIO_SESSION_ID_UNSET && announcedAudioSessionId != 0) {
             sendBroadcast(
