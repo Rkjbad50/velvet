@@ -653,87 +653,90 @@ fun SongRow(
     val downloadedIds by VelvetApp.library.downloadedIds.collectAsStateWithLifecycle()
     val downloaded = song.id in downloadedIds
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .prefetchOnTouch(song.id)
-            .combinedClickable(onClick = onClick, onLongClick = { openMenu(SongMenuRequest(song, playlistId)) })
-            .padding(start = 20.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (trackNumber != null) {
-            Text(
-                trackNumber.toString(),
-                style = MaterialTheme.typography.titleSmall,
-                color = if (active) velvetColors.accentText else velvetColors.muted,
-                modifier = Modifier.widthIn(min = 30.dp),
-            )
-        }
-        if (showArt) Artwork(song.thumb, 54.dp)
-        Column(
+    SwipeableTrack(song = song) {
+        Row(
             Modifier
-                .weight(1f)
-                .padding(horizontal = 14.dp),
+                .fillMaxWidth()
+                .background(velvetColors.background)
+                .prefetchOnTouch(song.id)
+                .combinedClickable(onClick = onClick, onLongClick = { openMenu(SongMenuRequest(song, playlistId)) })
+                .padding(start = 20.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                song.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (active) velvetColors.accentText else velvetColors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (downloaded) {
-                    Icon(
-                        AppIcons.DownloadDone, "Downloaded",
-                        tint = velvetColors.accentText,
-                        modifier = Modifier
-                            .size(15.dp)
-                            .padding(end = 3.dp),
-                    )
+            if (trackNumber != null) {
+                Text(
+                    trackNumber.toString(),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (active) velvetColors.accentText else velvetColors.muted,
+                    modifier = Modifier.widthIn(min = 30.dp),
+                )
+            }
+            if (showArt) Artwork(song.thumb, 54.dp)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 14.dp),
+            ) {
+                Text(
+                    song.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (active) velvetColors.accentText else velvetColors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (downloaded) {
+                        Icon(
+                            AppIcons.DownloadDone, "Downloaded",
+                            tint = velvetColors.accentText,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .padding(end = 3.dp),
+                        )
+                    }
+                    val duration = formatDuration(song.durationSec)
+                    if (artistSubtitleClickable && song.artistCredits.any { !it.url.isNullOrBlank() }) {
+                        ArtistCreditsText(song, duration, onArtistClick = { ref -> nav.open(Route.Artist(ref)) })
+                    } else {
+                        Text(
+                            if (duration.isEmpty()) song.artist else "${song.artist} • $duration",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = velvetColors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (artistSubtitleClickable && onArtistClick != null) {
+                                Modifier.clickable(onClick = onArtistClick)
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
                 }
-                val duration = formatDuration(song.durationSec)
-                if (artistSubtitleClickable && song.artistCredits.any { !it.url.isNullOrBlank() }) {
-                    ArtistCreditsText(song, duration, onArtistClick = { ref -> nav.open(Route.Artist(ref)) })
-                } else {
-                    Text(
-                        if (duration.isEmpty()) song.artist else "${song.artist} • $duration",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = velvetColors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (artistSubtitleClickable && onArtistClick != null) {
-                            Modifier.clickable(onClick = onArtistClick)
-                        } else {
-                            Modifier
-                        },
-                    )
+                if (sourceHint != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Icon(
+                            AppIcons.QueueMusic,
+                            contentDescription = null,
+                            tint = velvetColors.accentText,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            sourceHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = velvetColors.accentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            if (sourceHint != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 2.dp),
-                ) {
-                    Icon(
-                        AppIcons.QueueMusic,
-                        contentDescription = null,
-                        tint = velvetColors.accentText,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        sourceHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = velvetColors.accentText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            IconButton(onClick = { openMenu(SongMenuRequest(song, playlistId)) }) {
+                Icon(Icons.Default.MoreVert, "More", tint = velvetColors.muted)
             }
-        }
-        IconButton(onClick = { openMenu(SongMenuRequest(song, playlistId)) }) {
-            Icon(Icons.Default.MoreVert, "More", tint = velvetColors.muted)
         }
     }
 }

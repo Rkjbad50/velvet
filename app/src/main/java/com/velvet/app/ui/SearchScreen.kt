@@ -1062,11 +1062,19 @@ private fun SearchResultsView(
                         )
                     }
                     item(key = "top_result_card") {
-                        TopResultCard(
-                            card = heroCard,
-                            onClick = { onCardClick(heroCard) },
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
+                        val heroTarget = heroCard.target
+                        val heroContent: @Composable () -> Unit = {
+                            TopResultCard(
+                                card = heroCard,
+                                onClick = { onCardClick(heroCard) },
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                            )
+                        }
+                        if (heroTarget is BrowseTarget.SongTarget) {
+                            SwipeableTrack(song = heroTarget.song, content = heroContent)
+                        } else {
+                            heroContent()
+                        }
                     }
                 }
 
@@ -1647,114 +1655,8 @@ private fun FocusedRecentsView(
                 if (song != null) {
                     val offsetX = remember(item.key) { androidx.compose.animation.core.Animatable(0f) }
                     val thresholdPx = with(LocalDensity.current) { 78.dp.toPx() }
-                    val maxSwipePx = with(LocalDensity.current) { 108.dp.toPx() }
-                    var triggered by remember(item.key) { mutableStateOf(false) }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .pointerInput(item.key) {
-                                var dragPx = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        triggered = false
-                                        dragPx = offsetX.value
-                                        scope.launch { offsetX.stop() }
-                                    },
-                                    onDragEnd = {
-                                        val cur = dragPx
-                                        if (cur >= thresholdPx && !triggered) {
-                                            triggered = true
-                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                            onAddToQueue(song)
-                                        } else if (cur <= -thresholdPx && !triggered) {
-                                            triggered = true
-                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                            onAddToPlaylist(song)
-                                        }
-                                        dragPx = 0f
-                                        scope.launch {
-                                            offsetX.animateTo(
-                                                0f,
-                                                animationSpec = androidx.compose.animation.core.spring(
-                                                    dampingRatio = 0.78f,
-                                                    stiffness = 460f,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        dragPx = 0f
-                                        scope.launch {
-                                            offsetX.animateTo(0f)
-                                        }
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val prev = dragPx
-                                        dragPx = (dragPx + dragAmount).coerceIn(-maxSwipePx, maxSwipePx)
-                                        if (!triggered && kotlin.math.abs(dragPx) >= thresholdPx && kotlin.math.abs(prev) < thresholdPx) {
-                                            runCatching { haptic.tapFeedback() }
-                                        }
-                                        val target = dragPx
-                                        scope.launch { offsetX.snapTo(target) }
-                                    },
-                                )
-                            },
-                    ) {
-                        val dx = offsetX.value
-                        if (dx != 0f) {
-                            val isRight = dx > 0f
-                            val reached = kotlin.math.abs(dx) >= thresholdPx
-                            val bgColor = if (isRight) {
-                                velvetColors.accent.copy(alpha = if (reached) 0.30f else 0.16f)
-                            } else {
-                                velvetColors.surface
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(bgColor)
-                                    .padding(horizontal = 20.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = if (isRight) Arrangement.Start else Arrangement.End,
-                            ) {
-                                if (isRight) {
-                                    Icon(
-                                        AppIcons.QueueMusic,
-                                        contentDescription = "Add to queue",
-                                        tint = velvetColors.accentText,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "Queue",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = velvetColors.accentText,
-                                    )
-                                } else {
-                                    Text(
-                                        "Playlist",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = velvetColors.accentText,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Icon(
-                                        AppIcons.PlaylistAdd,
-                                        contentDescription = "Add to playlist",
-                                        tint = velvetColors.accentText,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .offset { androidx.compose.ui.unit.IntOffset(dx.toInt(), 0) },
-                        ) {
+                    SwipeableTrack(song = song) {
+                        Box(Modifier.fillMaxWidth().background(velvetColors.background)) {
                             rowContent()
                         }
                     }

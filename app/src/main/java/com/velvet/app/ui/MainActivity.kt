@@ -214,6 +214,7 @@ private fun AppRoot() {
     val homeVm: HomeViewModel = viewModel(key = "home")
     val searchVm: SearchViewModel = viewModel(key = "search")
     val entryStores: EntryStores = viewModel(key = "entry-stores")
+    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     val context = LocalContext.current
 
     // Keep Search tab fresh after leaving it when no search detail page is open (history is preserved).
@@ -265,6 +266,7 @@ private fun AppRoot() {
         LocalNav provides nav,
         LocalOriginRegistry provides originRegistry,
         LocalSongMenu provides { menu = it },
+        LocalSwipeSnackbar provides snackbarHostState,
         LocalContentColor provides velvetColors.text,
     ) {
         val initialOnboardingVisible = remember { !VelvetApp.library.data.value.onboardingCompleted }
@@ -413,6 +415,12 @@ private fun AppRoot() {
                         entryStores = entryStores,
                         isPlayerOpen = isPlayerOpen,
                         onboardingVisible = onboardingVisible,
+                    )
+                    androidx.compose.material3.SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
