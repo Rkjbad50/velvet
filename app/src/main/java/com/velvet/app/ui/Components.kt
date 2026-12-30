@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -752,7 +753,9 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
     val progress by downloads.progress.collectAsStateWithLifecycle()
     val nav = LocalNav.current
     val context = LocalContext.current
+    val sheetScope = rememberCoroutineScope()
     var pickingPlaylist by remember(request) { mutableStateOf(request.startAtPlaylistPicker) }
+    var showingInfo by remember(request) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<ConfirmRequest?>(null) }
     ConfirmDialog(confirm) { confirm = null }
 
@@ -776,7 +779,11 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = velvetColors.rule)
 
         AnimatedContent(
-            targetState = pickingPlaylist,
+            targetState = when {
+                pickingPlaylist -> 1
+                showingInfo -> 2
+                else -> 0
+            },
             transitionSpec = {
                 (slideInVertically(initialOffsetY = { it / 10 }, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
                     fadeIn(tween(200, easing = FastOutSlowInEasing)))
@@ -786,11 +793,12 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                     )
             },
             label = "songSheetContent",
-        ) { isPicking ->
+        ) { mode ->
             Column(Modifier.fillMaxWidth()) {
-                if (isPicking) {
-                    PlaylistPicker(song, onDone = { sheet.dismiss() })
-                } else {
+                when (mode) {
+                    1 -> PlaylistPicker(song, onDone = { sheet.dismiss() })
+                    2 -> TrackInfoPanel(song, onBack = { showingInfo = false })
+                    else -> {
                     SheetAction(
                         if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
@@ -811,15 +819,48 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                         downloading -> SheetAction(AppIcons.Download, "Downloading…", enabled = false) {}
                         else -> SheetAction(AppIcons.Download, "Download") { sheet.dismissThen { downloads.download(song) } }
                     }
+                    val originRegistry = LocalOriginRegistry.current
                     if (song.artistUrl != null) {
-                        val originRegistry = LocalOriginRegistry.current
                         SheetAction(Icons.Default.Person, "Go to artist") {
                             val artistOrigin = originRegistry?.peekBestOrigin()
                             sheet.dismissThen {
                                 nav.open(Route.Artist(ArtistRef(song.artistUrl, song.artist)), origin = artistOrigin)
                             }
                         }
+                    } else if (song.artist.isNotBlank()) {
+                        SheetAction(Icons.Default.Person, "Go to artist") {
+                            val artistOrigin = originRegistry?.peekBestOrigin()
+                            sheet.dismissThen {
+                                sheetScope.launch {
+                                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching {
+                                            matchArtistFromCards(song, com.velvet.app.search.VelvetSearch.searchAll(song.artist).artists)
+                                        }.getOrNull()
+                                    }
+                                    if (found != null) nav.open(Route.Artist(found), origin = artistOrigin)
+                                    else android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
+                    if (!song.album.isNullOrBlank()) {
+                        SheetAction(AppIcons.Album, "Go to album") {
+                            val albumOrigin = originRegistry?.peekBestOrigin()
+                            sheet.dismissThen {
+                                sheetScope.launch {
+                                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching {
+                                            val q = "${song.album} ${song.artist}".trim()
+                                            matchAlbumFromCards(song, com.velvet.app.search.VelvetSearch.searchAll(q).albums)
+                                        }.getOrNull()
+                                    }
+                                    if (found != null) nav.open(Route.Album(found), origin = albumOrigin)
+                                    else android.widget.Toast.makeText(context, "Album not found", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                    SheetAction(Icons.Default.Info, "Track info") { showingInfo = true }
                     SheetAction(Icons.Default.Share, "Share") { sheet.dismissThen { shareSong(context, song) } }
                     if (request.onMoveUp != null) {
                         SheetAction(Icons.Default.KeyboardArrowUp, "Move up") {
@@ -843,6 +884,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(24.dp))
+                    }
                 }
             }
         }
@@ -889,7 +931,7 @@ private fun ColumnScope.PlaylistPicker(song: Song, onDone: () -> Unit) {
 }
 
 @Composable
-private fun SheetAction(
+internal fun SheetAction(
     icon: ImageVector,
     label: String,
     tint: Color? = null,
