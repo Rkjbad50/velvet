@@ -476,8 +476,8 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
         .components {
             add(OkHttpNetworkFetcherFactory(callFactory = { httpImages }))
         }
-        .crossfade(150)
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+        .crossfade(120)
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.20).build() }
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(200L * 1024 * 1024).build() }
         .build()
 

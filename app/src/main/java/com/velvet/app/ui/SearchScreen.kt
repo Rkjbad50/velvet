@@ -1779,9 +1779,17 @@ private fun SpotifyGenreTile(
     val primaryColor = Color(spec.primaryColorArgb)
     val secondaryColor = Color(spec.secondaryColorArgb)
     val context = LocalContext.current
-    val artRequest = remember(context, artworkUrl) {
+    val tilePx = with(LocalDensity.current) { 108.dp.roundToPx() }
+    val decodePx = (tilePx / 2).coerceAtLeast(60)
+    val artRequest = remember(context, artworkUrl, tilePx, decodePx) {
         artworkUrl?.let { url ->
-            ImageRequest.Builder(context).data(url).crossfade(VelvetMotion.Duration.ArtworkCrossfade).build()
+            val sized = com.velvet.app.data.thumbSized(url, tilePx) ?: url
+            ImageRequest.Builder(context)
+                .data(sized)
+                .size(decodePx, decodePx)
+                .precision(coil3.size.Precision.INEXACT)
+                .crossfade(VelvetMotion.Duration.ArtworkCrossfade)
+                .build()
         }
     }
 

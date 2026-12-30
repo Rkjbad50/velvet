@@ -217,7 +217,7 @@ private fun String.normalizeSong(): String = this.cleanSongTitle()
  */
 fun thumbSized(url: String?, px: Int): String? {
     if (url == null) return null
-    val size = px.coerceIn(60, 544)
+    val size = (px / 2).coerceIn(60, 272)
     return when {
         Regex("""=w\d+-h\d+[^/]*$""").containsMatchIn(url) ->
             url.replace(Regex("""=w\d+-h\d+[^/]*$"""), "=w$size-h$size-l90-rj")

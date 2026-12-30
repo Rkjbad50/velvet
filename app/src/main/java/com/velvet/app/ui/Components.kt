@@ -168,11 +168,14 @@ fun Artwork(
 ) {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
+    val decodePx = (px / 2).coerceAtLeast(60)
     val sizedUrl = remember(url, px) { url?.let { thumbSized(it, px) } }
-    val request = remember(context, sizedUrl, crossfade, memoryCacheKey) {
+    val request = remember(context, sizedUrl, decodePx, crossfade, memoryCacheKey) {
         sizedUrl?.let { target ->
             ImageRequest.Builder(context)
                 .data(target)
+                .size(decodePx, decodePx)
+                .precision(coil3.size.Precision.INEXACT)
                 .apply {
                     if (crossfade) crossfade(VelvetMotion.Duration.ArtworkCrossfade) else crossfade(false)
                     if (memoryCacheKey != null) {
@@ -426,8 +429,16 @@ fun PlaylistCover(
             if (!coverRef.isNullOrBlank()) {
                 val file = File(File(context.filesDir, "covers"), coverRef)
                 if (file.exists() && file.length() > 0) {
+                    val coverDecodePx = (with(LocalDensity.current) { size.roundToPx() } / 2).coerceAtLeast(60)
+                    val coverReq = remember(context, file, coverDecodePx) {
+                        ImageRequest.Builder(context)
+                            .data(file)
+                            .size(coverDecodePx, coverDecodePx)
+                            .precision(coil3.size.Precision.INEXACT)
+                            .build()
+                    }
                     AsyncImage(
-                        model = file,
+                        model = coverReq,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -458,8 +469,16 @@ fun PlaylistCover(
             return
         } else if (customCover.startsWith("file://") || customCover.startsWith("/")) {
             val model = if (customCover.startsWith("file://")) customCover else "file://$customCover"
+            val coverDecodePx = (with(LocalDensity.current) { size.roundToPx() } / 2).coerceAtLeast(60)
+            val coverReq = remember(context, model, coverDecodePx) {
+                ImageRequest.Builder(context)
+                    .data(model)
+                    .size(coverDecodePx, coverDecodePx)
+                    .precision(coil3.size.Precision.INEXACT)
+                    .build()
+            }
             AsyncImage(
-                model = model,
+                model = coverReq,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
