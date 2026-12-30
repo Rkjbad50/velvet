@@ -95,6 +95,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var crossfadeHandingOff: Boolean = false
 
     private var failuresInARow = 0
+    @Volatile private var pendingNetworkWaitMediaId: String? = null
+    @Volatile private var pendingNetworkWaitPositionMs: Long = 0L
+    private var networkWaitCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var announcedSessionId = C.AUDIO_SESSION_ID_UNSET
     private val healingLadder = PlaybackHealingLadder()
     private var uhqUpscaler = UhqUpscalerProcessor()
@@ -301,6 +304,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        cancelNetworkWait()
         serviceCheckpointScheduler.stop()
         persistCurrentState()
         transientRetryJob?.cancel()
@@ -615,6 +619,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             mediaItem ?: return
+            cancelNetworkWait()
             // Unconditionally reset armed crossfade id on every track transition (repeat / duplicate / scrub-back safe)
             crossfadeArmedForMediaId = null
             playbackGeneration++
@@ -749,6 +754,9 @@ class PlaybackService : MediaSessionService() {
                 DiagnosticsLogger.i("PauseReason", "playWhenReady=false reason=$reason id=${exo.currentMediaItem?.mediaId}")
                 transientRetryJob?.cancel()
                 transientRetryJob = null
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    cancelNetworkWait()
+                }
                 if (crossfadeActive && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     cancelCrossfade(restoreVolume = true, reason = "playWhenReady=false($reason)")
                 }
@@ -764,6 +772,15 @@ class PlaybackService : MediaSessionService() {
             cancelCrossfade(restoreVolume = true, reason = "playerError")
         }
         val id = exo.currentMediaItem?.mediaId ?: return
+
+        // Step 1: Never blame, invalidate, evict, or skip the source when the user's network is down.
+        if (NetworkLossDetector.isNetworkLoss(hasValidatedNetwork(), error)) {
+            DiagnosticsLogger.i("NetworkLoss", "Pausing retries until network returns: videoId=$id posMs=${exo.currentPosition}")
+            toast("No connection — will resume when online")
+            awaitNetworkAndResume(id, exo.currentPosition.coerceAtLeast(0L))
+            return
+        }
+
         VelvetApp.eventRecorderOrNull()?.onTrackPlaybackError(id)
         healingLadder.selfHealingEnabled = VelvetApp.library.data.value.selfHealingEnabled
         failuresInARow++
@@ -917,6 +934,69 @@ class PlaybackService : MediaSessionService() {
                     PlayerConnection.showStreamingBrokenBanner(decision.bannerMessage)
                 }
             }
+        }
+    }
+
+    private fun hasValidatedNetwork(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun cancelNetworkWait() {
+        pendingNetworkWaitMediaId = null
+        pendingNetworkWaitPositionMs = 0L
+        val cb = networkWaitCallback ?: return
+        networkWaitCallback = null
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        runCatching { cm?.unregisterNetworkCallback(cb) }
+    }
+
+    private fun awaitNetworkAndResume(mediaId: String, positionMs: Long) {
+        pendingNetworkWaitMediaId = mediaId
+        pendingNetworkWaitPositionMs = positionMs
+        if (networkWaitCallback != null) return
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                tryResumeAfterNetworkReturn()
+            }
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                networkCapabilities: android.net.NetworkCapabilities,
+            ) {
+                if (networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    tryResumeAfterNetworkReturn()
+                }
+            }
+        }
+        networkWaitCallback = cb
+        val req = android.net.NetworkRequest.Builder()
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(req, cb) }
+    }
+
+    private fun tryResumeAfterNetworkReturn() {
+        if (!hasValidatedNetwork()) return
+        val targetId = pendingNetworkWaitMediaId ?: return
+        val targetPos = pendingNetworkWaitPositionMs
+        scope.launch(Dispatchers.Main) {
+            if (pendingNetworkWaitMediaId != targetId) return@launch
+            if (!::exo.isInitialized) return@launch
+            if (exo.currentMediaItem?.mediaId != targetId || !exo.playWhenReady) {
+                cancelNetworkWait()
+                return@launch
+            }
+            DiagnosticsLogger.i("NetworkLoss", "Network restored; resuming videoId=$targetId at posMs=$targetPos")
+            cancelNetworkWait()
+            if (targetPos > 0L && kotlin.math.abs(exo.currentPosition - targetPos) > 1_000L) {
+                exo.seekTo(targetPos)
+            }
+            exo.prepare()
+            exo.play()
         }
     }
 
