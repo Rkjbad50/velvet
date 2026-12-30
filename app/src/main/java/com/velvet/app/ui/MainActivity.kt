@@ -226,6 +226,13 @@ private fun AppRoot() {
         lastTab = nav.tab
     }
     val hasPlayer = PlayerConnection.current != null
+    val activeSongForLyrics = PlayerConnection.current
+    val autoLyricsEnabled = remember(activeSongForLyrics?.id) { VelvetApp.library.data.value.autoLyrics }
+    LaunchedEffect(activeSongForLyrics?.id, autoLyricsEnabled) {
+        if (activeSongForLyrics != null) {
+            com.velvet.app.data.LyricsController.ensureLoaded(activeSongForLyrics, autoLyricsEnabled)
+        }
+    }
     // Apply dock/IME bottom room purely during the layout pass so IME animations never recompose AppRoot.
     var dockHeightPx by remember { mutableIntStateOf(0) }
     val imeInsets = WindowInsets.ime

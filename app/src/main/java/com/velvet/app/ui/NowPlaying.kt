@@ -168,6 +168,10 @@ import androidx.media3.common.Player
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.ArtistRef
 import com.velvet.app.data.Lyrics
+import com.velvet.app.data.LyricsController
+import com.velvet.app.data.LyricsTiming
+import com.velvet.app.data.LyricsUiState
+import com.velvet.app.data.SteadyPlace
 import com.velvet.app.data.Song
 import com.velvet.app.data.StreamResolver
 import com.velvet.app.data.formatDuration
@@ -687,49 +691,8 @@ private fun PlayPauseButton(size: Int) {
 
 // ------------------------------------------------------------------ now playing
 
-private sealed interface LyricsState {
-    /** Automatic lookup is off in Settings; nothing is sent until the user taps. */
-    data object NotRequested : LyricsState
-    data object Loading : LyricsState
-    data object Missing : LyricsState
-    /** LRCLIB couldn't be reached; tapping retries. */
-    data object Failed : LyricsState
-    class Found(val result: Lyrics.Result) : LyricsState
-}
-
-// Compose lint misses the producer's value assignments with this Kotlin toolchain.
-@SuppressLint("ProduceStateDoesNotAssignValue")
-@Composable
-private fun rememberLyrics(song: Song, automatic: Boolean, attempt: Int): LyricsState {
-    val cached = remember(song.id) { Lyrics.peek(song.id) }
-    val initial: LyricsState = cached?.let { LyricsState.Found(it) } ?: LyricsState.Loading
-    return produceState<LyricsState>(initial, song.id, automatic, attempt) {
-        if (cached != null) {
-            value = LyricsState.Found(cached)
-            return@produceState
-        }
-        if (!automatic && attempt == 0) {
-            value = LyricsState.NotRequested
-            return@produceState
-        }
-        value = LyricsState.Loading
-        value = withContext(Dispatchers.IO) {
-            var lastError: Exception? = null
-            for (tryIdx in 0..1) {
-                try {
-                    return@withContext Lyrics.find(VelvetApp.http, song)?.let { LyricsState.Found(it) }
-                        ?: LyricsState.Missing
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastError = e
-                    if (tryIdx == 0) delay(600L)
-                }
-            }
-            LyricsState.Failed
-        }
-    }.value
-}
+// Lyrics state & background preloading are owned by [LyricsController] (derived from Aeri Mobile).
+private val sharedSteadyPlace = SteadyPlace()
 
 /** "OPUS 160K", "OPUS 50K", or "OFFLINE" for downloads; fast-updating stream quality tracker. */
 @SuppressLint("ProduceStateDoesNotAssignValue")
@@ -778,9 +741,11 @@ fun NowPlayingScreen(
         .takeIf { it != com.velvet.app.playback.UhqUpscalerProcessor.Mode.OFF }
         ?: com.velvet.app.playback.UhqUpscalerProcessor.Mode.BIT_AIR
     val quality = rememberQuality(song, hiRes)
-    var lyricsAttempt by remember(song.id) { mutableIntStateOf(0) }
-    val lyrics = key(song.id) { rememberLyrics(song, settings.autoLyrics, lyricsAttempt) }
-    val requestLyrics: () -> Unit = { lyricsAttempt++ }
+    LaunchedEffect(song.id, settings.autoLyrics) {
+        LyricsController.ensureLoaded(song, settings.autoLyrics)
+    }
+    val lyrics by LyricsController.state.collectAsStateWithLifecycle()
+    val requestLyrics: () -> Unit = { LyricsController.refresh(song) }
 
     var showQueue by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
@@ -1003,7 +968,7 @@ fun NowPlayingScreen(
                                 .border(0.75.dp, if (showLyrics) accent.copy(alpha = 0.50f) else npChipBorder, CircleShape)
                                 .clickable {
                                     showLyrics = true
-                                    if (lyrics == LyricsState.NotRequested || lyrics == LyricsState.Failed) requestLyrics()
+                                    if (lyrics == LyricsUiState.NotRequested || lyrics == LyricsUiState.Failed) requestLyrics()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1524,21 +1489,21 @@ private fun SeekbarTimelineSection(
 
 @Composable
 private fun SyncedLyricsOverlay(
-    lyrics: LyricsState,
+    lyrics: LyricsUiState,
     onRequest: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val position = rememberPosition(160)
+    val position = rememberPosition(120)
     FullLyrics(lyrics, position, onRequest = onRequest, onClose = onClose)
 }
 
 @Composable
 private fun LiveSyncedLyricLine(
-    lyrics: LyricsState,
+    lyrics: LyricsUiState,
     textColor: Color,
     slotHeight: androidx.compose.ui.unit.Dp,
 ) {
-    val result = (lyrics as? LyricsState.Found)?.result
+    val result = (lyrics as? LyricsUiState.Found)?.result
     // Always reserve exact dynamic slot height so cover art NEVER resizes or jumps.
     Box(
         modifier = Modifier
@@ -1580,7 +1545,7 @@ private fun SyncedLyricLineBody(
     textColor: Color,
 ) {
     val position = rememberPosition(120)
-    val lineWindow = remember(result, (position + 300L) / 120L) {
+    val lineWindow = remember(result, position / 120L) {
         val lines = result.lines
         val idx = currentLine(lines, position)
         if (idx < 0) return@remember Triple("", 0f, -1)
@@ -2180,12 +2145,14 @@ private fun sleepLabel(state: SleepTimer.State): String = when (state) {
 
 // ------------------------------------------------------------------ lyrics
 
-private fun currentLine(lines: List<Lyrics.Line>, positionMs: Long): Int =
-    lines.indexOfLast { it.timeMs <= positionMs + 300 }
+private fun currentLine(lines: List<Lyrics.Line>, positionMs: Long): Int {
+    val stablePos = sharedSteadyPlace.at(positionMs, PlayerConnection.current?.id)
+    return LyricsTiming.lineAt(lines, stablePos)
+}
 
 @Composable
 private fun FullLyrics(
-    state: LyricsState,
+    state: LyricsUiState,
     position: Long,
     onRequest: () -> Unit,
     onClose: () -> Unit,
@@ -2199,7 +2166,7 @@ private fun FullLyrics(
     var translateFailed by remember(songId) { mutableStateOf(false) }
 
     LaunchedEffect(translateEnabled, state, songId, targetLang) {
-        if (!translateEnabled || state !is LyricsState.Found || translatedLines != null) return@LaunchedEffect
+        if (!translateEnabled || state !is LyricsUiState.Found || translatedLines != null) return@LaunchedEffect
         val sourceLines = if (state.result.synced) {
             state.result.lines.map { it.text }
         } else {
@@ -2249,7 +2216,7 @@ private fun FullLyrics(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (state is LyricsState.Found) {
+                if (state is LyricsUiState.Found) {
                     val pillBg = if (translateEnabled) velvetColors.accent.copy(alpha = 0.2f) else velvetColors.raised
                     val pillText = if (translateEnabled) velvetColors.accentText else velvetColors.text
                     Box(
@@ -2283,16 +2250,16 @@ private fun FullLyrics(
             }
 
             when (state) {
-                LyricsState.Loading -> LoadingBox(Modifier.fillMaxSize())
-                LyricsState.Missing -> EmptyHint("No lyrics found for this song.")
-                LyricsState.Failed -> ErrorBox("Couldn't reach the lyrics service.", onRetry = onRequest)
-                LyricsState.NotRequested -> TextButton(
+                LyricsUiState.Loading -> LoadingBox(Modifier.fillMaxSize())
+                LyricsUiState.Missing -> EmptyHint("No lyrics found for this song.")
+                LyricsUiState.Failed -> ErrorBox("Couldn't reach the lyrics service.", onRetry = onRequest)
+                LyricsUiState.NotRequested -> TextButton(
                     onClick = onRequest,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 ) {
                     Text("Look up lyrics")
                 }
-                is LyricsState.Found -> LyricsText(
+                is LyricsUiState.Found -> LyricsText(
                     result = state.result,
                     position = position,
                     translations = if (translateEnabled) translatedLines else null,
