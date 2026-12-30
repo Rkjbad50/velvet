@@ -1078,7 +1078,8 @@ fun HomeScreen(vm: HomeViewModel) {
         }
     }
     var showNewReleasesGrid by remember { mutableStateOf(false) }
-    var trendingTop20Songs by remember { mutableStateOf<List<Song>?>(null) }
+    var showTrendingTop20 by remember { mutableStateOf(false) }
+    var trendingTop20Songs by remember { mutableStateOf<List<Song>>(emptyList()) }
 
     // Top 4 shortcut playlist tiles allocated strictly ranking-wise by recency of play:
     // 1st tile (top-left) = Very newest recently played playlist
@@ -1364,7 +1365,10 @@ fun HomeScreen(vm: HomeViewModel) {
                 preferredLanguageIds = languages.mapTo(mutableSetOf()) { it.trim().lowercase() },
                 fallbackTrending = trending,
                 homeVisitRequestId = homeVisitRequestId,
-                onOpenTop20 = { list -> trendingTop20Songs = list },
+                onOpenTop20 = { list ->
+                    trendingTop20Songs = list
+                    showTrendingTop20 = true
+                },
                 onRetry = { vm.loadChart(chartCountry) },
             )
         }
@@ -1680,7 +1684,20 @@ fun HomeScreen(vm: HomeViewModel) {
         color = velvetColors.accent,
         containerColor = velvetColors.raised,
     )
-    if (showNewReleasesGrid) {
+    val reduceAnim = LocalReduceAnimations.current
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showNewReleasesGrid,
+        enter = if (reduceAnim) androidx.compose.animation.EnterTransition.None else (
+            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 14 } +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.96f)
+            ),
+        exit = if (reduceAnim) androidx.compose.animation.ExitTransition.None else (
+            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 16 } +
+                androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing), targetScale = 0.97f)
+            ),
+    ) {
         NewReleasesFullGridOverlay(
             cards = newReleasesCards,
             onBack = { showNewReleasesGrid = false },
@@ -1690,14 +1707,26 @@ fun HomeScreen(vm: HomeViewModel) {
             },
         )
     }
-    trendingTop20Songs?.let { topSongs ->
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showTrendingTop20,
+        enter = if (reduceAnim) androidx.compose.animation.EnterTransition.None else (
+            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 14 } +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.96f)
+            ),
+        exit = if (reduceAnim) androidx.compose.animation.ExitTransition.None else (
+            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 16 } +
+                androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing), targetScale = 0.97f)
+            ),
+    ) {
         TrendingTop20Overlay(
-            songs = topSongs,
+            songs = trendingTop20Songs,
             country = chartCountry,
-            onBack = { trendingTop20Songs = null },
+            onBack = { showTrendingTop20 = false },
             onPlay = { index ->
                 PlayerConnection.play(
-                    songs = topSongs.take(TRENDING_TOP_LIMIT),
+                    songs = trendingTop20Songs.take(TRENDING_TOP_LIMIT),
                     startIndex = index,
                     attribution = PlaybackAttribution(
                         surface = RecommendationSurface.HOME_SONG_RAIL,
