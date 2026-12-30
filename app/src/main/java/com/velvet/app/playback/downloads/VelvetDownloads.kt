@@ -93,9 +93,22 @@ class VelvetDownloads(
     }
 
     fun enqueue(song: Song, listId: String? = null) {
+        if (song.id.isBlank() || isDownloaded(song.id)) return
         indexStore.put(DownloadEntry(song = song, addedAt = System.currentTimeMillis(), listId = listId))
         val request = DownloadRequest.Builder(song.id, Uri.parse("velvet://track/${song.id}")).build()
         DownloadService.sendAddDownload(context, VelvetDownloadService::class.java, request, false)
+    }
+
+    /** Queues an album or playlist batch; skips already-downloaded tracks without stopping on failures. */
+    fun enqueueAll(songs: List<Song>, listId: String? = null): Int {
+        var added = 0
+        for (song in songs.distinctBy { it.id }) {
+            if (song.id.isNotBlank() && !isDownloaded(song.id)) {
+                enqueue(song, listId = listId)
+                added++
+            }
+        }
+        return added
     }
 
     fun remove(songId: String) {

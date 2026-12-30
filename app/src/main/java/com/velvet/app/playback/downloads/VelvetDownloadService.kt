@@ -1,6 +1,8 @@
 package com.velvet.app.playback.downloads
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,6 +18,22 @@ import com.velvet.app.VelvetApp
 import kotlin.math.roundToInt
 
 /**
+ * Pure batch progress helper: combines already-finished songs in the batch plus fractional
+ * progress of currently downloading songs. Returns `-1` when indeterminate.
+ */
+internal fun computeBatchProgressPercent(
+    batchSize: Int,
+    activeCount: Int,
+    inFlightFractions: List<Float>,
+): Int {
+    if (batchSize <= 0) return -1
+    val finished = (batchSize - activeCount).coerceAtLeast(0)
+    if (finished == 0 && inFlightFractions.isEmpty()) return -1
+    val inFlightSum = inFlightFractions.sumOf { it.coerceIn(0f, 1f).toDouble() }
+    return (((finished + inFlightSum) * 100.0) / batchSize).roundToInt().coerceIn(0, 100)
+}
+
+/**
  * Foreground `dataSync` service powering VELVET's Media3 offline downloads with
  * aggregate batch progress and a Cancel action.
  */
@@ -27,6 +45,16 @@ class VelvetDownloadService : DownloadService(
     com.velvet.app.R.string.app_name,
     0,
 ) {
+    private val batchIds = LinkedHashSet<String>()
+
+    override fun onCreate() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW),
+        )
+        super.onCreate()
+    }
+
     override fun getDownloadManager(): DownloadManager =
         VelvetDownloads.get(this, VelvetApp.http).manager
 
@@ -39,9 +67,16 @@ class VelvetDownloadService : DownloadService(
                 it.state == Download.STATE_RESTARTING
         }
         val running = active.filter { it.state == Download.STATE_DOWNLOADING }
-        val avgPct = if (running.isNotEmpty()) {
-            running.map { it.percentDownloaded.coerceIn(0f, 100f) }.average().roundToInt()
-        } else -1
+        if (active.isEmpty()) {
+            batchIds.clear()
+        } else {
+            batchIds += active.map { it.request.id }
+        }
+        val pct = computeBatchProgressPercent(
+            batchSize = batchIds.size,
+            activeCount = active.size,
+            inFlightFractions = running.map { it.percentDownloaded / 100f },
+        )
 
         val title = when {
             notMetRequirements != 0 && running.isEmpty() -> "Waiting for network (${active.size})"
@@ -65,7 +100,7 @@ class VelvetDownloadService : DownloadService(
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(100, avgPct.coerceAtLeast(0), avgPct < 0)
+            .setProgress(100, pct.coerceAtLeast(0), pct < 0)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
             .build()
     }
