@@ -353,7 +353,9 @@ class VelvetApp : Application(), SingletonImageLoader.Factory {
         com.velvet.app.diagnostics.CrashHandler.install(java.io.File(filesDir, "crash"))
         com.velvet.app.playback.CoverArtCache.attachDirectory(filesDir)
         com.velvet.app.data.Lyrics.attachCacheDir(cacheDir)
-        com.velvet.app.playback.PlaybackService.warmUpCacheAsync(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            com.velvet.app.engine.EngineSongCache.deleteLegacyMedia2Once(this@VelvetApp)
+        }
 
         val sharedPool = okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES)
         http = OkHttpClient.Builder()

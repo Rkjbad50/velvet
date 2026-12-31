@@ -80,11 +80,14 @@ import java.util.Locale
 
 @Composable
 private fun DevAppHealthCard() {
+    val context = LocalContext.current
     val runtime = remember { Runtime.getRuntime() }
     val usedMb = remember { ((runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)).coerceAtLeast(1L) }
     val maxMb = remember { (runtime.maxMemory() / (1024L * 1024L)).coerceAtLeast(1L) }
-    val cacheMb = remember {
-        runCatching { PlaybackService.cacheBytes() / (1024L * 1024L) }.getOrDefault(0L)
+    val cacheMb by androidx.compose.runtime.produceState(0L) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.velvet.app.engine.EngineSongCache.cacheBytes(context) / (1024L * 1024L) }.getOrDefault(0L)
+        }
     }
     val lib = remember { VelvetApp.library.data.value }
     val searchCode = YouTubeMusicInnertube.lastSearchHttpCode
@@ -536,8 +539,12 @@ fun DeveloperScreen(onBack: () -> Unit) {
                 title = "Clear Stream Cache",
                 subtitle = "Clears cached audio links and temporary media cache",
                 onClick = {
-                    PlaybackService.clearStreamCache()
-                    Toast.makeText(context, "Stream cache cleared", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.velvet.app.engine.EngineSongCache.clear(context)
+                        }
+                        Toast.makeText(context, "Stream cache cleared", Toast.LENGTH_SHORT).show()
+                    }
                 },
             )
 

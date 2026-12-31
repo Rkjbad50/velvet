@@ -223,9 +223,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var cacheRefreshTick by remember { mutableIntStateOf(0) }
     val streamCacheMb by produceState(0L, cacheRefreshTick) {
         value = withContext(Dispatchers.IO) {
-            val dir = java.io.File(context.cacheDir, "media2")
-            if (!dir.exists()) 0L
-            else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / (1024 * 1024)
+            com.velvet.app.engine.EngineSongCache.cacheBytes(context) / (1024L * 1024L)
         }
     }
     val version = remember {
@@ -581,9 +579,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                     "Cached audio files ($streamCacheMb MB) will be removed and re-streamed when played.",
                     "Clear cache",
                 ) {
-                    com.velvet.app.playback.PlaybackService.clearStreamCache()
-                    cacheRefreshTick++
-                    Toast.makeText(context, "Streaming cache cleared", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            com.velvet.app.engine.EngineSongCache.clear(context)
+                        }
+                        cacheRefreshTick++
+                        Toast.makeText(context, "Streaming cache cleared", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             val recentCount = data.contextRecents.size.takeIf { it > 0 } ?: data.recent.size
