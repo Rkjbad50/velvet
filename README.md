@@ -1,6 +1,6 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v2.0.5-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.6-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -8,7 +8,19 @@ An ad-free Android music streaming and offline playback app built with Kotlin, J
 
 ---
 
-## Current Release — v2.0.5 (Build 405)
+## Current Release — v2.0.6 (Build 409)
+
+VELVET v2.0.6 rebuilds Smart Shuffle from the ground up with dithered artist spacing, strict 3:1 weaving, JioSaavn seed resolution, a Settings toggle, and a Spotify-style Queue UI with a clear `✦ Smart` pill badge and one-tap `+` save-to-playlist button.
+
+### What's New in v2.0.6
+
+- **Rebuilt Smart Shuffle Engine** — Dedicated `SmartShuffleEngine` with `EngineOrigin.Smart` tracking, rotated fresh seeds, cooldown/dedupe filtering, Martin Fiedler dithered artist spacing, and strict 3:1 recommendation weaving.
+- **Clear `✦ Smart` Pill Badge & Highlight** — Smart addon tracks in the queue now stand out immediately with an accent-tinted pill badge and subtle row tint.
+- **One-Tap `+` Save to Active Playlist** — Tap **`+`** on any Smart addon track in the queue to save it directly to the active user playlist; the icon smoothly flips to **`✓`** with haptic feedback and toast confirmation.
+- **JioSaavn Seed Resolution** — Automatically resolves `js_*` JioSaavn track IDs to YouTube videoIds before fetching recommendations so Smart Shuffle works smoothly on mixed playlists.
+- **Include Smart Shuffle Toggle** — Added a Playback Settings switch to enable or disable Smart Shuffle recommendations anytime.
+
+### Previously in v2.0.5 (Build 405)
 
 VELVET v2.0.5 upgrades JioSaavn resolution with automatic 3-way endpoint switching (`search.getResults` → `song.getDetails` → `content.getAlbumDetails`) to keep real `AAC 320K` streaming reliable even when one endpoint returns empty, plus updated AndroidX dependencies.
 

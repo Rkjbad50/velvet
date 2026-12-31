@@ -4,6 +4,19 @@ All notable changes to **VELVET** are documented in this file.
 
 ---
 
+## [v2.0.6] - 2027-01-01
+
+### Added
+- **Rebuilt Smart Shuffle Engine**: Replaced legacy smart shuffle with a dedicated `SmartShuffleEngine` featuring `EngineOrigin.Smart` tracking, rotated fresh seeds, cooldown/dedupe filtering, Martin Fiedler dithered artist spacing, and strict 3:1 weaving.
+- **Settings Toggle**: Added **Include Smart Shuffle** switch under Playback settings (default ON) to opt in or out of Smart Shuffle recommendations.
+- **Spotify-Style Queue Badge & Direct Save Button**: Upgraded Smart Shuffle addon tracks in the queue with a clear `✦ Smart` accent-tinted pill badge, subtle row highlight, and a direct **`+`** button that saves the track straight into the active user playlist and animates to **`✓`** (with haptic feedback and toast confirmation).
+
+### Fixed
+- **JioSaavn Seed Lookup for Smart Shuffle**: Resolved `js_*` JioSaavn track IDs to YouTube videoIds before radio recommendation lookup so Smart Shuffle works reliably on JioSaavn-backed playlists.
+- **Clean Toggle-OFF & Timeline Sync**: Preserved `EngineOrigin.Smart` badges across 1-to-1 player timeline sync and cleanly stripped upcoming Smart items when toggling Smart Shuffle off.
+
+---
+
 ## [v2.0.5] - 2027-01-01
 
 ### Added
