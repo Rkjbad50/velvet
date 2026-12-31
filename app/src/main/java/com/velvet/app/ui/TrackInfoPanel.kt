@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.velvet.app.data.AlbumRef
+import com.velvet.app.data.ArtistCredit
 import com.velvet.app.data.ArtistRef
 import com.velvet.app.data.Song
 import com.velvet.app.data.StreamResolver
@@ -78,16 +79,57 @@ internal fun matchAlbumFromCards(song: Song, cards: List<BrowseCard>): AlbumRef?
         }
 }
 
+private val ARTIST_NAME_DELIMITERS = Regex(
+    """\s*(?:,|&|\band\b|\bfeat\.?\b|\bft\.?\b)\s*""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Splits combined multi-artist strings (e.g. "A, B feat. C & D") into distinct artist names. */
+internal fun splitArtistNames(raw: String): List<String> = raw
+    .split(ARTIST_NAME_DELIMITERS)
+    .map { it.trim().trim(',', '&', '.') }
+    .filter { it.isNotBlank() }
+    .distinctBy { it.lowercase(Locale.ROOT) }
+
+/**
+ * Returns individual selectable artist options for "Go to artist".
+ * Prefers structured [Song.artistCredits] when present, and splits combined names otherwise
+ * (e.g. JioSaavn tracks whose [Song.artist] is comma-separated with no [Song.artistUrl]).
+ */
+internal fun resolveArtistOptions(song: Song): List<ArtistCredit> {
+    val credits = song.artistCredits
+        .map { ArtistCredit(it.name.trim(), it.url?.takeIf { u -> u.isNotBlank() }) }
+        .filter { it.name.isNotBlank() }
+        .distinctBy { it.name.lowercase(Locale.ROOT) }
+    if (credits.size > 1) return credits
+    if (credits.size == 1) {
+        val parts = splitArtistNames(credits.first().name)
+        return if (parts.size > 1) {
+            parts.mapIndexed { i, name -> ArtistCredit(name, if (i == 0) credits.first().url else null) }
+        } else {
+            credits
+        }
+    }
+    val names = splitArtistNames(song.artist)
+    return names.mapIndexed { i, name ->
+        ArtistCredit(name, if (i == 0) song.artistUrl?.takeIf { it.isNotBlank() } else null)
+    }
+}
+
+/** Matches an artist search result by exact normalized name first, then substring fallback. */
+internal fun matchArtistByName(artistName: String, cards: List<BrowseCard>): ArtistRef? {
+    val target = artistName.trim().lowercase(Locale.ROOT)
+    if (target.isEmpty()) return null
+    val artists = cards.mapNotNull { (it.target as? BrowseTarget.ArtistTarget)?.artist }
+    return artists.firstOrNull { it.name.trim().lowercase(Locale.ROOT) == target }
+        ?: artists.firstOrNull { it.name.trim().lowercase(Locale.ROOT).contains(target) }
+        ?: artists.firstOrNull { target.contains(it.name.trim().lowercase(Locale.ROOT)) }
+}
+
 /** Matches an artist search result by normalized primary artist name. */
 internal fun matchArtistFromCards(song: Song, cards: List<BrowseCard>): ArtistRef? {
-    val primaryArtist = song.artist.split(',', '&').firstOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
-    if (primaryArtist.isEmpty()) return null
-    return cards
-        .mapNotNull { (it.target as? BrowseTarget.ArtistTarget)?.artist }
-        .firstOrNull { ref ->
-            val name = ref.name.trim().lowercase(Locale.ROOT)
-            name == primaryArtist || name.contains(primaryArtist)
-        }
+    val primaryArtist = splitArtistNames(song.artist).firstOrNull().orEmpty()
+    return matchArtistByName(primaryArtist, cards)
 }
 
 @Composable

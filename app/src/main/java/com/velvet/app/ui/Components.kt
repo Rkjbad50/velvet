@@ -144,6 +144,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.AlbumRef
+import com.velvet.app.data.ArtistCredit
 import com.velvet.app.data.ArtistRef
 import com.velvet.app.data.Song
 import com.velvet.app.data.StreamResolver
@@ -783,9 +784,11 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
     val sheetScope = rememberCoroutineScope()
     var pickingPlaylist by remember(request) { mutableStateOf(request.startAtPlaylistPicker) }
     var showingInfo by remember(request) { mutableStateOf(false) }
+    var pickingArtist by remember(request) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<ConfirmRequest?>(null) }
     ConfirmDialog(confirm) { confirm = null }
 
+    val artistOptions = remember(song) { resolveArtistOptions(song) }
     val liked = song.id in likedIds
     val downloaded = song.id in downloadedIds
     val downloading = progress.containsKey(song.id)
@@ -809,6 +812,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
             targetState = when {
                 pickingPlaylist -> 1
                 showingInfo -> 2
+                pickingArtist -> 3
                 else -> 0
             },
             transitionSpec = {
@@ -821,10 +825,40 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
             },
             label = "songSheetContent",
         ) { mode ->
+            val originRegistry = LocalOriginRegistry.current
+            val openArtistCredit: (ArtistCredit) -> Unit = { credit ->
+                val artistOrigin = originRegistry?.peekBestOrigin()
+                val directUrl = credit.url
+                if (!directUrl.isNullOrBlank()) {
+                    sheet.dismissThen {
+                        nav.open(Route.Artist(ArtistRef(directUrl, credit.name)), origin = artistOrigin)
+                    }
+                } else {
+                    sheet.dismissThen {
+                        sheetScope.launch {
+                            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching {
+                                    matchArtistByName(
+                                        credit.name,
+                                        com.velvet.app.search.VelvetSearch.searchAll(credit.name).artists,
+                                    )
+                                }.getOrNull()
+                            }
+                            if (found != null) nav.open(Route.Artist(found), origin = artistOrigin)
+                            else android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
             Column(Modifier.fillMaxWidth()) {
                 when (mode) {
                     1 -> PlaylistPicker(song, onDone = { sheet.dismiss() })
                     2 -> TrackInfoPanel(song, onBack = { showingInfo = false })
+                    3 -> ArtistPicker(
+                        artists = artistOptions,
+                        onBack = { pickingArtist = false },
+                        onSelect = openArtistCredit,
+                    )
                     else -> {
                     SheetAction(
                         if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -846,28 +880,11 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                         downloading -> SheetAction(AppIcons.Download, "Downloading…", enabled = false) {}
                         else -> SheetAction(AppIcons.Download, "Download") { sheet.dismissThen { downloads.download(song) } }
                     }
-                    val originRegistry = LocalOriginRegistry.current
-                    if (song.artistUrl != null) {
+                    if (artistOptions.size > 1) {
+                        SheetAction(Icons.Default.Person, "Go to artist") { pickingArtist = true }
+                    } else if (artistOptions.size == 1) {
                         SheetAction(Icons.Default.Person, "Go to artist") {
-                            val artistOrigin = originRegistry?.peekBestOrigin()
-                            sheet.dismissThen {
-                                nav.open(Route.Artist(ArtistRef(song.artistUrl, song.artist)), origin = artistOrigin)
-                            }
-                        }
-                    } else if (song.artist.isNotBlank()) {
-                        SheetAction(Icons.Default.Person, "Go to artist") {
-                            val artistOrigin = originRegistry?.peekBestOrigin()
-                            sheet.dismissThen {
-                                sheetScope.launch {
-                                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        runCatching {
-                                            matchArtistFromCards(song, com.velvet.app.search.VelvetSearch.searchAll(song.artist).artists)
-                                        }.getOrNull()
-                                    }
-                                    if (found != null) nav.open(Route.Artist(found), origin = artistOrigin)
-                                    else android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                            openArtistCredit(artistOptions.first())
                         }
                     }
                     if (!song.album.isNullOrBlank()) {
@@ -916,6 +933,21 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.ArtistPicker(
+    artists: List<ArtistCredit>,
+    onBack: () -> Unit,
+    onSelect: (ArtistCredit) -> Unit,
+) {
+    SheetAction(Icons.AutoMirrored.Filled.ArrowBack, "Back") { onBack() }
+    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+        items(artists, key = { it.name.lowercase(java.util.Locale.ROOT) }) { credit ->
+            SheetAction(Icons.Default.Person, credit.name) { onSelect(credit) }
+        }
+    }
+    Spacer(Modifier.height(24.dp))
 }
 
 @Composable
