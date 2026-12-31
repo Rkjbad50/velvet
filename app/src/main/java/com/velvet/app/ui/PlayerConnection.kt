@@ -36,6 +36,8 @@ import com.velvet.app.data.isDuplicateOf
 import com.velvet.app.data.isOriginalMusicAudio
 import com.velvet.app.data.isPureMusic
 import com.velvet.app.data.isSameTrackAs
+import com.velvet.app.engine.EngineOrigin
+import com.velvet.app.engine.engineOrigin
 import com.velvet.app.playback.DismissedTrackRegistry
 import com.velvet.app.playback.PersistedPlaybackState
 import com.velvet.app.playback.PlaybackCheckpointScheduler
@@ -849,10 +851,40 @@ object PlayerConnection {
         return result
     }
 
+    /**
+     * Mirrors trailing `EngineOrigin.Auto` items appended by `EngineRadioRefill` directly
+     * into `queueManager` so `QueueSheet`, `NowPlaying`, and every UI screen always reflect
+     * the exact songs ExoPlayer will play next (zero dual-queue drift).
+     */
+    private fun syncUpcomingFromPlayerTimeline(p: Player) {
+        if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) return
+        val curIdx = p.currentMediaItemIndex
+        val count = p.mediaItemCount
+        if (curIdx < 0 || curIdx >= count) return
+        val existingIds = (queueManager.userQueue + queueManager.upNext)
+            .mapTo(HashSet()) { it.song.id }
+        val toAppend = ArrayList<Song>()
+        for (i in (curIdx + 1) until count) {
+            val mi = p.getMediaItemAt(i)
+            if (mi.engineOrigin() == EngineOrigin.Auto && mi.mediaId.isNotBlank() && mi.mediaId !in existingIds) {
+                val song = mi.toSong()
+                if (song.id.isNotBlank()) {
+                    toAppend += song
+                    existingIds += song.id
+                }
+            }
+        }
+        if (toAppend.isNotEmpty()) {
+            queueManager.appendAutoplay(toAppend)
+            syncQueueState(resetPositionOnTrackChange = false)
+        }
+    }
+
     /** Syncs basic playback state (play/pause/buffer/duration/repeat) from ExoPlayer. */
     private fun syncBasicState(p: Player) {
         val exoCurrent = p.currentMediaItem?.toSong()
         reconcileFromPlayer(p, source = "sync_basic_state", force = false)
+        syncUpcomingFromPlayerTimeline(p)
 
         val nowMs = monoNowMs()
         val exoPlayIntended = p.playWhenReady && p.playbackState != Player.STATE_ENDED
