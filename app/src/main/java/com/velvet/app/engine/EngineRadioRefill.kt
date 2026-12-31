@@ -113,6 +113,16 @@ internal class EngineRadioRefill(
     private var askedSeed: String? = null
     private var queueGeneration: Long = 0L
 
+    enum class RadioMode { NONE, SONG, ARTIST }
+
+    @Volatile
+    var activeRadioMode: RadioMode = RadioMode.NONE
+        private set
+
+    fun clearRadioMode() {
+        activeRadioMode = RadioMode.NONE
+    }
+
     fun onSongStarted(songId: String) {
         if (songId.isNotBlank()) heardIds += songId
     }
@@ -124,20 +134,120 @@ internal class EngineRadioRefill(
         askedSeed = null
     }
 
+    /**
+     * Fresh Aeri-style manual Radio starter (Song Radio or Artist Radio).
+     * Replaces the ExoPlayer timeline with [seed], starts playing immediately, and appends
+     * filtered tracks with [EngineOrigin.Auto].
+     */
+    fun startRadio(seed: Song, isArtistRadio: Boolean) {
+        if (seed.id.isBlank()) return
+        queueGeneration++
+        job?.cancel()
+        job = null
+        askedSeed = null
+        activeRadioMode = if (isArtistRadio) RadioMode.ARTIST else RadioMode.SONG
+        heardIds.clear()
+        heardIds += seed.id
+
+        val seedItem = seed.toSeedMediaItem()
+        player.setMediaItems(listOf(seedItem), 0, 0L)
+        player.prepare()
+        player.playWhenReady = true
+        player.play()
+        onAppended()
+
+        val gen = queueGeneration
+        val seedId = seed.id
+        askedSeed = seedId
+
+        job = scope.launch {
+            val ytSeedId = if (JioSaavnSource.isJioSaavnId(seedId)) {
+                runCatching {
+                    YouTubeMusicInnertube.searchSongs("${seed.title} ${seed.artist}".trim()).firstOrNull()?.id
+                }.getOrNull()
+            } else {
+                seedId
+            }
+
+            val candidates = try {
+                if (isArtistRadio) {
+                    val artistQuery = "${seed.artist} songs".trim()
+                    val artistTracks = if (artistQuery.isNotBlank()) {
+                        runCatching { YouTubeMusicInnertube.searchSongs(artistQuery) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    val radioTracks = if (!ytSeedId.isNullOrBlank()) {
+                        runCatching { VelvetBrowse.radio(videoId = ytSeedId, limit = EngineRadioRules.MIN_REQUEST_COUNT) }
+                            .getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    (artistTracks.take(15) + radioTracks)
+                } else {
+                    if (ytSeedId.isNullOrBlank()) {
+                        emptyList()
+                    } else {
+                        VelvetBrowse.radio(videoId = ytSeedId, limit = EngineRadioRules.MIN_REQUEST_COUNT)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DiagnosticsLogger.w("EngineRadio", "startRadio failed seed=$seedId artist=$isArtistRadio: ${e.javaClass.simpleName}")
+                mainHandler.post { if (askedSeed == seedId) askedSeed = null }
+                return@launch
+            }
+
+            mainHandler.post {
+                if (gen != queueGeneration || player.mediaItemCount == 0) return@post
+                val knownIds = HashSet<String>(heardIds)
+                val knownKeys = HashSet<String>()
+                for (i in 0 until player.mediaItemCount) {
+                    val mi = player.getMediaItemAt(i)
+                    knownIds += mi.mediaId
+                    val md = mi.mediaMetadata
+                    knownKeys += EngineRadioRules.defaultSongKey(
+                        Song(mi.mediaId, md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(), 0L),
+                    )
+                }
+                val accepted = EngineRadioRules.fresh(
+                    radio = candidates,
+                    knownIds = knownIds,
+                    knownSongKeys = knownKeys,
+                    isBarred = { song ->
+                        com.velvet.app.playback.DismissedTrackRegistry.isDismissed(song) || !song.isPureMusic()
+                    },
+                )
+                if (accepted.isNotEmpty()) {
+                    player.addMediaItems(accepted.map { it.toAutoMediaItem() })
+                    DiagnosticsLogger.i(
+                        "EngineRadio",
+                        "Started ${activeRadioMode} seed=$seedId added=${accepted.size}/${candidates.size} total=${player.mediaItemCount}",
+                    )
+                    onAppended()
+                } else {
+                    DiagnosticsLogger.w("EngineRadio", "Started ${activeRadioMode} seed=$seedId yielded 0 tracks")
+                }
+            }
+        }
+    }
+
     fun check(force: Boolean = false) {
         if (job?.isActive == true) return
         if (!force && !player.isPlaying) return
         val count = player.mediaItemCount
         if (count == 0) return
 
-        val autoplay = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
-        if (!autoplay) return
+        val autoplaySetting = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
+        val allowRefill = autoplaySetting || activeRadioMode != RadioMode.NONE
+        if (!allowRefill) return
         val repeatOff = player.repeatMode == Player.REPEAT_MODE_OFF
         val lastItem = player.getMediaItemAt(count - 1)
         val lastIsAuto = lastItem.engineOrigin() == EngineOrigin.Auto
         val remaining = countRemaining()
 
-        if (!force && !EngineRadioRules.wantsRefill(autoplay, repeatOff, lastIsAuto, remaining, lastItem.mediaId.isNotBlank())) {
+        if (!force && !EngineRadioRules.wantsRefill(allowRefill, repeatOff, lastIsAuto, remaining, lastItem.mediaId.isNotBlank())) {
             return
         }
 
@@ -231,6 +341,21 @@ internal class EngineRadioRefill(
         }
         return count
     }
+
+    private fun Song.toSeedMediaItem(): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(id)
+            .setUri("velvet://track/$id")
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .setAlbumTitle(album)
+                    .setArtworkUri(thumb?.let(Uri::parse))
+                    .build(),
+            )
+            .build()
+            .withEngineOrigin(EngineOrigin.Context)
 
     private fun Song.toAutoMediaItem(): MediaItem =
         MediaItem.Builder()

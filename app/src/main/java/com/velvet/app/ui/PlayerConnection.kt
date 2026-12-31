@@ -116,16 +116,6 @@ object PlayerConnection {
         private set
     var activeSessionContract by mutableStateOf<SessionContract?>(null)
         private set
-    var radioBannerState by mutableStateOf<RadioBannerState?>(null)
-        private set
-
-    fun triggerRadioBanner(title: String) {
-        radioBannerState = RadioBannerState(title = title, token = System.currentTimeMillis())
-    }
-
-    fun dismissRadioBanner() {
-        radioBannerState = null
-    }
     @OptIn(ExperimentalCoroutinesApi::class)
     private val runwayBgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     private val runwayMainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -1117,17 +1107,7 @@ object PlayerConnection {
         radioSeedSong = if (radio) (preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()) else null
         if (!radio) {
             activeRadioSessionId = null
-            val freshSeed = preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()
-            if (freshSeed != null) {
-                VelvetApp.radioSessionManagerOrNull()?.startSession(
-                    anchor = freshSeed,
-                    mode = attribution.mode ?: RecommendationMode.AUTOPLAY_REFILL,
-                    sessionId = UUID.randomUUID().toString(),
-                )
-            } else {
-                VelvetApp.radioSessionManagerOrNull()?.clearSession()
-            }
-            dismissRadioBanner()
+            com.velvet.app.engine.EnginePlaybackService.clearRadioMode()
         } else {
             activeRadioSessionId = attribution.recommendationSessionId ?: activeRadioSessionId
         }
@@ -1623,93 +1603,49 @@ object PlayerConnection {
     }
 
     fun startRadio(song: Song, attribution: PlaybackAttribution = PlaybackAttribution()) {
-        radioSeedSong = song
-        isRadioActive = true
-        isArtistRadioActive = false
-        currentPlaylistId = null
-        currentPlaybackContext = null
-        triggerRadioBanner(song.title)
-        val radioSessionId = VelvetApp.eventRecorderOrNull()?.recordRadioStarted(
-            seed = song,
-            isArtistRadio = false,
-            attribution = attribution,
-        )
-        activeRadioSessionId = radioSessionId
-        VelvetApp.radioSessionManagerOrNull()?.startSession(
-            anchor = song,
-            mode = RecommendationMode.SONG_RADIO,
-            sessionId = radioSessionId ?: UUID.randomUUID().toString(),
-        )
-
-        if (current?.id == song.id) {
-            applySessionContract(freezeSessionContract(song, RecommendationMode.SONG_RADIO))
-            com.velvet.app.playback.DismissedTrackRegistry.clear()
-            queueManager.clearUpcoming(clearRemoved = true)
-            savedInitialPositionMs = 0L
-            pendingSeekTargetMs = 0L
-            pendingSeekUntilMs = monoNowMs() + 900L
-            optimisticPlayState = true
-            optimisticPlayUntilMs = monoNowMs() + 750L
-            playWhenReady = true
-            isPlaying = true
-            val activePlayer = controller ?: PlaybackService.player
-            if (activePlayer != null) {
-                activePlayer.seekTo(0L)
-                activePlayer.playWhenReady = true
-                activePlayer.play()
-            } else {
-                withController { c ->
-                    c.seekTo(0L)
-                    c.playWhenReady = true
-                    c.play()
-                }
-            }
-            syncQueueState()
-            syncToExoPlayer(isRadio = true)
-            requestRunwayRefill(RunwayTrigger.TRACK_CHANGE, seedId = song.id, force = true)
-        } else {
-            play(
-                listOf(song),
-                radio = true,
-                isArtistRadio = false,
-                attribution = attribution.copy(
-                    mode = RecommendationMode.SONG_RADIO,
-                    surface = if (attribution.surface != RecommendationSurface.OTHER) attribution.surface else RecommendationSurface.SONG_RADIO,
-                    recommendationSessionId = radioSessionId ?: attribution.recommendationSessionId,
-                ),
-            )
-        }
+        startEngineRadio(song, isArtistRadio = false, attribution = attribution)
     }
 
     fun startArtistRadio(seed: Song, attribution: PlaybackAttribution = PlaybackAttribution()) {
+        startEngineRadio(seed, isArtistRadio = true, attribution = attribution)
+    }
+
+    /**
+     * Fresh single-path Aeri-style Radio launcher.
+     * Plays [seed] immediately and delegates fetching/appending exclusively to `EngineRadioRefill`.
+     */
+    private fun startEngineRadio(
+        seed: Song,
+        isArtistRadio: Boolean,
+        attribution: PlaybackAttribution,
+    ) {
         radioSeedSong = seed
         isRadioActive = true
-        isArtistRadioActive = true
+        isArtistRadioActive = isArtistRadio
         currentPlaylistId = null
         currentPlaybackContext = null
-        triggerRadioBanner("${seed.artist} Radio")
-        val radioSessionId = VelvetApp.eventRecorderOrNull()?.recordRadioStarted(
+        activeRadioSessionId = VelvetApp.eventRecorderOrNull()?.recordRadioStarted(
             seed = seed,
-            isArtistRadio = true,
+            isArtistRadio = isArtistRadio,
             attribution = attribution,
         )
-        activeRadioSessionId = radioSessionId
-        VelvetApp.radioSessionManagerOrNull()?.startSession(
-            anchor = seed,
-            mode = RecommendationMode.ARTIST_RADIO,
-            sessionId = radioSessionId ?: UUID.randomUUID().toString(),
-            selectedArtistId = seed.artist,
-        )
-        play(
-            listOf(seed),
-            radio = true,
-            isArtistRadio = true,
-            attribution = attribution.copy(
-                mode = RecommendationMode.ARTIST_RADIO,
-                surface = if (attribution.surface != RecommendationSurface.OTHER) attribution.surface else RecommendationSurface.ARTIST_RADIO,
-                recommendationSessionId = radioSessionId ?: attribution.recommendationSessionId,
-            ),
-        )
+        com.velvet.app.playback.DismissedTrackRegistry.clear()
+        val prepared = com.velvet.app.playback.CoverArtResolver.applyInitialKnownArtwork(listOf(seed), null)
+        queueManager.start(prepared, startIndex = 0, shuffled = false)
+        savedInitialPositionMs = 0L
+        pendingSeekTargetMs = 0L
+        pendingSeekUntilMs = monoNowMs() + 900L
+        optimisticPlayState = true
+        optimisticPlayUntilMs = monoNowMs() + 750L
+        playWhenReady = true
+        isPlaying = true
+        syncQueueState(resetPositionOnTrackChange = true)
+
+        if (!com.velvet.app.engine.EnginePlaybackService.startRadio(seed = seed, isArtistRadio = isArtistRadio)) {
+            withController {
+                com.velvet.app.engine.EnginePlaybackService.startRadio(seed = seed, isArtistRadio = isArtistRadio)
+            }
+        }
     }
 
     /**

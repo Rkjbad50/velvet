@@ -518,12 +518,6 @@ private fun AppRoot() {
                 }
             }
 
-            RadioNotificationBanner(
-                bannerState = PlayerConnection.radioBannerState,
-                modifier = Modifier.align(Alignment.TopCenter),
-                onDismiss = { PlayerConnection.dismissRadioBanner() },
-            )
-
             AnimatedVisibility(
                 visible = onboardingVisible,
                 enter = VelvetMotion.modalFadeEnter(),

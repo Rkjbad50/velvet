@@ -326,6 +326,7 @@ class EnginePlaybackService : MediaSessionService() {
                 lastAutoplay = enabled
                 mainHandler.post {
                     if (!enabled) {
+                        radioRefill.clearRadioMode()
                         radioRefill.onQueueReplaced()
                         val removed = stripUpcomingAutoItems(exoPlayer)
                         if (removed > 0) {
@@ -830,6 +831,19 @@ class EnginePlaybackService : MediaSessionService() {
         internal fun requestAutoplayCheck(force: Boolean = false) {
             val svc = activeInstance ?: return
             svc.mainHandler.post { svc.radioRefill.check(force = force) }
+        }
+
+        /** Starts a fresh Song Radio or Artist Radio directly on [EnginePlaybackService]. */
+        internal fun startRadio(seed: Song, isArtistRadio: Boolean): Boolean {
+            val svc = activeInstance ?: return false
+            svc.mainHandler.post { svc.radioRefill.startRadio(seed = seed, isArtistRadio = isArtistRadio) }
+            return true
+        }
+
+        /** Clears any active manual radio mode when normal playback starts. */
+        internal fun clearRadioMode() {
+            val svc = activeInstance ?: return
+            svc.mainHandler.post { svc.radioRefill.clearRadioMode() }
         }
 
         private val qualityById = ConcurrentHashMap<String, String>()
