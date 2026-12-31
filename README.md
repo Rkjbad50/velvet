@@ -8,7 +8,7 @@ An ad-free Android music streaming and offline playback app built with Kotlin, J
 
 ---
 
-## Current Release — v2.0.4 (Build 402)
+## Current Release — v2.0.4
 
 VELVET v2.0.4 unifies playback, queue syncing, autoplay, and radio onto a single clean engine path, restores crisp full-resolution cover art on Now Playing with smooth automatic card transitions, fixes audio cache management, and trims ~2,200 lines of legacy code for a lighter, faster app.
 
