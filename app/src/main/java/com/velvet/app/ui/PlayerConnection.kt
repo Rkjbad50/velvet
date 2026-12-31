@@ -1105,7 +1105,10 @@ object PlayerConnection {
         com.velvet.app.playback.DismissedTrackRegistry.clear()
         queueManager.start(preparedSongs, startIndex, effectiveShuffled)
         // Restore persisted Smart Shuffle strictly on user-created playlists; keep Standard elsewhere without clobbering stored mode
-        val shouldApplySmart = !shuffled && !radio && preparedSongs.size > 1 && savedShuffleMode == ShuffleMode.SMART && isUserPlaylist
+        val shouldApplySmart = !shuffled && !radio && preparedSongs.size > 1 &&
+            savedShuffleMode == ShuffleMode.SMART &&
+            isUserPlaylist &&
+            VelvetApp.library.data.value.includeSmartShuffleInModes
         if (shouldApplySmart) {
             queueManager.setShuffleMode(ShuffleMode.SMART, allowSmartShuffle = true)
         } else if (!isUserPlaylist && queueManager.shuffleMode == ShuffleMode.SMART) {
@@ -1235,6 +1238,7 @@ object PlayerConnection {
         // Exact Spotify behavior: Smart Shuffle is ONLY allowed on user-owned playlists
         // (never on Autoplay, Radio, premade YT playlists, or albums).
         val allowSmart = isUserPlaylistActive && !isRadioActive &&
+            VelvetApp.library.data.value.includeSmartShuffleInModes &&
             (queueManager.upNext.isNotEmpty() || queueManager.sourceList.size > 1)
         val newMode = queueManager.cycleShuffleMode(allowSmartShuffle = allowSmart)
         VelvetApp.library.setPersistedShuffleMode(newMode.name)

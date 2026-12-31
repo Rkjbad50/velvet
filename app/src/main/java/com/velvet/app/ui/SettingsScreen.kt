@@ -397,6 +397,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onChange = library::setAutoplay,
             )
             ToggleRow(
+                title = "Include Smart Shuffle",
+                subtitle = "Weave matched suggestions into your playlists (OFF → Standard → Smart)",
+                checked = data.includeSmartShuffleInModes,
+                icon = AppIcons.Sparkles,
+                onChange = library::setIncludeSmartShuffleInModes,
+            )
+            ToggleRow(
                 title = "Gapless playback",
                 subtitle = "Seamless transitions with upcoming track preload",
                 checked = data.gaplessPlayback,

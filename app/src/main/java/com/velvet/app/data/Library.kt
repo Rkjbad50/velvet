@@ -109,6 +109,7 @@ data class LibraryData(
     val persistedShuffleMode: String = "OFF",
     val shuffleToastShownOnce: Boolean = false,
     val smartShuffleToastShownOnce: Boolean = false,
+    val includeSmartShuffleInModes: Boolean = true,
     val allowMixedLanguagesInAutoplay: Boolean = false,
     /** Region used by the Home trending chart; defaults to the device country, then IN. */
     val country: String = ChartCountries.defaultDeviceCountry(),
@@ -762,6 +763,8 @@ class Library(dir: File) {
     // ---------------------------------------------------------------- settings
 
     fun setAutoplay(enabled: Boolean) = update { it.copy(autoplay = enabled) }
+
+    fun setIncludeSmartShuffleInModes(enabled: Boolean) = update { it.copy(includeSmartShuffleInModes = enabled) }
 
     fun setGaplessPlayback(enabled: Boolean) = update { it.copy(gaplessPlayback = enabled) }
 
