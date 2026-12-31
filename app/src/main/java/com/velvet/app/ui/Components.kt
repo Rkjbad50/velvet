@@ -620,8 +620,13 @@ fun ArtistCreditsText(
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.bodyMedium,
     color: Color = velvetColors.muted,
+    onCreditClick: ((ArtistCredit) -> Unit)? = null,
 ) {
-    val credits = song.artistCredits.filter { it.name.isNotBlank() }
+    val credits = if (onCreditClick != null) {
+        resolveArtistOptions(song)
+    } else {
+        song.artistCredits.filter { it.name.isNotBlank() }
+    }
     if (credits.isEmpty()) {
         Text(
             if (duration.isEmpty()) song.artist else "${song.artist} • $duration",
@@ -637,7 +642,18 @@ fun ArtistCreditsText(
         credits.forEachIndexed { index, credit ->
             if (index > 0) append(", ")
             val url = credit.url
-            if (url.isNullOrBlank()) {
+            if (onCreditClick != null) {
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "artist",
+                        styles = TextLinkStyles(style = SpanStyle(color = color)),
+                    ) {
+                        onCreditClick(credit)
+                    },
+                ) {
+                    append(credit.name)
+                }
+            } else if (url.isNullOrBlank()) {
                 append(credit.name)
             } else {
                 withLink(
@@ -770,7 +786,7 @@ fun SongRow(
     }
 }
 
-private val songSheetLookupScope = kotlinx.coroutines.CoroutineScope(
+internal val songSheetLookupScope = kotlinx.coroutines.CoroutineScope(
     kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
 )
 

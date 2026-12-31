@@ -776,8 +776,20 @@ fun NowPlayingScreen(
     val pullAnim = remember { Animatable(0f) }
     val dragRangePx = with(LocalDensity.current) { 420.dp.toPx() }.coerceAtLeast(1f)
 
-    val openArtist: (() -> Unit)? = song.artistUrl?.let { url ->
-        { nav.open(Route.Artist(ArtistRef(url, song.artist))) }
+    val appContext = context.applicationContext
+    val openArtistCredit: (com.velvet.app.data.ArtistCredit) -> Unit = { credit ->
+        val directUrl = credit.url
+        if (!directUrl.isNullOrBlank()) {
+            nav.open(Route.Artist(ArtistRef(directUrl, credit.name)))
+        } else {
+            songSheetLookupScope.launch {
+                val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    resolveArtistByName(credit.name)
+                }
+                if (found != null) nav.open(Route.Artist(found))
+                else android.widget.Toast.makeText(appContext, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     // Connected to active theme palette (Light / Dark / Dynamic all adapt seamlessly)
@@ -1357,25 +1369,13 @@ fun NowPlayingScreen(
                             modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                         )
                         Spacer(Modifier.height(4.dp))
-                        if (song.artistCredits.any { !it.url.isNullOrBlank() }) {
-                            ArtistCreditsText(
-                                song = song,
-                                onArtistClick = { ref -> nav.open(Route.Artist(ref)) },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.5.sp),
-                                color = npMuted,
-                            )
-                        } else {
-                            Text(
-                                song.artist,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 15.5.sp,
-                                ),
-                                color = npMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (openArtist != null) Modifier.clickable(onClick = openArtist) else Modifier,
-                            )
-                        }
+                        ArtistCreditsText(
+                            song = song,
+                            onArtistClick = { ref -> nav.open(Route.Artist(ref)) },
+                            onCreditClick = openArtistCredit,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.5.sp),
+                            color = npMuted,
+                        )
                     }
 
                     Spacer(Modifier.width(12.dp))

@@ -1962,21 +1962,24 @@ object PlayerConnection {
     }
 
     /**
-     * Swipe-initiated previous-track action that reports [AdvanceOutcome] back to the UI
-     * so replaying the current track (>3s) snaps the card back cleanly instead of waiting.
+     * Swipe-initiated previous-track action that jumps directly to the previous track in one swipe
+     * (never stops at 00:00 first). The hardware/UI Previous button ([previous]) keeps the >3s replay rule.
      */
     fun previousFromSwipe(onOutcome: (AdvanceOutcome) -> Unit) {
         val activeP = controller ?: EnginePlaybackService.activeServicePlayer
         if (activeP != null) {
-            onOutcome(runPreviousWithPlayer(activeP))
+            onOutcome(runPreviousWithPlayer(activeP, skipReplayThreshold = true))
         } else {
-            withController { c -> onOutcome(runPreviousWithPlayer(c)) }
+            withController { c -> onOutcome(runPreviousWithPlayer(c, skipReplayThreshold = true)) }
         }
     }
 
     private var lastPreviousTapAtMs: Long = 0L
 
-    private fun runPreviousWithPlayer(p: androidx.media3.common.Player): AdvanceOutcome {
+    private fun runPreviousWithPlayer(
+        p: androidx.media3.common.Player,
+        skipReplayThreshold: Boolean = false,
+    ): AdvanceOutcome {
         EnginePlaybackService.cancelCrossfadeNow()
         reconcileFromPlayer(p, source = "before_previous", force = true)
         val nowMs = monoNowMs()
@@ -1986,7 +1989,7 @@ object PlayerConnection {
         val dur = durationMs
         val outgoing = current
         val hasHistory = queueManager.history.isNotEmpty()
-        if (pos > 3000L && !isQuickSecondTap) {
+        if (!skipReplayThreshold && pos > 3000L && !isQuickSecondTap) {
             outgoing?.let {
                 VelvetApp.eventRecorderOrNull()?.onManualReplayCurrent(it, pos, dur, currentRepeatLabel())
             }
@@ -1996,7 +1999,7 @@ object PlayerConnection {
             p.seekTo(0)
             return AdvanceOutcome.REPLAYED_CURRENT
         } else {
-            val effectivePos = if (isQuickSecondTap && hasHistory) 0L else pos
+            val effectivePos = if ((skipReplayThreshold || isQuickSecondTap) && hasHistory) 0L else pos
             val prevSong = queueManager.previous(effectivePos)
             if (prevSong != null) {
                 VelvetApp.eventRecorderOrNull()?.onExplicitTrackAdvance(
