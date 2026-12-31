@@ -8,15 +8,17 @@ An ad-free Android music streaming and offline playback app built with Kotlin, J
 
 ---
 
-## Current Release — v2.0.6 (Build 409)
+## Current Release — v2.0.6 (Build 414)
 
-VELVET v2.0.6 rebuilds Smart Shuffle from the ground up with dithered artist spacing, strict 3:1 weaving, JioSaavn seed resolution, a Settings toggle, and a Spotify-style Queue UI with a clear `✦ Smart` pill badge and one-tap `+` save-to-playlist button.
+VELVET v2.0.6 rebuilds Smart Shuffle from the ground up with dithered artist spacing, strict 3:1 weaving, JioSaavn seed resolution, a Settings toggle, and a Spotify-style Queue UI — plus multi-artist **Go to artist** support, clickable Now Playing artist links, and direct 1-swipe previous track navigation.
 
 ### What's New in v2.0.6
 
 - **Rebuilt Smart Shuffle Engine** — Dedicated `SmartShuffleEngine` with `EngineOrigin.Smart` tracking, rotated fresh seeds, cooldown/dedupe filtering, Martin Fiedler dithered artist spacing, and strict 3:1 recommendation weaving.
 - **Clear `✦ Smart` Pill Badge & Highlight** — Smart addon tracks in the queue now stand out immediately with an accent-tinted pill badge and subtle row tint.
 - **One-Tap `+` Save to Active Playlist** — Tap **`+`** on any Smart addon track in the queue to save it directly to the active user playlist; the icon smoothly flips to **`✓`** with haptic feedback and toast confirmation.
+- **Multi-Artist Go to Artist & Clickable Subtitle Links** — Multi-artist tracks now open a clean artist picker in the menu, every artist name under the Now Playing title redirects individually (even for JioSaavn tracks without direct URLs), and a fast 3-tier `resolveArtistByName()` resolver handles lookups reliably on a surviving scope.
+- **Direct 1-Swipe Previous Track** — Swiping previous on Miniplayer and Now Playing cover art jumps straight to the previous track in one swipe, while the Previous button keeps its `>3s` restart-to-`00:00` behavior.
 - **JioSaavn Seed Resolution** — Automatically resolves `js_*` JioSaavn track IDs to YouTube videoIds before fetching recommendations so Smart Shuffle works smoothly on mixed playlists.
 - **Include Smart Shuffle Toggle** — Added a Playback Settings switch to enable or disable Smart Shuffle recommendations anytime.
 

@@ -10,8 +10,12 @@ All notable changes to **VELVET** are documented in this file.
 - **Rebuilt Smart Shuffle Engine**: Replaced legacy smart shuffle with a dedicated `SmartShuffleEngine` featuring `EngineOrigin.Smart` tracking, rotated fresh seeds, cooldown/dedupe filtering, Martin Fiedler dithered artist spacing, and strict 3:1 weaving.
 - **Settings Toggle**: Added **Include Smart Shuffle** switch under Playback settings (default ON) to opt in or out of Smart Shuffle recommendations.
 - **Spotify-Style Queue Badge & Direct Save Button**: Upgraded Smart Shuffle addon tracks in the queue with a clear `✦ Smart` accent-tinted pill badge, subtle row highlight, and a direct **`+`** button that saves the track straight into the active user playlist and animates to **`✓`** (with haptic feedback and toast confirmation).
+- **Multi-Artist Picker & Clickable Now Playing Artist Links**: Added an inline `ArtistPicker` for **Go to artist** on multi-artist tracks and made every artist name under the Now Playing title individually clickable (including JioSaavn/no-URL tracks).
 
 ### Fixed
+- **Go to Artist / Go to Album Lookup Cancellation**: Moved sheet lookups to a surviving `songSheetLookupScope` with `applicationContext` so dismissing the sheet no longer cancels navigation or toasts.
+- **Fast 3-Tier Artist Resolver**: Replaced the 7-way `searchAll(...).artists` call (which hid filtered matches inside `allArtists`) with a direct 3-tier `resolveArtistByName()` resolver (direct `searchArtists` → filtered `ARTISTS` tab → relaxed `searchArtists`).
+- **Direct 1-Swipe Previous Track**: Swiping previous on Miniplayer and Now Playing cover art now jumps directly to the previous track in one swipe (while keeping the Previous button's `>3s` restart-to-`00:00` behavior intact).
 - **JioSaavn Seed Lookup for Smart Shuffle**: Resolved `js_*` JioSaavn track IDs to YouTube videoIds before radio recommendation lookup so Smart Shuffle works reliably on JioSaavn-backed playlists.
 - **Clean Toggle-OFF & Timeline Sync**: Preserved `EngineOrigin.Smart` badges across 1-to-1 player timeline sync and cleanly stripped upcoming Smart items when toggling Smart Shuffle off.
 
