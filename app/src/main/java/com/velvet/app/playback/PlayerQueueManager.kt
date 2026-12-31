@@ -434,14 +434,39 @@ class QueueManager(
      * so `userQueue` and `upNext` match `[curIdx + 1 until count]` 1-to-1 (no stale carry-over
      * across song changes, no `sessionContractGate` rejection).
      */
-    fun mirrorUpcomingFromEngine(items: List<Pair<Song, QueueSourceType>>): Boolean {
+    fun mirrorUpcomingFromEngine(items: List<Pair<Song, QueueSourceType>>, smartIds: Set<String> = emptySet()): Boolean {
         var changed = false
         update { current ->
-            val (next, didChange) = Companion.mirrorUpcomingFromEngine(current, items)
+            val (next, didChange) = Companion.mirrorUpcomingFromEngine(current, items, smartIds)
             changed = didChange
             next
         }
         return changed
+    }
+
+    /** Atomically replaces `upNext` with woven Smart Shuffle tracks (`EngineOrigin.Smart`). */
+    fun replaceUpNextFromSmartShuffle(woven: List<com.velvet.app.engine.SmartShuffleEngine.WovenTrack>) {
+        update { state ->
+            val nextUpNext = woven.map { entry ->
+                QueueItem(
+                    song = entry.song,
+                    isSmartRecommended = entry.isSmart,
+                    sourceType = if (entry.isSmart) QueueSourceType.AUTO_SUGGESTED else QueueSourceType.CONTEXT,
+                )
+            }
+            state.copy(upNext = nextUpNext)
+        }
+    }
+
+    /** Removes all Smart Shuffle injected tracks while keeping original playlist & user queue intact. */
+    fun stripSmartItems(): Int {
+        var removed = 0
+        update { state ->
+            val kept = state.upNext.filterNot { it.isSmartRecommended }
+            removed = state.upNext.size - kept.size
+            if (removed == 0) state else state.copy(upNext = kept)
+        }
+        return removed
     }
 
     /** Removes upcoming `AUTO_SUGGESTED` items matching a skipped track's artist/vibe while keeping `USER_MANUAL` & `CONTEXT` items intact. */
@@ -1220,6 +1245,7 @@ class QueueManager(
         fun mirrorUpcomingFromEngine(
             state: QueueState,
             items: List<Pair<Song, QueueSourceType>>,
+            smartIds: Set<String> = emptySet(),
         ): Pair<QueueState, Boolean> {
             val seenIds = HashSet<String>(1 + items.size)
             state.current?.song?.id?.let { seenIds += it }
@@ -1233,8 +1259,10 @@ class QueueManager(
             for ((song, sourceType) in items) {
                 if (song.id.isBlank() || state.isRemoved(song)) continue
                 if (!seenIds.add(song.id)) continue
-                val reused = existingById[song.id]?.takeIf { it.sourceType == sourceType }
-                    ?: QueueItem(song, isSmartRecommended = false, sourceType = sourceType)
+                val isSmart = song.id in smartIds && sourceType != QueueSourceType.USER_MANUAL
+                val reused = existingById[song.id]?.takeIf {
+                    it.sourceType == sourceType && it.isSmartRecommended == isSmart
+                } ?: QueueItem(song, isSmartRecommended = isSmart, sourceType = sourceType)
                 if (sourceType == QueueSourceType.USER_MANUAL) {
                     nextUser += reused
                 } else {
@@ -1250,7 +1278,8 @@ class QueueManager(
             val sameUpNext = nextUpNext.size == state.upNext.size &&
                 nextUpNext.indices.all {
                     nextUpNext[it].song.id == state.upNext[it].song.id &&
-                        nextUpNext[it].sourceType == state.upNext[it].sourceType
+                        nextUpNext[it].sourceType == state.upNext[it].sourceType &&
+                        nextUpNext[it].isSmartRecommended == state.upNext[it].isSmartRecommended
                 }
             if (sameUser && sameUpNext) return state to false
 

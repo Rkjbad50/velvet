@@ -832,18 +832,21 @@ object PlayerConnection {
         val upcoming = ArrayList<Pair<Song, com.velvet.app.playback.QueueSourceType>>(
             (count - curIdx - 1).coerceAtLeast(0),
         )
+        val smartIds = HashSet<String>()
         for (i in (curIdx + 1) until count) {
             val mi = src.getMediaItemAt(i)
             val song = mi.toSong()
             if (song.id.isBlank()) continue
-            val sourceType = when (mi.engineOrigin()) {
+            val origin = mi.engineOrigin()
+            if (origin == EngineOrigin.Smart) smartIds += song.id
+            val sourceType = when (origin) {
                 EngineOrigin.User -> com.velvet.app.playback.QueueSourceType.USER_MANUAL
                 EngineOrigin.Auto, EngineOrigin.Smart -> com.velvet.app.playback.QueueSourceType.AUTO_SUGGESTED
                 EngineOrigin.Context -> com.velvet.app.playback.QueueSourceType.CONTEXT
             }
             upcoming += song to sourceType
         }
-        if (queueManager.mirrorUpcomingFromEngine(upcoming)) {
+        if (queueManager.mirrorUpcomingFromEngine(upcoming, smartIds)) {
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "EngineQueue",
                 "Synced timeline (cur=$curIdx total=$count upNext=${queueManager.upNext.size} user=${queueManager.userQueue.size})",
@@ -1246,6 +1249,10 @@ object PlayerConnection {
             loadSmartShuffleRecommendations()
         } else {
             smartShuffleJob?.cancel()
+            if (queueManager.stripSmartItems() > 0) {
+                syncQueueState(resetPositionOnTrackChange = false)
+                syncToExoPlayer()
+            }
         }
     }
 
@@ -1263,86 +1270,74 @@ object PlayerConnection {
      * Radio, premade YT playlists, or albums). Silently injects matching tracks with zero toast.
      */
     private var smartShuffleJob: kotlinx.coroutines.Job? = null
+    private val smartUsedSeedIds = HashSet<String>()
+    private val smartCooldownArtists = HashSet<String>()
 
     fun loadSmartShuffleRecommendations() {
         if (!isUserPlaylistActive || isRadioActive) return
         val currentSong = current ?: return
-        val seeds = (listOf(currentSong) + queueManager.sourceList.shuffled().take(2))
-            .distinctBy { it.id }
+        val basePlaylist = queueManager.upNext
+            .filterNot { it.isSmartRecommended || it.sourceType == com.velvet.app.playback.QueueSourceType.AUTO_SUGGESTED }
+            .map { it.song }
+            .ifEmpty { queueManager.sourceList.filterNot { it.id == currentSong.id } }
+        if (basePlaylist.isEmpty()) return
+
+        val seeds = com.velvet.app.engine.SmartShuffleEngine.pickFreshSeeds(
+            playlistTracks = listOf(currentSong) + basePlaylist,
+            currentSong = currentSong,
+            recentlyUsedSeedIds = smartUsedSeedIds,
+            maxSeeds = 3,
+        )
+        seeds.forEach { smartUsedSeedIds += it.id }
 
         smartShuffleJob?.cancel()
         smartShuffleJob = runwayBgScope.launch {
             try {
-                val snapshot = (
-                    queueManager.sourceList +
-                        queueManager.history +
-                        listOfNotNull(queueManager.current) +
-                        queueManager.userQueue.map { it.song }
-                    )
-                val libData = VelvetApp.library.data.value
-                val (langIds, _) = frozenLanguagePolicy(
-                    fallback = mapLanguagesToIso(libData.musicLanguages),
-                    fallbackAllowMixed = libData.allowMixedLanguagesInAutoplay,
-                )
-                val candidates = mutableListOf<Song>()
+                val rawCandidates = ArrayList<Song>()
                 for (seed in seeds) {
-                    val result = runCatching {
-                        VelvetApp.recommendationEngine.nextSimilar(
-                            seed = seed,
-                            contextSnapshot = snapshot + candidates,
-                            mode = RecommendationMode.AUTOPLAY_REFILL,
-                            limit = 6,
-                            queueSongs = queueManager.upNext.map { it.song },
-                            userQueueSongs = queueManager.userQueue.map { it.song },
-                            recentSongs = queueManager.history.takeLast(6),
-                            requestedLanguageIds = langIds,
-                        )
-                    }.getOrNull()
-                    if (result != null) {
-                        candidates.addAll(result.candidates.map { it.song })
-                    }
-                }
-
-                // Fallback to direct YouTube Music related songs if the engine returned too few
-                if (candidates.distinctBy { it.id }.size < 4) {
-                    val fallbackRelated = runCatching {
-                        StreamResolver.related(currentSong.id, seedHint = currentSong)
+                    val radio = runCatching {
+                        com.velvet.app.search.VelvetBrowse.radio(videoId = seed.id, limit = 15)
                     }.getOrDefault(emptyList())
-                    candidates.addAll(fallbackRelated)
+                    rawCandidates.addAll(radio)
                 }
 
-                val existingIds = snapshot.map { it.id }.toSet()
-                val distinct = candidates
-                    .filterNot { it.id in existingIds }
+                val filtered = rawCandidates
                     .filterNot { com.velvet.app.playback.DismissedTrackRegistry.isDismissed(it) }
-                    .distinctBy { it.id }
-                val gated = filterGeneratedCandidates(distinct, currentSong).ifEmpty { distinct }.take(12)
+                    .filter { it.isPureMusic() }
+
+                val spacedPlaylist = com.velvet.app.engine.SmartShuffleEngine.ditheredArtistShuffle(
+                    songs = basePlaylist,
+                )
+                val excludedIds = buildSet {
+                    add(currentSong.id)
+                    queueManager.userQueue.forEach { add(it.song.id) }
+                    queueManager.history.takeLast(12).forEach { add(it.id) }
+                }
+                val woven = com.velvet.app.engine.SmartShuffleEngine.weaveRecommendations(
+                    playlistTracks = spacedPlaylist,
+                    candidates = filtered,
+                    ratio = 3,
+                    maxInject = 12,
+                    excludedIds = excludedIds,
+                    cooldownArtists = smartCooldownArtists.toSet(),
+                )
 
                 withContext(Dispatchers.Main) {
-                    if (queueManager.shuffleMode == ShuffleMode.SMART && gated.isNotEmpty()) {
-                        val beforeSmartCount = queueManager.upNext.count { it.isSmartRecommended }
-                        VelvetApp.eventRecorderOrNull()?.registerAutoplayCandidates(
-                            requestId = UUID.randomUUID().toString(),
-                            candidates = gated,
-                            mode = RecommendationMode.AUTOPLAY_REFILL,
-                            sourceId = "smart_shuffle",
-                        )
-                        queueManager.injectSmartRecommendations(gated)
-                        val afterSmartCount = queueManager.upNext.count { it.isSmartRecommended }
-                        syncQueueState()
+                    if (queueManager.shuffleMode == ShuffleMode.SMART && woven.isNotEmpty()) {
+                        queueManager.replaceUpNextFromSmartShuffle(woven)
+                        val smartCount = woven.count { it.isSmart }
+                        syncQueueState(resetPositionOnTrackChange = false)
                         syncToExoPlayer()
-                        android.util.Log.i(
+                        com.velvet.app.diagnostics.DiagnosticsLogger.i(
                             "SmartShuffle",
-                            "Injected $afterSmartCount smart tracks (was $beforeSmartCount) from ${gated.size} candidates",
+                            "Woven total=${woven.size} smart=$smartCount seeds=${seeds.size}",
                         )
-                    } else {
-                        android.util.Log.w("SmartShuffle", "No fresh candidates found for seed=${currentSong.id}")
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("SmartShuffle", "Failed to load smart recommendations", e)
+                com.velvet.app.diagnostics.DiagnosticsLogger.w("SmartShuffle", "Failed: ${e.javaClass.simpleName}")
             }
         }
     }

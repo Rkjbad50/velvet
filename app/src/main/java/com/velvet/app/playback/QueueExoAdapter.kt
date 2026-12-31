@@ -71,7 +71,11 @@ object QueueExoAdapter {
         val userQueueIds = state.userQueue.mapTo(HashSet()) { it.qid }
         fun originOf(item: QueueItem, isCurrent: Boolean): EngineOrigin =
             if (isCurrent) EngineOrigin.Context
-            else originForQueueItem(isUserQueue = item.qid in userQueueIds, isAutoplay = item.sourceType == QueueSourceType.AUTO_SUGGESTED)
+            else originForQueueItem(
+                isUserQueue = item.qid in userQueueIds,
+                isAutoplay = item.sourceType == QueueSourceType.AUTO_SUGGESTED,
+                isSmart = item.isSmartRecommended,
+            )
 
         // Case 1: ExoPlayer is empty, forceReload requested (e.g., switching to offline file), or current track does not match state.current
         val exoCurrentId = player.currentMediaItem?.mediaId
@@ -178,8 +182,13 @@ object QueueExoAdapter {
 
     private const val ARTWORK_AHEAD = 2
 
-    internal fun originForQueueItem(isUserQueue: Boolean, isAutoplay: Boolean): EngineOrigin = when {
+    internal fun originForQueueItem(
+        isUserQueue: Boolean,
+        isAutoplay: Boolean,
+        isSmart: Boolean = false,
+    ): EngineOrigin = when {
         isUserQueue -> EngineOrigin.User
+        isSmart -> EngineOrigin.Smart
         isAutoplay -> EngineOrigin.Auto
         else -> EngineOrigin.Context
     }
