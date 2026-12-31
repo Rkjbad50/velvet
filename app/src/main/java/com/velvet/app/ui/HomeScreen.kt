@@ -1563,11 +1563,13 @@ fun HomeScreen(vm: HomeViewModel) {
             onPlayQuickPlay = { index ->
                 val q = dynamicHomeData.quickPlaySongs
                 if (q.isNotEmpty()) {
-                    PlayerConnection.startRadio(
-                        song = q[index.coerceIn(0, q.lastIndex)],
+                    val song = q[index.coerceIn(0, q.lastIndex)]
+                    PlayerConnection.play(
+                        songs = listOf(song),
+                        startIndex = 0,
                         attribution = PlaybackAttribution(
                             surface = RecommendationSurface.HOME_SONG_RAIL,
-                            mode = RecommendationMode.SONG_RADIO,
+                            mode = RecommendationMode.HOME_SONGS,
                             requestId = homeVisitRequestId,
                             shelfId = "quick_play",
                             resultPosition = index,
@@ -1578,11 +1580,13 @@ fun HomeScreen(vm: HomeViewModel) {
             onPlayBecause = { index ->
                 val q = dynamicHomeData.becauseSongs
                 if (q.isNotEmpty()) {
-                    PlayerConnection.startRadio(
-                        song = q[index.coerceIn(0, q.lastIndex)],
+                    val song = q[index.coerceIn(0, q.lastIndex)]
+                    PlayerConnection.play(
+                        songs = listOf(song),
+                        startIndex = 0,
                         attribution = PlaybackAttribution(
                             surface = RecommendationSurface.HOME_SONG_RAIL,
-                            mode = RecommendationMode.SONG_RADIO,
+                            mode = RecommendationMode.HOME_SONGS,
                             requestId = homeVisitRequestId,
                             shelfId = "because_you_listened",
                             resultPosition = index,
