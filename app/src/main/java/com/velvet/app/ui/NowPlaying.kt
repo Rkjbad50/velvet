@@ -33,6 +33,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -298,6 +300,7 @@ private fun NowPlayingArtworkCard(
             corner = artworkCorner,
             crossfade = false,
             memoryCacheKey = "np_art_${cardSong.id}",
+            fullResolution = true,
         )
         Box(
             Modifier
@@ -1010,10 +1013,12 @@ fun NowPlayingScreen(
                 val artSettleTracker = remember { SwipeSettleTracker() }
                 var pendingArtSettledSong by remember { mutableStateOf<Song?>(null) }
                 var artSettleEpoch by remember { mutableIntStateOf(0) }
+                var lastSettledBySwipeId by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(song.id) {
                     when (artSettleTracker.onSongChanged(song.id, System.currentTimeMillis())) {
                         SwipeSettleTracker.Outcome.SETTLED -> {
                             DiagnosticsLogger.i("SWIPE", "art settle=SETTLED songId=${song.id}")
+                            lastSettledBySwipeId = song.id
                             artDragAnim.snapTo(0f)
                             pendingArtSettledSong = null
                         }
@@ -1058,6 +1063,8 @@ fun NowPlayingScreen(
                                 coil3.SingletonImageLoader.get(context).enqueue(
                                     coil3.request.ImageRequest.Builder(context)
                                         .data(url)
+                                        .size(artPx, artPx)
+                                        .precision(coil3.size.Precision.INEXACT)
                                         .memoryCacheKey("np_art_${adj.id}")
                                         .build(),
                                 )
@@ -1227,24 +1234,67 @@ fun NowPlayingScreen(
                                 }
                             }
 
-                            androidx.compose.runtime.key("np_curr_${song.id}") {
-                                NowPlayingArtworkCard(
-                                    cardSong = song,
-                                    artworkSize = artworkSize,
-                                    artworkCorner = artworkCorner,
-                                    isDark = isDark,
-                                    artColor = artColor,
-                                    isPlaying = isPlaying,
-                                    modifier = Modifier.graphicsLayer {
-                                        val t = (offset / stridePx.coerceAtLeast(1f)).coerceIn(-1.4f, 1.4f)
-                                        translationX = offset
-                                        translationY = 28f * density.density * t * t
-                                        rotationZ = 7f * t
-                                        val s = artPlayScale * (1f - 0.06f * abs(t))
-                                        scaleX = s
-                                        scaleY = s
+                            val isManualSwipeSettle = lastSettledBySwipeId == song.id
+                            if (offset != 0f || isManualSwipeSettle) {
+                                androidx.compose.runtime.key("np_curr_${song.id}") {
+                                    NowPlayingArtworkCard(
+                                        cardSong = song,
+                                        artworkSize = artworkSize,
+                                        artworkCorner = artworkCorner,
+                                        isDark = isDark,
+                                        artColor = artColor,
+                                        isPlaying = isPlaying,
+                                        modifier = Modifier.graphicsLayer {
+                                            val t = (offset / stridePx.coerceAtLeast(1f)).coerceIn(-1.4f, 1.4f)
+                                            translationX = offset
+                                            translationY = 28f * density.density * t * t
+                                            rotationZ = 7f * t
+                                            val s = artPlayScale * (1f - 0.06f * abs(t))
+                                            scaleX = s
+                                            scaleY = s
+                                        },
+                                    )
+                                }
+                            } else {
+                                AnimatedContent(
+                                    targetState = song,
+                                    transitionSpec = {
+                                        val enter = slideInHorizontally(
+                                            animationSpec = tween(460, easing = FastOutSlowInEasing),
+                                            initialOffsetX = { fullWidth -> (fullWidth * 0.28f).toInt() },
+                                        ) + fadeIn(
+                                            animationSpec = tween(420, easing = FastOutSlowInEasing),
+                                        ) + scaleIn(
+                                            initialScale = 0.92f,
+                                            animationSpec = tween(460, easing = FastOutSlowInEasing),
+                                        )
+                                        val exit = slideOutHorizontally(
+                                            animationSpec = tween(460, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { fullWidth -> -(fullWidth * 0.28f).toInt() },
+                                        ) + fadeOut(
+                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                        ) + scaleOut(
+                                            targetScale = 0.92f,
+                                            animationSpec = tween(460, easing = FastOutSlowInEasing),
+                                        )
+                                        enter togetherWith exit
                                     },
-                                )
+                                    contentKey = { it.id },
+                                    label = "npAutoCoverTransition",
+                                ) { cardSong ->
+                                    NowPlayingArtworkCard(
+                                        cardSong = cardSong,
+                                        artworkSize = artworkSize,
+                                        artworkCorner = artworkCorner,
+                                        isDark = isDark,
+                                        artColor = artColor,
+                                        isPlaying = isPlaying,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = artPlayScale
+                                            scaleY = artPlayScale
+                                        },
+                                    )
+                                }
                             }
 
                             if (offset < -1f && shownNextSong != null) {

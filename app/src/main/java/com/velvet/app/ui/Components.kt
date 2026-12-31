@@ -165,10 +165,11 @@ fun Artwork(
     placeholder: ImageVector = AppIcons.MusicNote,
     crossfade: Boolean = true,
     memoryCacheKey: String? = null,
+    fullResolution: Boolean = false,
 ) {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val decodePx = (px / 2).coerceAtLeast(60)
+    val decodePx = if (fullResolution) px.coerceAtLeast(120) else (px / 2).coerceAtLeast(60)
     val sizedUrl = remember(url, px) { url?.let { thumbSized(it, px) } }
     var useRawFallback by remember(url) { mutableStateOf(false) }
     val activeUrl = if (useRawFallback) url?.takeIf { it.isNotBlank() } else sizedUrl
