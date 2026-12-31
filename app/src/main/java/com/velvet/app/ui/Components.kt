@@ -770,6 +770,10 @@ fun SongRow(
     }
 }
 
+private val songSheetLookupScope = kotlinx.coroutines.CoroutineScope(
+    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
@@ -781,7 +785,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
     val progress by downloads.progress.collectAsStateWithLifecycle()
     val nav = LocalNav.current
     val context = LocalContext.current
-    val sheetScope = rememberCoroutineScope()
+    val appContext = context.applicationContext
     var pickingPlaylist by remember(request) { mutableStateOf(request.startAtPlaylistPicker) }
     var showingInfo by remember(request) { mutableStateOf(false) }
     var pickingArtist by remember(request) { mutableStateOf(false) }
@@ -835,7 +839,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                     }
                 } else {
                     sheet.dismissThen {
-                        sheetScope.launch {
+                        songSheetLookupScope.launch {
                             val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 runCatching {
                                     matchArtistByName(
@@ -845,7 +849,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                                 }.getOrNull()
                             }
                             if (found != null) nav.open(Route.Artist(found), origin = artistOrigin)
-                            else android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
+                            else android.widget.Toast.makeText(appContext, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -891,7 +895,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                         SheetAction(AppIcons.Album, "Go to album") {
                             val albumOrigin = originRegistry?.peekBestOrigin()
                             sheet.dismissThen {
-                                sheetScope.launch {
+                                songSheetLookupScope.launch {
                                     val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                         runCatching {
                                             val q = "${song.album} ${song.artist}".trim()
@@ -899,7 +903,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                                         }.getOrNull()
                                     }
                                     if (found != null) nav.open(Route.Album(found), origin = albumOrigin)
-                                    else android.widget.Toast.makeText(context, "Album not found", android.widget.Toast.LENGTH_SHORT).show()
+                                    else android.widget.Toast.makeText(appContext, "Album not found", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
