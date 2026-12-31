@@ -1,5 +1,6 @@
 package com.velvet.app.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -689,6 +690,25 @@ internal fun QueueSheet(
     ) {
         PlayerConnection.playbackSourceSummary()
     }
+    val activePlaylistId = PlayerConnection.currentPlaylistId
+    val activeUserPlaylist = remember(libraryData.playlists, activePlaylistId) {
+        if (activePlaylistId.isNullOrBlank()) null
+        else libraryData.playlists.firstOrNull { it.id == activePlaylistId }
+    }
+    val activePlaylistSongIds = remember(activeUserPlaylist) {
+        activeUserPlaylist?.songs?.mapTo(HashSet()) { it.id } ?: emptySet()
+    }
+    val onAddSmartToPlaylist: ((Song) -> Unit)? = remember(activeUserPlaylist, activePlaylistSongIds, context, haptic) {
+        activeUserPlaylist?.let { playlist ->
+            { song: Song ->
+                if (song.id !in activePlaylistSongIds) {
+                    VelvetApp.library.addToPlaylist(playlist.id, song)
+                    haptic.tapFeedback()
+                    Toast.makeText(context, "Added to ${playlist.name}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val sheetShape = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
 
@@ -1064,6 +1084,9 @@ internal fun QueueSheet(
                                 selectedQids = if (qid in selectedQids) selectedQids - qid else selectedQids + qid
                                 haptic.tapFeedback()
                             },
+                            activePlaylistName = activeUserPlaylist?.name,
+                            activePlaylistSongIds = activePlaylistSongIds,
+                            onAddSmartToPlaylist = onAddSmartToPlaylist,
                             openMenu = openMenu,
                         )
                     }
@@ -1154,6 +1177,9 @@ internal fun QueueSheet(
                                 selectedQids = if (qid in selectedQids) selectedQids - qid else selectedQids + qid
                                 haptic.tapFeedback()
                             },
+                            activePlaylistName = activeUserPlaylist?.name,
+                            activePlaylistSongIds = activePlaylistSongIds,
+                            onAddSmartToPlaylist = onAddSmartToPlaylist,
                             openMenu = openMenu,
                         )
                     } else if (displayUserQueue.isEmpty()) {
@@ -1283,6 +1309,9 @@ private fun LazyListScope.spotifyQueueSectionItems(
     onHandleBoundsChanged: (String, Rect, Boolean) -> Unit,
     onHandleDispose: (String) -> Unit,
     onToggleSelect: (String) -> Unit,
+    activePlaylistName: String? = null,
+    activePlaylistSongIds: Set<String> = emptySet(),
+    onAddSmartToPlaylist: ((Song) -> Unit)? = null,
     openMenu: (SongMenuRequest) -> Unit,
 ) {
     itemsIndexed(items, key = { _, item -> item.qid }) { index, item ->
@@ -1329,6 +1358,9 @@ private fun LazyListScope.spotifyQueueSectionItems(
             onRemove = { PlayerConnection.removeItem(item.qid) },
             onMoveUp = { PlayerConnection.reorder(item.qid, index - 1) },
             onMoveDown = { PlayerConnection.reorder(item.qid, index + 1) },
+            isSavedInActivePlaylist = item.song.id in activePlaylistSongIds,
+            activePlaylistName = activePlaylistName,
+            onAddSmartToPlaylist = onAddSmartToPlaylist,
             onMenuClick = {
                 openMenu(
                     SongMenuRequest(
@@ -1554,6 +1586,9 @@ private fun LazyItemScope.SpotifyQueueRow(
     onRemove: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    isSavedInActivePlaylist: Boolean = false,
+    activePlaylistName: String? = null,
+    onAddSmartToPlaylist: ((Song) -> Unit)? = null,
     onMenuClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1612,10 +1647,10 @@ private fun LazyItemScope.SpotifyQueueRow(
     val addUnderlayColor = velvetColors.swipeAdd
     val removeUnderlayColor = velvetColors.danger
     val addOnColor = readableOnAccent(addUnderlayColor)
-    val rowSurfaceColor = if (isSelected) {
-        velvetColors.accent.copy(alpha = 0.08f)
-    } else {
-        velvetColors.background
+    val rowSurfaceColor = when {
+        isSelected -> velvetColors.accent.copy(alpha = 0.08f)
+        item.isSmartRecommended -> androidx.compose.ui.graphics.lerp(velvetColors.background, velvetColors.accent, 0.055f)
+        else -> velvetColors.background
     }
 
     Box(
@@ -1839,6 +1874,9 @@ private fun LazyItemScope.SpotifyQueueRow(
             isDraggingVisual = isDragging,
             checkboxContentDescription = "Selected",
             onToggleSelect = onToggleSelect,
+            isSavedInActivePlaylist = isSavedInActivePlaylist,
+            activePlaylistName = activePlaylistName,
+            onAddSmartToPlaylist = onAddSmartToPlaylist,
             onMenuClick = onMenuClick,
             menuContentDescription = "More options",
             onHandlePositioned = { coords ->
@@ -1894,6 +1932,9 @@ private fun QueueRowBody(
     isDraggingVisual: Boolean,
     checkboxContentDescription: String?,
     onToggleSelect: (() -> Unit)?,
+    isSavedInActivePlaylist: Boolean = false,
+    activePlaylistName: String? = null,
+    onAddSmartToPlaylist: ((Song) -> Unit)? = null,
     onMenuClick: (() -> Unit)?,
     menuContentDescription: String?,
     onHandlePositioned: ((LayoutCoordinates) -> Unit)?,
@@ -1959,14 +2000,34 @@ private fun QueueRowBody(
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.isSmartRecommended) {
-                    Icon(
-                        AppIcons.Sparkles,
-                        contentDescription = "Smart Shuffle suggestion",
-                        tint = velvetColors.accent,
+                    Row(
                         modifier = Modifier
-                            .size(12.dp)
-                            .padding(end = 3.dp),
-                    )
+                            .clip(RoundedCornerShape(50))
+                            .background(velvetColors.accent.copy(alpha = 0.16f))
+                            .border(0.5.dp, velvetColors.accent.copy(alpha = 0.34f), RoundedCornerShape(50))
+                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            AppIcons.Sparkles,
+                            contentDescription = "Smart Shuffle suggestion",
+                            tint = velvetColors.accent,
+                            modifier = Modifier.size(10.dp),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "Smart",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.2.sp,
+                                lineHeight = 12.sp,
+                            ),
+                            color = velvetColors.accent,
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                 }
                 Text(
                     text = item.song.artist,
@@ -1975,6 +2036,62 @@ private fun QueueRowBody(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+
+        if (item.isSmartRecommended && onAddSmartToPlaylist != null) {
+            val playlistLabel = activePlaylistName ?: "playlist"
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = !isDraggingVisual && !isSavedInActivePlaylist,
+                        role = Role.Button,
+                        onClick = { onAddSmartToPlaylist(item.song) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedContent(
+                    targetState = isSavedInActivePlaylist,
+                    transitionSpec = {
+                        (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = tween(180))) togetherWith
+                            (fadeOut(tween(110)) + scaleOut(targetScale = 0.72f, animationSpec = tween(110)))
+                    },
+                    label = "smart_add_to_playlist",
+                ) { saved ->
+                    if (saved) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(velvetColors.accent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "Saved to $playlistLabel",
+                                tint = velvetColors.onAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .border(1.6.dp, velvetColors.accent.copy(alpha = 0.90f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = "Add to $playlistLabel",
+                                tint = velvetColors.accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
