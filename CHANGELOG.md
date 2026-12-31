@@ -4,6 +4,18 @@ All notable changes to **VELVET** are documented in this file.
 
 ---
 
+## [v2.0.5] - 2027-01-01
+
+### Added
+- **Automatic 3-Way JioSaavn Resolution**: Keeps `search.getResults` as primary and automatically falls back through `autocomplete.get` → `song.getDetails` and `content.getAlbumDetails` when primary search returns empty/fails, preserving real `AAC 320K` playback with YouTube Music as final fallback.
+- **Developer Options Toggle**: Added toggleable **JioSaavn album fallback** switch (`jioSaavnAlbumFallback`, default ON).
+
+### Changed
+- **Dependency Updates**: Upgraded `androidx.activity:activity-compose` (`1.9.3` → `1.13.0`), `androidx.lifecycle:lifecycle-viewmodel-compose` (`2.8.7` → `2.11.1`), and `androidx.lifecycle:lifecycle-runtime-compose` (`2.8.7` → `2.11.1`).
+- **Automatic Backup Default**: Set `autoBackup` default to `false` (off by default on fresh installs).
+
+---
+
 ## [v2.0.4] - 2026-12-31
 
 ### Added

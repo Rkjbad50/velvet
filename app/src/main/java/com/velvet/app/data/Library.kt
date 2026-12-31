@@ -79,7 +79,7 @@ data class LibraryData(
     /** Look lyrics up on LRCLIB automatically (sends title and artist to lrclib.net). */
     val autoLyrics: Boolean = true,
     /** Keep a copy of the library in Download/VELVET so it survives uninstalling. */
-    val autoBackup: Boolean = true,
+    val autoBackup: Boolean = false,
     val eq: EqSettings = EqSettings(),
     val themeId: String = "velvet_aeri",
     val reduceAnimations: Boolean = false,

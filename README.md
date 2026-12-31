@@ -1,6 +1,6 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v2.0.4-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.5-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -8,7 +8,18 @@ An ad-free Android music streaming and offline playback app built with Kotlin, J
 
 ---
 
-## Current Release — v2.0.4
+## Current Release — v2.0.5 (Build 405)
+
+VELVET v2.0.5 upgrades JioSaavn resolution with automatic 3-way endpoint switching (`search.getResults` → `song.getDetails` → `content.getAlbumDetails`) to keep real `AAC 320K` streaming reliable even when one endpoint returns empty, plus updated AndroidX dependencies.
+
+### What's New in v2.0.5
+
+- **Automatic 3-Way JioSaavn Source Switching** — Uses `search.getResults` as the fast primary path and automatically switches to `autocomplete.get` → `song.getDetails` and `content.getAlbumDetails` whenever primary search returns empty or fails, keeping genuine `AAC 320K` streams working seamlessly with YouTube Music as final fallback.
+- **Developer Options Toggle** — Added a **JioSaavn album fallback** switch inside Developer Options so the backup resolver can be turned on or off anytime without rebuilding.
+- **Updated Core Libraries** — Upgraded `androidx.activity:activity-compose` to `1.13.0` and `androidx.lifecycle` Compose libraries to `2.11.1`.
+- **Automatic Backup Off by Default** — Fresh installs keep Automatic Backup disabled until explicitly turned on in Settings.
+
+### Previously in v2.0.4 (Build 402)
 
 VELVET v2.0.4 unifies playback, queue syncing, autoplay, and radio onto a single clean engine path, restores crisp full-resolution cover art on Now Playing with smooth automatic card transitions, fixes audio cache management, and trims ~2,200 lines of legacy code for a lighter, faster app.
 

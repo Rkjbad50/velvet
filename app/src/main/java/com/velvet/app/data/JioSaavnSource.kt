@@ -340,9 +340,10 @@ object JioSaavnSource {
         targetDurationSec: Int,
     ): CandidateMatch? {
         val queries = listOfNotNull(cleanTitleEncoded, encodedQuery).distinct()
+        val songIds = LinkedHashSet<String>()
         val albumIds = LinkedHashSet<String>()
         for (q in queries) {
-            if (albumIds.size >= 3) break
+            if (songIds.size >= 5 && albumIds.size >= 3) break
             val acReq = Request.Builder()
                 .url(AUTOCOMPLETE_URL + q)
                 .header("User-Agent", USER_AGENT)
@@ -358,9 +359,18 @@ object JioSaavnSource {
             if (topArr != null) {
                 for (i in 0 until topArr.size) {
                     val item = topArr.getObject(i) ?: continue
-                    if (item.getString("type") == "album") {
-                        item.getString("id")?.takeIf { it.isNotBlank() }?.let { albumIds += it }
+                    val id = item.getString("id")?.takeIf { it.isNotBlank() } ?: continue
+                    when (item.getString("type")) {
+                        "song" -> if (songIds.size < 5) songIds += id
+                        "album" -> if (albumIds.size < 3) albumIds += id
                     }
+                }
+            }
+            val songArr = acRoot.getObject("songs")?.getArray("data")
+            if (songArr != null) {
+                for (i in 0 until songArr.size) {
+                    if (songIds.size >= 5) break
+                    songArr.getObject(i)?.getString("id")?.takeIf { it.isNotBlank() }?.let { songIds += it }
                 }
             }
             val albArr = acRoot.getObject("albums")?.getArray("data")
@@ -370,11 +380,33 @@ object JioSaavnSource {
                     albArr.getObject(i)?.getString("id")?.takeIf { it.isNotBlank() }?.let { albumIds += it }
                 }
             }
-            if (albumIds.isNotEmpty()) break
+            if (songIds.isNotEmpty() || albumIds.isNotEmpty()) break
         }
-        if (albumIds.isEmpty()) return null
+        if (songIds.isEmpty() && albumIds.isEmpty()) return null
 
         val combined = com.grack.nanojson.JsonArray()
+        // Backup #1: autocomplete song hits -> song.getDetails (returns 320kbps + encrypted_media_url)
+        if (songIds.isNotEmpty()) {
+            val detReq = Request.Builder()
+                .url(DETAILS_API_URL + songIds.joinToString(","))
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .build()
+            val detBody = runCatching {
+                httpClient.newCall(detReq).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            }.getOrNull()
+            if (detBody != null) {
+                val songs = runCatching { JsonParser.`object`().from(detBody).getArray("songs") }.getOrNull()
+                if (songs != null) {
+                    for (i in 0 until songs.size) {
+                        songs.getObject(i)?.let { combined.add(it) }
+                    }
+                }
+            }
+        }
+        // Backup #2: autocomplete album hits -> content.getAlbumDetails
         for (albumId in albumIds) {
             val albReq = Request.Builder()
                 .url(ALBUM_DETAILS_URL + albumId)
