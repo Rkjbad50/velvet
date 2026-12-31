@@ -4,6 +4,31 @@ All notable changes to **VELVET** are documented in this file.
 
 ---
 
+## [v2.0.4] - 2026-12-31
+
+### Added
+- **Full-Resolution Now Playing Cover Art**: Added optional `fullResolution` mode to `Artwork()` so Now Playing and its adjacent preload render at full crisp resolution while keeping list and grid artwork downscaled.
+- **Smooth Auto Track Card Transition**: Added smooth horizontal slide, fade, and subtle scale transition (`460ms FastOutSlowInEasing`) on Now Playing cover art during Autoplay and Crossfade transitions without interfering with manual swipes.
+
+### Changed
+- **Unified Playback & Queue Engine**: Queue sheet now mirrors the active player timeline 1-to-1 with strict track-switch guarding (no duplicate carry-over).
+- **Strict Autoplay OFF Handling**: Turning Autoplay OFF immediately cancels in-flight refills and removes upcoming auto-queued tracks so playback stops cleanly when the current track ends.
+- **Rebuilt Radio System**: Replaced legacy radio and floating banner animation with streamlined manual Song Radio and Artist Radio; Quick Play and Because You Listened now play songs normally.
+- **Accurate Cache Controls**: Switched Settings and Developer Options cache size and clear actions to the active audio cache (`EngineSongCache`).
+- **Major Cleanup**: Deleted legacy `PlaybackService.kt`, `PlaybackEngineFlag.kt`, `RadioNotificationBanner.kt`, and dead legacy code paths (~2,200 lines removed).
+
+---
+
+## [v2.0.3] - 2026-12-30
+
+### Added
+- Rebuilt playback engine with seamless zero-restart crossfading and live resolved quality badges.
+- Complete stop on clear from Android Recents (`android:stopWithTask="true"`).
+- Redesigned modular Home screen, recommendation-driven 2-page Speed Dial, fixed-height Quick Play carousel, and Arrange Home drag reordering.
+- Dynamic Browse Moods & Genres corner artwork, AudioFX / UHQ Upscaler wiring with shared crossfade session, and lockscreen / notification artwork and Like button improvements.
+
+---
+
 ## [v2.0.2] - 2026-12-30
 
 ### Changed

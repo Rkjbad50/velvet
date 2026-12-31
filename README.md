@@ -1,6 +1,6 @@
 # VELVET
 
-[![Version](https://img.shields.io/badge/version-v2.0.3-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.4-orange.svg)](https://github.com/Rkjbad50/velvet/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%209%2B%20(API%2028%2B)-green.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -8,11 +8,21 @@ An ad-free Android music streaming and offline playback app built with Kotlin, J
 
 ---
 
-## Current Release — v2.0.3
+## Current Release — v2.0.4 (Build 402)
 
-VELVET v2.0.3 brings a completely rebuilt playback engine with true zero-restart crossfading, a redesigned modular Home screen with smart recommendation-driven Speed Dial and Arrange Home drag reordering, live quality badges, parallel lyrics loading, and clean shutdown when cleared from Recents.
+VELVET v2.0.4 unifies playback, queue syncing, autoplay, and radio onto a single clean engine path, restores crisp full-resolution cover art on Now Playing with smooth automatic card transitions, fixes audio cache management, and trims ~2,200 lines of legacy code for a lighter, faster app.
 
-### What's New in v2.0.3
+### What's New in v2.0.4
+
+- **Single Unified Playback & Queue Engine** — Queue sheet now mirrors the active player timeline 1-to-1 with zero duplicate carry-over across track changes.
+- **Strict Autoplay Control** — Turning Autoplay OFF immediately cancels pending refills and removes upcoming auto-queued tracks so playback stops cleanly at the end of the current song.
+- **Rebuilt Radio System** — Streamlined manual Song Radio and Artist Radio without the floating radio banner animation. Tapping Quick Play or Because You Listened plays tracks normally instead of forcing radio mode.
+- **Full-Resolution Now Playing Cover Art** — Now Playing renders crisp full-resolution artwork (and preloads adjacent tracks at full resolution) while keeping list and grid thumbnails lightweight elsewhere.
+- **Smooth Auto Track Transitions** — Automatic track changes during Autoplay and Crossfade animate with a smooth horizontal card slide, fade, and subtle scale transition.
+- **Accurate Cache Management** — Settings and Developer Options cache size and clear actions now directly manage the active audio cache.
+- **Major Codebase Cleanup** — Removed legacy playback service, dead engine flags, and unused code paths (~2,200 lines removed) for a lighter, more maintainable release (`~8.59 MB`).
+
+### Previously in v2.0.3
 
 - **Rebuilt Playback Engine & Seamless Crossfade** — New `EnginePlaybackService` with `EngineSwapPlayer` deck handoff eliminates track restarts, UI freezes, and audio-focus drops across transitions. Streams JioSaavn `320K AAC` as primary with resilient multi-tier fallback, 403/410 refresh-and-switch recovery, network-loss pause/resume, and single-path `RDAMVM` endless autoplay.
 - **Complete Stop on Clear from Recents** — Clearing VELVET from the Android Recents switcher now immediately cancels active tasks, persists the queue, pauses/stops playback, removes the foreground notification, and stops the service cleanly (`android:stopWithTask="true"`).
