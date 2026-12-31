@@ -24,8 +24,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.velvet.app.data.AlbumRef
+import com.velvet.app.data.AppDisplayLocale
 import com.velvet.app.data.ArtistCredit
 import com.velvet.app.data.ArtistRef
+import com.velvet.app.data.YouTubeMusicInnertube
+import com.velvet.app.diagnostics.DiagnosticsLogger
+import com.velvet.app.search.SearchFilter
+import com.velvet.app.search.VelvetSearch
 import com.velvet.app.data.Song
 import com.velvet.app.data.StreamResolver
 import com.velvet.app.search.BrowseCard
@@ -116,14 +121,67 @@ internal fun resolveArtistOptions(song: Song): List<ArtistCredit> {
     }
 }
 
-/** Matches an artist search result by exact normalized name first, then substring fallback. */
+/** Matches an artist search result by normalized score (handles punctuation, spacing, and token order). */
 internal fun matchArtistByName(artistName: String, cards: List<BrowseCard>): ArtistRef? {
-    val target = artistName.trim().lowercase(Locale.ROOT)
+    val target = artistName.trim()
     if (target.isEmpty()) return null
     val artists = cards.mapNotNull { (it.target as? BrowseTarget.ArtistTarget)?.artist }
-    return artists.firstOrNull { it.name.trim().lowercase(Locale.ROOT) == target }
-        ?: artists.firstOrNull { it.name.trim().lowercase(Locale.ROOT).contains(target) }
-        ?: artists.firstOrNull { target.contains(it.name.trim().lowercase(Locale.ROOT)) }
+    return pickBestArtistMatch(target, artists)
+}
+
+private fun pickBestArtistMatch(artistName: String, candidates: List<ArtistRef>): ArtistRef? {
+    if (candidates.isEmpty()) return null
+    val target = artistName.trim().lowercase(Locale.ROOT)
+    val bestScored = candidates
+        .map { it to YouTubeMusicInnertube.artistMatchScore(artistName, it.name) }
+        .maxByOrNull { it.second }
+    if (bestScored != null && bestScored.second >= 60) return bestScored.first
+    return candidates.firstOrNull { it.name.trim().lowercase(Locale.ROOT) == target }
+        ?: candidates.firstOrNull { it.name.trim().lowercase(Locale.ROOT).contains(target) }
+        ?: candidates.firstOrNull { target.contains(it.name.trim().lowercase(Locale.ROOT)) }
+}
+
+/**
+ * Fast, resilient 3-tier artist resolver for "Go to artist":
+ * 1. Direct InnerTube artist search (`searchArtists`, 1 call, scored matching)
+ * 2. Filtered YTM Artists tab (`VelvetSearch.searchCards(..., ARTISTS)`)
+ * 3. Relaxed InnerTube artist search (`relaxed = true`) for channels missing strict artist pageType
+ */
+internal suspend fun resolveArtistByName(artistName: String): ArtistRef? {
+    val clean = artistName.trim()
+    if (clean.isEmpty()) return null
+    val gl = AppDisplayLocale.gl()
+    val hl = AppDisplayLocale.hl()
+
+    val direct = runCatching {
+        YouTubeMusicInnertube.searchArtists(clean, limit = 15, glOverride = gl, hlOverride = hl)
+    }.getOrDefault(emptyList())
+    pickBestArtistMatch(clean, direct)?.let {
+        DiagnosticsLogger.i("GoToArtist", "tier1 matched '$clean' -> '${it.name}' (${it.url})")
+        return it
+    }
+
+    val filteredCards = runCatching {
+        VelvetSearch.searchCards(clean, SearchFilter.ARTISTS, gl, hl)
+    }.getOrDefault(emptyList())
+    matchArtistByName(clean, filteredCards)?.let {
+        DiagnosticsLogger.i("GoToArtist", "tier2 matched '$clean' -> '${it.name}' (${it.url})")
+        return it
+    }
+
+    val relaxed = runCatching {
+        YouTubeMusicInnertube.searchArtists(clean, limit = 15, glOverride = gl, hlOverride = hl, relaxed = true)
+    }.getOrDefault(emptyList())
+    pickBestArtistMatch(clean, relaxed)?.let {
+        DiagnosticsLogger.i("GoToArtist", "tier3 matched '$clean' -> '${it.name}' (${it.url})")
+        return it
+    }
+
+    DiagnosticsLogger.w(
+        "GoToArtist",
+        "no match for '$clean' (direct=${direct.size}, filtered=${filteredCards.size}, relaxed=${relaxed.size})",
+    )
+    return null
 }
 
 /** Matches an artist search result by normalized primary artist name. */

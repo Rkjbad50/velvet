@@ -841,12 +841,7 @@ fun SongActionsSheet(request: SongMenuRequest, onDismiss: () -> Unit) {
                     sheet.dismissThen {
                         songSheetLookupScope.launch {
                             val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                runCatching {
-                                    matchArtistByName(
-                                        credit.name,
-                                        com.velvet.app.search.VelvetSearch.searchAll(credit.name).artists,
-                                    )
-                                }.getOrNull()
+                                resolveArtistByName(credit.name)
                             }
                             if (found != null) nav.open(Route.Artist(found), origin = artistOrigin)
                             else android.widget.Toast.makeText(appContext, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
