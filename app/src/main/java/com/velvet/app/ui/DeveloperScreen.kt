@@ -466,6 +466,31 @@ fun DeveloperScreen(onBack: () -> Unit) {
                     onCheckedChange = { VelvetApp.library.setVerboseLogging(it) },
                 )
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "JioSaavn album fallback",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = velvetColors.text,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Temp AAC 320K fix: use autocomplete albums when search returns empty",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = velvetColors.muted,
+                    )
+                }
+                Switch(
+                    checked = libraryData.jioSaavnAlbumFallback,
+                    onCheckedChange = { VelvetApp.library.setJioSaavnAlbumFallback(it) },
+                )
+            }
             Button(
                 onClick = {
                     scope.launch { DiagnosticRunner.runDiagnostics(context) }

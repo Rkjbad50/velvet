@@ -37,6 +37,10 @@ object JioSaavnSource {
         "https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&pids="
     private const val WEBAPI_GET_URL =
         "https://www.jiosaavn.com/api.php?__call=webapi.get&_format=json&_marker=0&api_version=4&ctx=web6dot0&includeMetaTags=0&type="
+    private const val AUTOCOMPLETE_URL =
+        "https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&api_version=4&ctx=web6dot0&query="
+    private const val ALBUM_DETAILS_URL =
+        "https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&albumid="
     private const val DES_KEY = "38346591"
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -267,12 +271,25 @@ object JioSaavnSource {
         }
         val body = fetched ?: return null
 
-        val match = findBestMatch(
+        var match = findBestMatch(
             json = body,
             targetTitle = title,
             targetArtist = artist,
             targetDurationSec = durationSec,
         )
+        if (match == null) {
+            val useFallback = runCatching { com.velvet.app.VelvetApp.library.data.value.jioSaavnAlbumFallback }.getOrDefault(false)
+            if (useFallback) {
+                match = resolveViaAlbumFallback(
+                    httpClient = httpClient,
+                    encodedQuery = encoded,
+                    cleanTitleEncoded = runCatching { URLEncoder.encode(cleanTitle, "UTF-8") }.getOrNull(),
+                    targetTitle = title,
+                    targetArtist = artist,
+                    targetDurationSec = durationSec,
+                )
+            }
+        }
         if (match == null) {
             // Only cache a negative miss when JSON parsed cleanly with a valid results array
             val hasValidResults = runCatching { JsonParser.`object`().from(body).getArray("results") != null }.getOrDefault(false)
@@ -309,6 +326,75 @@ object JioSaavnSource {
         val has320: Boolean,
     )
 
+    /**
+     * Temporary fallback when JioSaavn's `search.getResults` returns empty:
+     * queries `autocomplete.get` for matching album IDs and inspects `content.getAlbumDetails`
+     * with the exact same [findBestMatch] scoring rules. Toggleable in Developer Options.
+     */
+    private fun resolveViaAlbumFallback(
+        httpClient: OkHttpClient,
+        encodedQuery: String,
+        cleanTitleEncoded: String?,
+        targetTitle: String,
+        targetArtist: String,
+        targetDurationSec: Int,
+    ): CandidateMatch? {
+        val queries = listOfNotNull(cleanTitleEncoded, encodedQuery).distinct()
+        val albumIds = LinkedHashSet<String>()
+        for (q in queries) {
+            if (albumIds.size >= 3) break
+            val acReq = Request.Builder()
+                .url(AUTOCOMPLETE_URL + q)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .build()
+            val acBody = runCatching {
+                httpClient.newCall(acReq).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            }.getOrNull() ?: continue
+            val acRoot = runCatching { JsonParser.`object`().from(acBody) }.getOrNull() ?: continue
+            val topArr = acRoot.getObject("topquery")?.getArray("data")
+            if (topArr != null) {
+                for (i in 0 until topArr.size) {
+                    val item = topArr.getObject(i) ?: continue
+                    if (item.getString("type") == "album") {
+                        item.getString("id")?.takeIf { it.isNotBlank() }?.let { albumIds += it }
+                    }
+                }
+            }
+            val albArr = acRoot.getObject("albums")?.getArray("data")
+            if (albArr != null) {
+                for (i in 0 until albArr.size) {
+                    if (albumIds.size >= 3) break
+                    albArr.getObject(i)?.getString("id")?.takeIf { it.isNotBlank() }?.let { albumIds += it }
+                }
+            }
+            if (albumIds.isNotEmpty()) break
+        }
+        if (albumIds.isEmpty()) return null
+
+        val combined = com.grack.nanojson.JsonArray()
+        for (albumId in albumIds) {
+            val albReq = Request.Builder()
+                .url(ALBUM_DETAILS_URL + albumId)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .build()
+            val albBody = runCatching {
+                httpClient.newCall(albReq).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
+                }
+            }.getOrNull() ?: continue
+            val list = runCatching { JsonParser.`object`().from(albBody).getArray("list") }.getOrNull() ?: continue
+            for (i in 0 until list.size) {
+                list.getObject(i)?.let { combined.add(it) }
+            }
+        }
+        if (combined.isEmpty()) return null
+        return findBestMatchFromArray(combined, targetTitle, targetArtist, targetDurationSec)
+    }
+
     internal fun findBestMatch(
         json: String,
         targetTitle: String,
@@ -317,6 +403,15 @@ object JioSaavnSource {
     ): CandidateMatch? {
         val root = runCatching { JsonParser.`object`().from(json) }.getOrNull() ?: return null
         val results = root.getArray("results") ?: return null
+        return findBestMatchFromArray(results, targetTitle, targetArtist, targetDurationSec)
+    }
+
+    private fun findBestMatchFromArray(
+        results: com.grack.nanojson.JsonArray,
+        targetTitle: String,
+        targetArtist: String,
+        targetDurationSec: Int,
+    ): CandidateMatch? {
 
         val wantedTitleNorm = normalize(cleanTitle(targetTitle))
         if (wantedTitleNorm.isBlank()) return null

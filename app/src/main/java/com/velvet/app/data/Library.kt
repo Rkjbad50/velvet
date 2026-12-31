@@ -96,6 +96,7 @@ data class LibraryData(
     val developerOptionsUnlocked: Boolean = false,
     val selfHealingEnabled: Boolean = true,
     val newPlaybackEngine: Boolean = true,
+    val jioSaavnAlbumFallback: Boolean = true,
     val includePrereleases: Boolean = false,
     val autoUpdateCheck: Boolean = true,
     val skipNearDuplicatesInShuffle: Boolean = true,
@@ -880,6 +881,8 @@ class Library(dir: File) {
     fun setSelfHealing(enabled: Boolean) = update { it.copy(selfHealingEnabled = enabled) }
 
     fun setNewPlaybackEngine(enabled: Boolean) = update { it.copy(newPlaybackEngine = enabled) }
+
+    fun setJioSaavnAlbumFallback(enabled: Boolean) = update { it.copy(jioSaavnAlbumFallback = enabled) }
 
     fun setIncludePrereleases(include: Boolean) = update { it.copy(includePrereleases = include) }
 
