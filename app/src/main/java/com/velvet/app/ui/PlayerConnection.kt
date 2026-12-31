@@ -1299,8 +1299,17 @@ object PlayerConnection {
             try {
                 val rawCandidates = ArrayList<Song>()
                 for (seed in seeds) {
+                    val ytSeedId = if (com.velvet.app.data.JioSaavnSource.isJioSaavnId(seed.id)) {
+                        runCatching {
+                            val q = "${seed.title} ${seed.artist}".trim()
+                            com.velvet.app.data.YouTubeMusicInnertube.searchSongs(q).firstOrNull()?.id
+                        }.getOrNull()
+                    } else {
+                        seed.id
+                    }
+                    if (ytSeedId.isNullOrBlank()) continue
                     val radio = runCatching {
-                        com.velvet.app.search.VelvetBrowse.radio(videoId = seed.id, limit = 15)
+                        com.velvet.app.search.VelvetBrowse.radio(videoId = ytSeedId, limit = 15)
                     }.getOrDefault(emptyList())
                     rawCandidates.addAll(radio)
                 }
@@ -1334,7 +1343,7 @@ object PlayerConnection {
                         syncToExoPlayer()
                         com.velvet.app.diagnostics.DiagnosticsLogger.i(
                             "SmartShuffle",
-                            "Woven total=${woven.size} smart=$smartCount seeds=${seeds.size}",
+                            "Woven total=${woven.size} smart=$smartCount raw=${rawCandidates.size} filtered=${filtered.size} seeds=${seeds.size}",
                         )
                     }
                 }
