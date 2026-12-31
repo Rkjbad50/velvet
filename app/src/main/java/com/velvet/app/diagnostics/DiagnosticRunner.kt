@@ -13,7 +13,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.velvet.app.VelvetApp
 import com.velvet.app.data.StreamResolver
 import com.velvet.app.data.YtDownloader
-import com.velvet.app.playback.PlaybackService
+import com.velvet.app.engine.EngineSongCache
 import com.velvet.app.playback.songUri
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -299,7 +299,7 @@ object DiagnosticRunner {
         var player: ExoPlayer? = null
         try {
             val cached = CacheDataSource.Factory()
-                .setCache(PlaybackService.cache(context))
+                .setCache(EngineSongCache.get(context))
                 .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(VelvetApp.http))
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             val routed = DefaultDataSource.Factory(context, cached)

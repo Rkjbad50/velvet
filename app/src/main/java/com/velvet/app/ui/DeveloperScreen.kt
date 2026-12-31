@@ -72,7 +72,7 @@ import com.velvet.app.diagnostics.DiagnosticsVerdict
 import com.velvet.app.diagnostics.LastErrorInfo
 import com.velvet.app.diagnostics.LastErrorTracker
 import com.velvet.app.diagnostics.LogEntry
-import com.velvet.app.playback.PlaybackService
+import com.velvet.app.engine.EnginePlaybackService
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -554,7 +554,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                 title = "Re-resolve Current Song & Retry",
                 subtitle = "Forces fresh audio resolution for the current track",
                 onClick = {
-                    PlaybackService.reResolveAndRetryCurrent()
+                    EnginePlaybackService.reloadCurrent()
                     Toast.makeText(context, "Re-resolving track...", Toast.LENGTH_SHORT).show()
                 },
             )

@@ -76,11 +76,7 @@ object QueueExoAdapter {
         // Case 1: ExoPlayer is empty, forceReload requested (e.g., switching to offline file), or current track does not match state.current
         val exoCurrentId = player.currentMediaItem?.mediaId
         if (forceReload || player.mediaItemCount == 0 || exoCurrentId != currentItem.song.id) {
-            // Never nuke a freshly swapped live crossfade deck back to 0:00 during userQueue/upNext reconciliation!
-            if (!forceReload && startPositionMs == 0L && PlaybackService.isWithinCrossfadeSwapGrace(exoCurrentId)) {
-                syncPlaybackModes(player, state)
-                return
-            }
+            // Old PlaybackService crossfade swap grace check removed (EngineCrossfader handles swaps directly).
             val allItems = (listOf(currentItem) + targetUpcoming).mapIndexed { i, item ->
                 item.song.toMediaItem(
                     radio = isRadio && i == 0,

@@ -41,7 +41,7 @@ import com.velvet.app.engine.engineOrigin
 import com.velvet.app.playback.DismissedTrackRegistry
 import com.velvet.app.playback.PersistedPlaybackState
 import com.velvet.app.playback.PlaybackCheckpointScheduler
-import com.velvet.app.playback.PlaybackService
+import com.velvet.app.engine.EnginePlaybackService
 import com.velvet.app.playback.PlaybackStateManager
 import com.velvet.app.playback.PlaylistStart
 import com.velvet.app.playback.QueueConsistencyGate
@@ -468,7 +468,7 @@ object PlayerConnection {
         startPositionMs: Long = 0L,
         forceReload: Boolean = false,
     ) {
-        val directPlayer = controller ?: PlaybackService.player
+        val directPlayer = controller ?: EnginePlaybackService.activeServicePlayer
         val parentArt = activeParentAlbumArt
         pendingExpectedExoSongId = queueManager.current?.id
         pendingExpectedExoUntilMs = monoNowMs() + 900L
@@ -479,7 +479,7 @@ object PlayerConnection {
             startPositionMs == 0L &&
             playlistStart == null
         val syncBlock: () -> Unit = {
-            val targetPlayer = controller ?: PlaybackService.player
+            val targetPlayer = controller ?: EnginePlaybackService.activeServicePlayer
             if (targetPlayer != null) {
                 QueueExoAdapter.syncToExoPlayer(
                     player = targetPlayer,
@@ -1195,7 +1195,7 @@ object PlayerConnection {
         val targetSong = preparedSongs.getOrNull(startIndex) ?: preparedSongs.firstOrNull()
         val isSameTrackReplay = targetSong != null &&
             (current?.id == targetSong.id ||
-                (controller ?: PlaybackService.player)?.currentMediaItem?.mediaId == targetSong.id)
+                (controller ?: EnginePlaybackService.activeServicePlayer)?.currentMediaItem?.mediaId == targetSong.id)
         if (isSameTrackReplay) {
             // Spotify-style behavior: tapping the currently playing track treats it as a fresh play from 0:00.
             savedInitialPositionMs = 0L
@@ -1205,7 +1205,7 @@ object PlayerConnection {
             optimisticPlayUntilMs = monoNowMs() + 750L
             playWhenReady = true
             isPlaying = true
-            val activePlayer = controller ?: PlaybackService.player
+            val activePlayer = controller ?: EnginePlaybackService.activeServicePlayer
             if (activePlayer != null) {
                 activePlayer.seekTo(0L)
                 activePlayer.playWhenReady = true
@@ -1677,7 +1677,7 @@ object PlayerConnection {
     fun setHiRes(on: Boolean) {
         VelvetApp.library.setDataSaver(!on)
         StreamResolver.dataSaver = !on
-        PlaybackService.reloadCurrent()
+        EnginePlaybackService.reloadCurrent()
     }
 
     fun next() {
@@ -1694,8 +1694,8 @@ object PlayerConnection {
     }
 
     private fun performNextAdvance(): AdvanceOutcome {
-        PlaybackService.cancelCrossfadeNow("manual_next")
-        val activeP = controller ?: PlaybackService.player
+        EnginePlaybackService.cancelCrossfadeNow()
+        val activeP = controller ?: EnginePlaybackService.activeServicePlayer
         activeP?.let { reconcileFromPlayer(it, source = "before_next", force = true) }
         val outgoing = current ?: queueManager.current
         val outgoingPos = activeP?.currentPosition ?: savedInitialPositionMs
@@ -2186,7 +2186,7 @@ object PlayerConnection {
     }
 
     fun previous() {
-        val activeP = controller ?: PlaybackService.player
+        val activeP = controller ?: EnginePlaybackService.activeServicePlayer
         if (activeP != null) {
             runPreviousWithPlayer(activeP)
         } else {
@@ -2199,7 +2199,7 @@ object PlayerConnection {
      * so replaying the current track (>3s) snaps the card back cleanly instead of waiting.
      */
     fun previousFromSwipe(onOutcome: (AdvanceOutcome) -> Unit) {
-        val activeP = controller ?: PlaybackService.player
+        val activeP = controller ?: EnginePlaybackService.activeServicePlayer
         if (activeP != null) {
             onOutcome(runPreviousWithPlayer(activeP))
         } else {
@@ -2210,7 +2210,7 @@ object PlayerConnection {
     private var lastPreviousTapAtMs: Long = 0L
 
     private fun runPreviousWithPlayer(p: androidx.media3.common.Player): AdvanceOutcome {
-        PlaybackService.cancelCrossfadeNow("manual_previous")
+        EnginePlaybackService.cancelCrossfadeNow()
         reconcileFromPlayer(p, source = "before_previous", force = true)
         val nowMs = monoNowMs()
         val isQuickSecondTap = (nowMs - lastPreviousTapAtMs) in 1L..1_500L

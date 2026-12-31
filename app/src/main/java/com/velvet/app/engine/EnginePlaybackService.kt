@@ -381,7 +381,7 @@ class EnginePlaybackService : MediaSessionService() {
         lastLikeSongId = song.id
         lastLikeState = isLiked
         val likeCommand = androidx.media3.session.SessionCommand(
-            com.velvet.app.playback.ACTION_TOGGLE_LIKE,
+            ACTION_TOGGLE_LIKE,
             android.os.Bundle.EMPTY,
         )
         val likeButton = androidx.media3.session.CommandButton.Builder(
@@ -412,7 +412,7 @@ class EnginePlaybackService : MediaSessionService() {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(
                     androidx.media3.session.SessionCommand(
-                        com.velvet.app.playback.ACTION_TOGGLE_LIKE,
+                        ACTION_TOGGLE_LIKE,
                         android.os.Bundle.EMPTY,
                     ),
                 )
@@ -440,7 +440,7 @@ class EnginePlaybackService : MediaSessionService() {
             customCommand: androidx.media3.session.SessionCommand,
             args: android.os.Bundle,
         ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
-            if (customCommand.customAction == com.velvet.app.playback.ACTION_TOGGLE_LIKE) {
+            if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
                 val song = currentSongFromItem(exoPlayer.currentMediaItem)
                 if (song != null) {
                     mainHandler.post {
@@ -821,11 +821,35 @@ class EnginePlaybackService : MediaSessionService() {
     }
 
     companion object {
+        const val ACTION_TOGGLE_LIKE = "com.velvet.app.ACTION_TOGGLE_LIKE"
+
         @Volatile
         internal var activeServicePlayer: ExoPlayer? = null
 
         @Volatile
         private var activeInstance: EnginePlaybackService? = null
+
+        /** Cancels any in-progress crossfade immediately (used on manual next/previous). */
+        internal fun cancelCrossfadeNow() {
+            val svc = activeInstance ?: return
+            svc.mainHandler.post { svc.crossfader.cancel() }
+        }
+
+        /** Reloads the currently playing media item at its current position (e.g. quality/Hi-Res toggle). */
+        internal fun reloadCurrent() {
+            val svc = activeInstance ?: return
+            svc.mainHandler.post {
+                val p = svc.exoPlayer
+                val idx = p.currentMediaItemIndex
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                if (idx in 0 until p.mediaItemCount) {
+                    val item = p.getMediaItemAt(idx)
+                    p.replaceMediaItem(idx, item)
+                    p.seekTo(idx, pos)
+                    p.prepare()
+                }
+            }
+        }
 
         /** Triggers [EngineRadioRefill.check] on the active service's main handler. */
         internal fun requestAutoplayCheck(force: Boolean = false) {

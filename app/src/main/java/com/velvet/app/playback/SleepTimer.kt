@@ -26,7 +26,7 @@ object SleepTimer {
     }
 
     private fun activePlayer() =
-        com.velvet.app.engine.EnginePlaybackService.activeServicePlayer ?: PlaybackService.player
+        com.velvet.app.engine.EnginePlaybackService.activeServicePlayer
 
     fun start(minutes: Int) {
         cancel()
