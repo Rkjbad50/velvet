@@ -712,7 +712,8 @@ object PlayerConnection {
             this@PlayerConnection.error = null
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED &&
+            if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive &&
+                playbackState == Player.STATE_ENDED &&
                 (VelvetApp.library.data.value.autoplay || isRadioActive) &&
                 queueManager.repeatMode != RepeatMode.ONE &&
                 queueManager.userQueue.isEmpty() &&
@@ -1987,6 +1988,7 @@ object PlayerConnection {
      * or parses recording identities synchronously on Main thread.
      */
     private fun takePreparedInstantSeed(seed: Song): Boolean {
+        if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) return false
         val runway = VelvetApp.runwayControllerOrNull() ?: return false
         val activeIds = buildSet {
             current?.id?.let(::add)
@@ -2022,6 +2024,10 @@ object PlayerConnection {
         autoPlayNext: Boolean = false,
         force: Boolean = false,
     ) {
+        if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
+            isAutoplayLoading = false
+            return
+        }
         val currentSong = current ?: queueManager.current ?: queueManager.history.lastOrNull() ?: return
         val targetSeed = if (seedId != null) {
             queueManager.upNext.find { it.song.id == seedId }?.song

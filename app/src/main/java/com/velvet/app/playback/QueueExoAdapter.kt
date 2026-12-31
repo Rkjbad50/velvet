@@ -1,6 +1,9 @@
 package com.velvet.app.playback
 
 import androidx.media3.common.Player
+import com.velvet.app.engine.EngineOrigin
+import com.velvet.app.engine.engineOrigin
+import com.velvet.app.engine.withEngineOrigin
 
 /**
  * Single adapter between [QueueState] and ExoPlayer.
@@ -36,7 +39,8 @@ object QueueExoAdapter {
             if (resolvedThumb != null && resolvedThumb != currentUri) {
                 player.replaceMediaItem(
                     idx,
-                    updated.toMediaItem(fallbackAlbumArt = fallbackAlbumArt, includeArtwork = true),
+                    updated.toMediaItem(fallbackAlbumArt = fallbackAlbumArt, includeArtwork = true)
+                        .withEngineOrigin(existing.engineOrigin()),
                 )
             }
         }
@@ -64,6 +68,10 @@ object QueueExoAdapter {
         }
 
         val targetUpcoming = state.userQueue + state.upNext
+        val userQueueIds = state.userQueue.mapTo(HashSet()) { it.qid }
+        fun originOf(item: QueueItem, isCurrent: Boolean): EngineOrigin =
+            if (isCurrent) EngineOrigin.Context
+            else originForQueueItem(isUserQueue = item.qid in userQueueIds, isAutoplay = item.sourceType == QueueSourceType.AUTO_SUGGESTED)
 
         // Case 1: ExoPlayer is empty, forceReload requested (e.g., switching to offline file), or current track does not match state.current
         val exoCurrentId = player.currentMediaItem?.mediaId
@@ -79,7 +87,7 @@ object QueueExoAdapter {
                     playlistStart = if (i == 0) playlistStart else null,
                     fallbackAlbumArt = fallbackAlbumArt,
                     includeArtwork = true,
-                )
+                ).withEngineOrigin(originOf(item, isCurrent = i == 0))
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
             player.setMediaItems(allItems, 0, pos)
@@ -100,7 +108,7 @@ object QueueExoAdapter {
                     playlistStart = if (i == 0) playlistStart else null,
                     fallbackAlbumArt = fallbackAlbumArt,
                     includeArtwork = true,
-                )
+                ).withEngineOrigin(originOf(item, isCurrent = i == 0))
             }
             val pos = if (startPositionMs > 0L) startPositionMs else 0L
             player.setMediaItems(allItems, 0, pos)
@@ -112,11 +120,20 @@ object QueueExoAdapter {
             return
         }
         val existingUpcomingCount = (player.mediaItemCount - (curIdx + 1)).coerceAtLeast(0)
-        val existingUpcomingIds = if (existingUpcomingCount > 0) {
-            (curIdx + 1 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+        val existingUpcomingItems = if (existingUpcomingCount > 0) {
+            (curIdx + 1 until player.mediaItemCount).map { player.getMediaItemAt(it) }
         } else {
             emptyList()
         }
+        // Preserve trailing Auto items managed by EngineRadioRefill when QueueManager has no upcoming items past them.
+        val nonAutoExistingCount = existingUpcomingItems.indexOfLast { it.engineOrigin() != EngineOrigin.Auto } + 1
+        val existingUpcomingIds = existingUpcomingItems.take(
+            if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
+                maxOf(nonAutoExistingCount, targetUpcoming.size.coerceAtMost(existingUpcomingItems.size))
+            } else {
+                existingUpcomingItems.size
+            },
+        ).map { it.mediaId }
 
         val targetUpcomingIds = targetUpcoming.map { it.song.id }
 
@@ -125,18 +142,26 @@ object QueueExoAdapter {
             val after = (curIdx + 1).coerceAtLeast(0)
             val common = commonPrefixLength(existingUpcomingIds, targetUpcomingIds)
             val removeFrom = after + common
-            if (existingUpcomingIds.size > common && removeFrom < player.mediaItemCount) {
-                player.removeMediaItems(removeFrom, player.mediaItemCount)
+            val removeTo = if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
+                (after + nonAutoExistingCount).coerceIn(removeFrom, player.mediaItemCount)
+            } else {
+                player.mediaItemCount
+            }
+            if (existingUpcomingIds.size > common && removeFrom < removeTo) {
+                player.removeMediaItems(removeFrom, removeTo)
             }
             if (targetUpcoming.size > common) {
-                player.addMediaItems(
-                    targetUpcoming.drop(common).mapIndexed { index, item ->
-                        item.song.toMediaItem(
-                            fallbackAlbumArt = fallbackAlbumArt,
-                            includeArtwork = true,
-                        )
-                    },
-                )
+                val added = targetUpcoming.drop(common).map { item ->
+                    item.song.toMediaItem(
+                        fallbackAlbumArt = fallbackAlbumArt,
+                        includeArtwork = true,
+                    ).withEngineOrigin(originOf(item, isCurrent = false))
+                }
+                if (removeFrom < player.mediaItemCount) {
+                    player.addMediaItems(removeFrom, added)
+                } else {
+                    player.addMediaItems(added)
+                }
             }
         }
         if (targetUpcoming.isNotEmpty()) {
@@ -164,6 +189,12 @@ object QueueExoAdapter {
     }
 
     private const val ARTWORK_AHEAD = 2
+
+    internal fun originForQueueItem(isUserQueue: Boolean, isAutoplay: Boolean): EngineOrigin = when {
+        isUserQueue -> EngineOrigin.User
+        isAutoplay -> EngineOrigin.Auto
+        else -> EngineOrigin.Context
+    }
 
     internal fun commonPrefixLength(a: List<String>, b: List<String>): Int {
         val max = minOf(a.size, b.size)
