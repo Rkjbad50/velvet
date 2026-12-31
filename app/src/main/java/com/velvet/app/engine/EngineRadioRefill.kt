@@ -124,8 +124,9 @@ internal class EngineRadioRefill(
         askedSeed = null
     }
 
-    fun check() {
-        if (!player.isPlaying || job?.isActive == true) return
+    fun check(force: Boolean = false) {
+        if (job?.isActive == true) return
+        if (!force && !player.isPlaying) return
         val count = player.mediaItemCount
         if (count == 0) return
 
@@ -135,12 +136,17 @@ internal class EngineRadioRefill(
         val lastIsAuto = lastItem.engineOrigin() == EngineOrigin.Auto
         val remaining = countRemaining()
 
-        if (!EngineRadioRules.wantsRefill(autoplay, repeatOff, lastIsAuto, remaining, lastItem.mediaId.isNotBlank())) {
+        if (!force && !EngineRadioRules.wantsRefill(autoplay, repeatOff, lastIsAuto, remaining, lastItem.mediaId.isNotBlank())) {
             return
         }
 
         val seedId = lastItem.mediaId
-        if (seedId == askedSeed) return
+        if (seedId.isBlank()) return
+        if (force) {
+            askedSeed = null
+        } else if (seedId == askedSeed) {
+            return
+        }
         askedSeed = seedId
         val gen = queueGeneration
         val seedTitle = lastItem.mediaMetadata.title?.toString().orEmpty()

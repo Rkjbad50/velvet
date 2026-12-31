@@ -1,6 +1,11 @@
 package com.velvet.app.engine
 
+import com.velvet.app.data.Song
+import com.velvet.app.playback.PlayerQueueManager
 import com.velvet.app.playback.QueueExoAdapter
+import com.velvet.app.playback.QueueItem
+import com.velvet.app.playback.QueueSourceType
+import com.velvet.app.playback.QueueState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,5 +29,41 @@ class EngineSingleAutoplayTest {
         assertFalse(EngineRadioRules.wantsRefill(autoplay = true, repeatOff = true, lastIsAuto = false, remaining = 1, hasSeed = true))
         assertTrue(EngineRadioRules.wantsRefill(autoplay = true, repeatOff = true, lastIsAuto = false, remaining = 0, hasSeed = true))
         assertTrue(EngineRadioRules.wantsRefill(autoplay = true, repeatOff = true, lastIsAuto = true, remaining = 2, hasSeed = true))
+    }
+
+    @Test
+    fun mirrorUpcomingFromEnginePreservesOriginsAndDeduplicates() {
+        val current = Song("cur1", "Current Song", "Artist A", 180L)
+        val userSong = Song("usr1", "User Next", "Artist B", 200L)
+        val autoSong1 = Song("aut1", "Auto One", "Artist C", 210L)
+        val autoSong2 = Song("aut2", "Auto Two", "Artist D", 190L)
+        val ctxSong = Song("ctx1", "Context Track", "Artist E", 220L)
+
+        val initial = QueueState(
+            current = QueueItem(current, sourceType = QueueSourceType.CONTEXT),
+            sourceList = listOf(QueueItem(current, sourceType = QueueSourceType.CONTEXT)),
+            upNext = emptyList(),
+            userQueue = emptyList(),
+        )
+
+        val (mirrored, added) = PlayerQueueManager.mirrorUpcomingFromEngine(
+            state = initial,
+            items = listOf(
+                current to QueueSourceType.CONTEXT, // duplicate of current -> skipped
+                userSong to QueueSourceType.USER_MANUAL,
+                autoSong1 to QueueSourceType.AUTO_SUGGESTED,
+                autoSong1 to QueueSourceType.AUTO_SUGGESTED, // duplicate -> skipped
+                ctxSong to QueueSourceType.CONTEXT,
+                autoSong2 to QueueSourceType.AUTO_SUGGESTED,
+            ),
+        )
+
+        assertEquals(4, added)
+        assertEquals(listOf("usr1"), mirrored.userQueue.map { it.song.id })
+        assertEquals(listOf("aut1", "ctx1", "aut2"), mirrored.upNext.map { it.song.id })
+        assertEquals(QueueSourceType.USER_MANUAL, mirrored.userQueue[0].sourceType)
+        assertEquals(QueueSourceType.AUTO_SUGGESTED, mirrored.upNext[0].sourceType)
+        assertEquals(QueueSourceType.CONTEXT, mirrored.upNext[1].sourceType)
+        assertEquals(QueueSourceType.AUTO_SUGGESTED, mirrored.upNext[2].sourceType)
     }
 }

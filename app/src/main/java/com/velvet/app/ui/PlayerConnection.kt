@@ -851,31 +851,43 @@ object PlayerConnection {
         return result
     }
 
+    /** Called on the main thread when `EngineRadioRefill` appends items directly to ExoPlayer. */
+    fun notifyEngineTimelineChanged() {
+        val p = com.velvet.app.engine.EnginePlaybackService.activeServicePlayer ?: controller ?: return
+        syncUpcomingFromPlayerTimeline(p)
+    }
+
     /**
-     * Mirrors trailing `EngineOrigin.Auto` items appended by `EngineRadioRefill` directly
-     * into `queueManager` so `QueueSheet`, `NowPlaying`, and every UI screen always reflect
-     * the exact songs ExoPlayer will play next (zero dual-queue drift).
+     * Mirrors upcoming items directly from the authoritative in-process `ExoPlayer` timeline
+     * (`EnginePlaybackService.activeServicePlayer` preferred over IPC `MediaController` so
+     * `MediaMetadata.extras` / `EngineOrigin` are never lost across Binder IPC).
      */
     private fun syncUpcomingFromPlayerTimeline(p: Player) {
         if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) return
-        val curIdx = p.currentMediaItemIndex
-        val count = p.mediaItemCount
+        val src = com.velvet.app.engine.EnginePlaybackService.activeServicePlayer ?: p
+        val curIdx = src.currentMediaItemIndex
+        val count = src.mediaItemCount
         if (curIdx < 0 || curIdx >= count) return
-        val existingIds = (queueManager.userQueue + queueManager.upNext)
-            .mapTo(HashSet()) { it.song.id }
-        val toAppend = ArrayList<Song>()
+        val upcoming = ArrayList<Pair<Song, com.velvet.app.playback.QueueSourceType>>(
+            (count - curIdx - 1).coerceAtLeast(0),
+        )
         for (i in (curIdx + 1) until count) {
-            val mi = p.getMediaItemAt(i)
-            if (mi.engineOrigin() == EngineOrigin.Auto && mi.mediaId.isNotBlank() && mi.mediaId !in existingIds) {
-                val song = mi.toSong()
-                if (song.id.isNotBlank()) {
-                    toAppend += song
-                    existingIds += song.id
-                }
+            val mi = src.getMediaItemAt(i)
+            val song = mi.toSong()
+            if (song.id.isBlank()) continue
+            val sourceType = when (mi.engineOrigin()) {
+                EngineOrigin.User -> com.velvet.app.playback.QueueSourceType.USER_MANUAL
+                EngineOrigin.Auto -> com.velvet.app.playback.QueueSourceType.AUTO_SUGGESTED
+                EngineOrigin.Context -> com.velvet.app.playback.QueueSourceType.CONTEXT
             }
+            upcoming += song to sourceType
         }
-        if (toAppend.isNotEmpty()) {
-            queueManager.appendAutoplay(toAppend)
+        val mirrored = queueManager.mirrorUpcomingFromEngine(upcoming)
+        if (mirrored > 0) {
+            com.velvet.app.diagnostics.DiagnosticsLogger.i(
+                "EngineQueue",
+                "Mirrored upcoming=$mirrored from timeline (cur=$curIdx total=$count upNext=${queueManager.upNext.size} user=${queueManager.userQueue.size})",
+            )
             syncQueueState(resetPositionOnTrackChange = false)
         }
     }
@@ -1813,6 +1825,10 @@ object PlayerConnection {
 
     fun onAutoplayToggledOn() {
         queueManager.setAutoplay(true)
+        if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
+            com.velvet.app.engine.EnginePlaybackService.requestAutoplayCheck(force = true)
+            return
+        }
         if (activeSessionContract == null) {
             (current ?: queueManager.current)?.let { seed ->
                 applySessionContract(freezeSessionContract(seed, RecommendationMode.AUTOPLAY_REFILL))

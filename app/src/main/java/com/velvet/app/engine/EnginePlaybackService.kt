@@ -245,7 +245,10 @@ class EnginePlaybackService : MediaSessionService() {
             player = initialPlayer,
             scope = scope,
             mainHandler = mainHandler,
-            onAppended = { persistQueueAsync() },
+            onAppended = {
+                persistQueueAsync()
+                com.velvet.app.ui.PlayerConnection.notifyEngineTimelineChanged()
+            },
         )
 
         crossfader = EngineCrossfader(
@@ -291,6 +294,7 @@ class EnginePlaybackService : MediaSessionService() {
             announceAudioSession(exoPlayer.audioSessionId)
         }
         activeServicePlayer = exoPlayer
+        activeInstance = this
 
         // Keep 10-Band EQ, ULT Bass, Virtualizer, LoudnessEnhancer & UHQ Upscaler live-synced with Library settings.
         scope.launch {
@@ -765,6 +769,7 @@ class EnginePlaybackService : MediaSessionService() {
             runCatching { cm?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
+        if (activeInstance === this) activeInstance = null
         activeServicePlayer = null
         session?.release()
         session = null
@@ -776,6 +781,15 @@ class EnginePlaybackService : MediaSessionService() {
     companion object {
         @Volatile
         internal var activeServicePlayer: ExoPlayer? = null
+
+        @Volatile
+        private var activeInstance: EnginePlaybackService? = null
+
+        /** Triggers [EngineRadioRefill.check] on the active service's main handler. */
+        internal fun requestAutoplayCheck(force: Boolean = false) {
+            val svc = activeInstance ?: return
+            svc.mainHandler.post { svc.radioRefill.check(force = force) }
+        }
 
         private val qualityById = ConcurrentHashMap<String, String>()
 
