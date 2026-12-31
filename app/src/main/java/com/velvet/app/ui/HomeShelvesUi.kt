@@ -64,36 +64,6 @@ import com.velvet.app.search.BrowseTarget
 internal const val HOME_SHELF_LIMIT = 10
 internal const val TRENDING_TOP_LIMIT = 20
 
-/**
- * Compact Top 3 numbered preview rows (`1 / 2 / 3`) on Home Trending Now,
- * modeled strictly after Aeri Mobile's `TopSongs` / `RankRow` (tabular rank, 54dp cover,
- * swipe actions, and more button).
- * Full Top 20 opens in [TrendingTop20Overlay].
- */
-@Composable
-internal fun TrendingNumberedRows(
-    songs: List<Song>,
-    onPlay: (Int) -> Unit,
-) {
-    val openMenu = LocalSongMenu.current
-    val visible = songs.take(3)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        visible.forEachIndexed { index, song ->
-            TrendingSongRowItem(
-                rank = index + 1,
-                song = song,
-                onClick = { onPlay(index) },
-                onMenu = { openMenu(SongMenuRequest(song)) },
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrendingSongRowItem(

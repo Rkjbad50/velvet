@@ -1101,43 +1101,6 @@ fun ArtistCircle(artist: ArtistRef, size: Dp = 128.dp, onClick: () -> Unit) {
     }
 }
 
-/** List row for an album, playlist or artist (artists get round art). */
-@Composable
-fun BrowseRow(
-    title: String,
-    subtitle: String,
-    thumb: String?,
-    round: Boolean = false,
-    placeholder: ImageVector = AppIcons.Album,
-    art: (@Composable () -> Unit)? = null,
-    showChevron: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .captureOriginOnPress(cornerRadiusDp = 16f)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (art != null) art() else Artwork(thumb, 58.dp, corner = if (round) 29.dp else 14.dp, placeholder = placeholder)
-        Column(Modifier.weight(1f).padding(start = 14.dp, end = if (showChevron) 8.dp else 0.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = velvetColors.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (showChevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = velvetColors.muted)
-    }
-}
-
 // ------------------------------------------------------------------ collection pages
 
 /** A scrolling page with a back button that stays put while the content scrolls. */
@@ -1603,19 +1566,6 @@ fun ScreenHeading(label: String, title: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = velvetColors.accentText)
         Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-    }
-}
-
-@Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 10.dp, top = 26.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-        if (action != null) TextButton(onClick = onAction) { Text(action, color = velvetColors.accentText) }
     }
 }
 

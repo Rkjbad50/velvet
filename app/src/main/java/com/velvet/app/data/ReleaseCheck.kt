@@ -11,7 +11,6 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 internal const val UPSTREAM_RELEASES_URL = "https://github.com/Rkjbad50/velvet/releases"
-internal const val NEWPIPE_RELEASES_URL = "https://github.com/TeamNewPipe/NewPipeExtractor/releases"
 
 @Serializable
 data class ReleaseAsset(

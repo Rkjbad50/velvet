@@ -43,7 +43,6 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal val VelvetInk = Color(0xFF101010)
-internal val VelvetAmber = Color(0xFFF59E0B)
 
 /** WCAG contrast ratio between two colors. */
 private fun contrastRatio(a: Color, b: Color): Double {
