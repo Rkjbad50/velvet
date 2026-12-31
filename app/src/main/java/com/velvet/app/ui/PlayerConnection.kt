@@ -868,6 +868,11 @@ object PlayerConnection {
         val curIdx = src.currentMediaItemIndex
         val count = src.mediaItemCount
         if (curIdx < 0 || curIdx >= count) return
+        // Guard against leaking the previous track's timeline during a brief switch window.
+        val srcCurId = src.getMediaItemAt(curIdx).mediaId
+        val qCurId = queueManager.current?.id
+        if (qCurId != null && srcCurId.isNotBlank() && srcCurId != qCurId) return
+
         val upcoming = ArrayList<Pair<Song, com.velvet.app.playback.QueueSourceType>>(
             (count - curIdx - 1).coerceAtLeast(0),
         )
@@ -882,11 +887,10 @@ object PlayerConnection {
             }
             upcoming += song to sourceType
         }
-        val mirrored = queueManager.mirrorUpcomingFromEngine(upcoming)
-        if (mirrored > 0) {
+        if (queueManager.mirrorUpcomingFromEngine(upcoming)) {
             com.velvet.app.diagnostics.DiagnosticsLogger.i(
                 "EngineQueue",
-                "Mirrored upcoming=$mirrored from timeline (cur=$curIdx total=$count upNext=${queueManager.upNext.size} user=${queueManager.userQueue.size})",
+                "Synced timeline (cur=$curIdx total=$count upNext=${queueManager.upNext.size} user=${queueManager.userQueue.size})",
             )
             syncQueueState(resetPositionOnTrackChange = false)
         }

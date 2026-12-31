@@ -317,6 +317,29 @@ class EnginePlaybackService : MediaSessionService() {
             }
         }
 
+        // Enforce Autoplay OFF immediately on the single source of truth (ExoPlayer timeline).
+        scope.launch {
+            var lastAutoplay: Boolean? = null
+            VelvetApp.library.data.collect { data ->
+                val enabled = data.autoplay
+                if (enabled == lastAutoplay) return@collect
+                lastAutoplay = enabled
+                mainHandler.post {
+                    if (!enabled) {
+                        radioRefill.onQueueReplaced()
+                        val removed = stripUpcomingAutoItems(exoPlayer)
+                        if (removed > 0) {
+                            DiagnosticsLogger.i("EngineQueue", "Autoplay off; stripped $removed upcoming Auto items")
+                            persistQueueAsync()
+                        }
+                        com.velvet.app.ui.PlayerConnection.notifyEngineTimelineChanged()
+                    } else {
+                        radioRefill.check()
+                    }
+                }
+            }
+        }
+
         val openApp = PendingIntent.getActivity(
             this,
             0,
@@ -676,6 +699,24 @@ class EnginePlaybackService : MediaSessionService() {
             repeatMode = exoPlayer.repeatMode,
             shuffleOrder = lastShuffleOrder,
         )
+    }
+
+    /**
+     * Removes upcoming `EngineOrigin.Auto` items strictly after `currentMediaItemIndex` so turning
+     * Autoplay OFF stops cleanly after the current song (or remaining User/Context songs).
+     */
+    private fun stripUpcomingAutoItems(p: ExoPlayer): Int {
+        val curIdx = p.currentMediaItemIndex
+        val count = p.mediaItemCount
+        if (count <= 0 || curIdx < 0 || curIdx >= count - 1) return 0
+        var removed = 0
+        for (i in count - 1 downTo curIdx + 1) {
+            if (p.getMediaItemAt(i).engineOrigin() == EngineOrigin.Auto) {
+                p.removeMediaItem(i)
+                removed++
+            }
+        }
+        return removed
     }
 
     private fun persistQueueAsync() {

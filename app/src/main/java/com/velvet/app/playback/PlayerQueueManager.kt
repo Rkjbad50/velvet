@@ -431,17 +431,17 @@ class QueueManager(
 
     /**
      * Mirrors upcoming songs directly from the authoritative ExoPlayer timeline into UI state
-     * without re-running `sessionContractGate` or `QueueConsistencyGate` (those items are already
-     * queued in ExoPlayer and will play next).
+     * so `userQueue` and `upNext` match `[curIdx + 1 until count]` 1-to-1 (no stale carry-over
+     * across song changes, no `sessionContractGate` rejection).
      */
-    fun mirrorUpcomingFromEngine(items: List<Pair<Song, QueueSourceType>>): Int {
-        var added = 0
+    fun mirrorUpcomingFromEngine(items: List<Pair<Song, QueueSourceType>>): Boolean {
+        var changed = false
         update { current ->
-            val (next, count) = Companion.mirrorUpcomingFromEngine(current, items)
-            added = count
+            val (next, didChange) = Companion.mirrorUpcomingFromEngine(current, items)
+            changed = didChange
             next
         }
-        return added
+        return changed
     }
 
     /** Removes upcoming `AUTO_SUGGESTED` items matching a skipped track's artist/vibe while keeping `USER_MANUAL` & `CONTEXT` items intact. */
@@ -1213,46 +1213,53 @@ class QueueManager(
         }
 
         /**
-         * Appends upcoming items already present on the authoritative ExoPlayer timeline.
-         * Deduplicates only by `song.id` against current / userQueue / upNext so the UI always
-         * shows the exact songs ExoPlayer will play next.
+         * Replaces `userQueue` and `upNext` with the exact upcoming items on the authoritative
+         * ExoPlayer timeline (deduplicated by `song.id`, honoring `isRemoved`).
+         * Returns `(newState, changed)`.
          */
         fun mirrorUpcomingFromEngine(
             state: QueueState,
             items: List<Pair<Song, QueueSourceType>>,
-        ): Pair<QueueState, Int> {
-            if (items.isEmpty()) return state to 0
-            val existingIds = HashSet<String>(
-                1 + state.userQueue.size + state.upNext.size,
-            )
-            state.current?.song?.id?.let { existingIds += it }
-            state.userQueue.forEach { existingIds += it.song.id }
-            state.upNext.forEach { existingIds += it.song.id }
+        ): Pair<QueueState, Boolean> {
+            val seenIds = HashSet<String>(1 + items.size)
+            state.current?.song?.id?.let { seenIds += it }
 
-            val newUser = ArrayList<QueueItem>()
-            val newUpNext = ArrayList<QueueItem>()
+            val existingById = HashMap<String, QueueItem>(state.userQueue.size + state.upNext.size)
+            state.userQueue.forEach { existingById.putIfAbsent(it.song.id, it) }
+            state.upNext.forEach { existingById.putIfAbsent(it.song.id, it) }
+
+            val nextUser = ArrayList<QueueItem>()
+            val nextUpNext = ArrayList<QueueItem>()
             for ((song, sourceType) in items) {
                 if (song.id.isBlank() || state.isRemoved(song)) continue
-                if (!existingIds.add(song.id)) continue
-                val qi = QueueItem(song, isSmartRecommended = false, sourceType = sourceType)
+                if (!seenIds.add(song.id)) continue
+                val reused = existingById[song.id]?.takeIf { it.sourceType == sourceType }
+                    ?: QueueItem(song, isSmartRecommended = false, sourceType = sourceType)
                 if (sourceType == QueueSourceType.USER_MANUAL) {
-                    newUser += qi
+                    nextUser += reused
                 } else {
-                    newUpNext += qi
+                    nextUpNext += reused
                 }
             }
-            if (newUser.isEmpty() && newUpNext.isEmpty()) return state to 0
-            val addedCount = newUser.size + newUpNext.size
-            val updatedSourceList = if (newUpNext.isNotEmpty()) {
-                state.sourceList.filterNot { state.isRemoved(it.song) } + newUpNext
-            } else {
-                state.sourceList
-            }
+
+            val sameUser = nextUser.size == state.userQueue.size &&
+                nextUser.indices.all {
+                    nextUser[it].song.id == state.userQueue[it].song.id &&
+                        nextUser[it].sourceType == state.userQueue[it].sourceType
+                }
+            val sameUpNext = nextUpNext.size == state.upNext.size &&
+                nextUpNext.indices.all {
+                    nextUpNext[it].song.id == state.upNext[it].song.id &&
+                        nextUpNext[it].sourceType == state.upNext[it].sourceType
+                }
+            if (sameUser && sameUpNext) return state to false
+
+            val updatedSourceList = listOfNotNull(state.current) + nextUpNext
             return state.copy(
-                userQueue = state.userQueue + newUser,
+                userQueue = nextUser,
                 sourceList = updatedSourceList,
-                upNext = state.upNext.filterNot { state.isRemoved(it.song) } + newUpNext,
-            ) to addedCount
+                upNext = nextUpNext,
+            ) to true
         }
 
         /**

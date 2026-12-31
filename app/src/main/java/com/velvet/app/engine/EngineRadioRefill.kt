@@ -131,6 +131,7 @@ internal class EngineRadioRefill(
         if (count == 0) return
 
         val autoplay = runCatching { VelvetApp.library.data.value.autoplay }.getOrDefault(true)
+        if (!autoplay) return
         val repeatOff = player.repeatMode == Player.REPEAT_MODE_OFF
         val lastItem = player.getMediaItemAt(count - 1)
         val lastIsAuto = lastItem.engineOrigin() == EngineOrigin.Auto

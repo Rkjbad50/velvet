@@ -46,7 +46,7 @@ class EngineSingleAutoplayTest {
             userQueue = emptyList(),
         )
 
-        val (mirrored, added) = PlayerQueueManager.mirrorUpcomingFromEngine(
+        val (mirrored, changed) = PlayerQueueManager.mirrorUpcomingFromEngine(
             state = initial,
             items = listOf(
                 current to QueueSourceType.CONTEXT, // duplicate of current -> skipped
@@ -58,12 +58,21 @@ class EngineSingleAutoplayTest {
             ),
         )
 
-        assertEquals(4, added)
+        assertTrue(changed)
         assertEquals(listOf("usr1"), mirrored.userQueue.map { it.song.id })
         assertEquals(listOf("aut1", "ctx1", "aut2"), mirrored.upNext.map { it.song.id })
         assertEquals(QueueSourceType.USER_MANUAL, mirrored.userQueue[0].sourceType)
         assertEquals(QueueSourceType.AUTO_SUGGESTED, mirrored.upNext[0].sourceType)
         assertEquals(QueueSourceType.CONTEXT, mirrored.upNext[1].sourceType)
         assertEquals(QueueSourceType.AUTO_SUGGESTED, mirrored.upNext[2].sourceType)
+
+        // When Autoplay is turned OFF and ExoPlayer timeline is empty, stale upcoming items clear 1-to-1.
+        val (cleared, clearedChanged) = PlayerQueueManager.mirrorUpcomingFromEngine(
+            state = mirrored,
+            items = emptyList(),
+        )
+        assertTrue(clearedChanged)
+        assertTrue(cleared.userQueue.isEmpty())
+        assertTrue(cleared.upNext.isEmpty())
     }
 }
