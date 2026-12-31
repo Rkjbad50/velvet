@@ -124,11 +124,7 @@ object QueueExoAdapter {
         // Preserve trailing Auto items managed by EngineRadioRefill when QueueManager has no upcoming items past them.
         val nonAutoExistingCount = existingUpcomingItems.indexOfLast { it.engineOrigin() != EngineOrigin.Auto } + 1
         val existingUpcomingIds = existingUpcomingItems.take(
-            if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
-                maxOf(nonAutoExistingCount, targetUpcoming.size.coerceAtMost(existingUpcomingItems.size))
-            } else {
-                existingUpcomingItems.size
-            },
+            maxOf(nonAutoExistingCount, targetUpcoming.size.coerceAtMost(existingUpcomingItems.size)),
         ).map { it.mediaId }
 
         val targetUpcomingIds = targetUpcoming.map { it.song.id }
@@ -138,11 +134,7 @@ object QueueExoAdapter {
             val after = (curIdx + 1).coerceAtLeast(0)
             val common = commonPrefixLength(existingUpcomingIds, targetUpcomingIds)
             val removeFrom = after + common
-            val removeTo = if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
-                (after + nonAutoExistingCount).coerceIn(removeFrom, player.mediaItemCount)
-            } else {
-                player.mediaItemCount
-            }
+            val removeTo = (after + nonAutoExistingCount).coerceIn(removeFrom, player.mediaItemCount)
             if (existingUpcomingIds.size > common && removeFrom < removeTo) {
                 player.removeMediaItems(removeFrom, removeTo)
             }

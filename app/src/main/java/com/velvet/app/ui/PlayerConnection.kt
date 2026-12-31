@@ -529,12 +529,7 @@ object PlayerConnection {
     fun connect(context: Context) {
         appContext = context.applicationContext
         started = true
-        if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
-            VelvetApp.runwayControllerOrNull()?.startPeriodicTick(isPlayingProvider = { isPlaying }) {
-                requestRunwayRefill(RunwayTrigger.PERIODIC_TICK)
-            }
-        }
-        // PlaybackService owns periodic checkpointing; PlayerConnection only flushes explicitly on disconnect/persistState().
+        // EnginePlaybackService owns periodic checkpointing; PlayerConnection only flushes explicitly on disconnect/persistState().
         if (current == null) {
             val savedShuffle = persistedShuffleEnum()
             shuffleMode = savedShuffle
@@ -576,7 +571,7 @@ object PlayerConnection {
     private fun ensureConnected() {
         val context = appContext ?: return
         if (!started || future != null) return
-        val token = SessionToken(context, ComponentName(context, com.velvet.app.engine.PlaybackEngineFlag.activeServiceClass()))
+        val token = SessionToken(context, ComponentName(context, EnginePlaybackService::class.java))
         val f = MediaController.Builder(context, token)
             .setListener(object : MediaController.Listener {
                 override fun onDisconnected(controller: MediaController) {
@@ -704,35 +699,7 @@ object PlayerConnection {
             this@PlayerConnection.error = null
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive &&
-                playbackState == Player.STATE_ENDED &&
-                (VelvetApp.library.data.value.autoplay || isRadioActive) &&
-                queueManager.repeatMode != RepeatMode.ONE &&
-                queueManager.userQueue.isEmpty() &&
-                queueManager.upNext.isEmpty()
-            ) {
-                val seed = current ?: queueManager.current ?: queueManager.history.lastOrNull()
-                if (seed != null) {
-                    com.velvet.app.diagnostics.DiagnosticsLogger.i("QueueEnded", "source=PlayerConnection seed=${seed.id} t=${System.currentTimeMillis()}")
-                    val instantAdded = takePreparedInstantSeed(seed)
-                    if (instantAdded) {
-                        recordCurrentPlaybackEnd(endReason = com.velvet.app.data.ListenEndReason.COMPLETED)
-                        val adv = queueManager.advance(manual = false)
-                        if (adv != null) {
-                            syncQueueState()
-                            syncToExoPlayer()
-                            requestRunwayRefill(RunwayTrigger.TRACK_CHANGE)
-                            return
-                        }
-                    }
-                    requestRunwayRefill(
-                        trigger = RunwayTrigger.TRACK_CHANGE,
-                        seedId = seed.id,
-                        autoPlayNext = true,
-                        force = true,
-                    )
-                }
-            }
+            // EnginePlaybackService / EngineRadioRefill owns autoplay & STATE_ENDED handling.
         }
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
             val c = controller ?: return
@@ -853,7 +820,6 @@ object PlayerConnection {
      * `MediaMetadata.extras` / `EngineOrigin` are never lost across Binder IPC).
      */
     private fun syncUpcomingFromPlayerTimeline(p: Player) {
-        if (!com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) return
         val src = com.velvet.app.engine.EnginePlaybackService.activeServicePlayer ?: p
         val curIdx = src.currentMediaItemIndex
         val count = src.mediaItemCount
@@ -1765,16 +1731,7 @@ object PlayerConnection {
 
     fun onAutoplayToggledOn() {
         queueManager.setAutoplay(true)
-        if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
-            com.velvet.app.engine.EnginePlaybackService.requestAutoplayCheck(force = true)
-            return
-        }
-        if (activeSessionContract == null) {
-            (current ?: queueManager.current)?.let { seed ->
-                applySessionContract(freezeSessionContract(seed, RecommendationMode.AUTOPLAY_REFILL))
-            }
-        }
-        requestRunwayRefill(RunwayTrigger.AUTOPLAY_TOGGLED)
+        com.velvet.app.engine.EnginePlaybackService.requestAutoplayCheck(force = true)
     }
 
     fun onAutoplayToggledOff() {
@@ -1975,214 +1932,16 @@ object PlayerConnection {
      * O(1) main-thread read of background-prepared seed matches. Never scans the library
      * or parses recording identities synchronously on Main thread.
      */
-    private fun takePreparedInstantSeed(seed: Song): Boolean {
-        if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) return false
-        val runway = VelvetApp.runwayControllerOrNull() ?: return false
-        val activeIds = buildSet {
-            current?.id?.let(::add)
-            queueManager.current?.id?.let(::add)
-            queueManager.upNext.forEach { add(it.song.id) }
-            queueManager.userQueue.forEach { add(it.song.id) }
-            queueManager.history.forEach { add(it.id) }
-        }
-        val prepared = runway.takePreparedInstant(
-            seedId = seed.id,
-            excludedIds = activeIds,
-            dismissedFilter = { DismissedTrackRegistry.isDismissed(it) },
-            limit = 6,
-        )
-        val accepted = filterGeneratedCandidates(prepared, seed)
-        if (accepted.isEmpty()) {
-            scheduleBackgroundSeedPrep(seed)
-            return false
-        }
-        queueManager.appendAutoplay(accepted)
-        return true
-    }
+    private fun takePreparedInstantSeed(@Suppress("UNUSED_PARAMETER") seed: Song): Boolean = false
 
-    // Endless queue state (direct YouTube Music /next + continuation)
-    private var endlessRefillJob: kotlinx.coroutines.Job? = null
-    private var endlessSeedId: String? = null
-    private var endlessContinuationToken: String? = null
-    private var endlessRefillInFlightForSeed: String? = null
-
+    // Kept as a no-op stub; EngineRadioRefill inside EnginePlaybackService owns all autoplay/refill.
     fun requestRunwayRefill(
-        trigger: RunwayTrigger,
-        seedId: String? = null,
-        autoPlayNext: Boolean = false,
-        force: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") trigger: RunwayTrigger,
+        @Suppress("UNUSED_PARAMETER") seedId: String? = null,
+        @Suppress("UNUSED_PARAMETER") autoPlayNext: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") force: Boolean = false,
     ) {
-        if (com.velvet.app.engine.PlaybackEngineFlag.isNewEngineActive) {
-            isAutoplayLoading = false
-            return
-        }
-        val currentSong = current ?: queueManager.current ?: queueManager.history.lastOrNull() ?: return
-        val targetSeed = if (seedId != null) {
-            queueManager.upNext.find { it.song.id == seedId }?.song
-                ?: queueManager.userQueue.find { it.song.id == seedId }?.song
-                ?: queueManager.history.find { it.id == seedId }
-                ?: currentSong
-        } else currentSong
-
-        val isAutoplayEnabled = VelvetApp.library.data.value.autoplay || isRadioActive
-        if (!isAutoplayEnabled) {
-            isAutoplayLoading = false
-            return
-        }
-
-        // Keep upNext generously filled (at least 15 upcoming tracks at all times)
-        val minUpcomingTarget = 15
-        if (queueManager.upNext.size >= minUpcomingTarget && !autoPlayNext && !force) {
-            isAutoplayLoading = false
-            return
-        }
-
-        // Avoid duplicate concurrent /next calls for the same seed unless forced
-        if (!force && endlessRefillJob?.isActive == true && endlessRefillInFlightForSeed == targetSeed.id) {
-            return
-        }
-
-        isAutoplayLoading = queueManager.upNext.isEmpty() && queueManager.userQueue.isEmpty()
-        val isNewSeed = endlessSeedId != targetSeed.id
-        if (isNewSeed) {
-            endlessSeedId = targetSeed.id
-            endlessContinuationToken = null
-        }
-        val tokenToUse = if (force && !isNewSeed) endlessContinuationToken else if (isNewSeed) null else endlessContinuationToken
-
-        endlessRefillJob?.cancel()
-        endlessRefillInFlightForSeed = targetSeed.id
-        endlessRefillJob = runwayBgScope.launch {
-            try {
-                // Pure YTM Car: always discover endless queue & autoplay from YouTube Music /next radio!
-                val radioVideoId = targetSeed.id
-                // Direct /next pattern: one single /next call returns 40-50 ordered audio tracks + continuation
-                var page = runCatching {
-                    com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
-                        videoId = radioVideoId,
-                        continuationToken = tokenToUse,
-                        relaxed = true,
-                    )
-                }.getOrNull()
-
-                // If continuation page returned empty, start a fresh RDAMVM radio page from the last upcoming song (or current seed)
-                var effectiveSeedId = targetSeed.id
-                if (page == null || page.songs.isEmpty()) {
-                    val freshSeedId = withContext(Dispatchers.Main) {
-                        queueManager.upNext.lastOrNull()?.song?.id ?: targetSeed.id
-                    }
-                    page = runCatching {
-                        com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
-                            videoId = freshSeedId,
-                            continuationToken = null,
-                            relaxed = true,
-                        )
-                    }.getOrNull()
-                    if (page != null && page.songs.isNotEmpty()) {
-                        effectiveSeedId = freshSeedId
-                    }
-                }
-
-                // Snapshot existing IDs so we can detect duplicate-heavy /next panels and rotate seeds off-main
-                val existingIdsSnapshot = withContext(Dispatchers.Main) {
-                    buildSet {
-                        current?.id?.let(::add)
-                        queueManager.current?.id?.let(::add)
-                        queueManager.upNext.forEach { add(it.song.id) }
-                        queueManager.userQueue.forEach { add(it.song.id) }
-                        queueManager.history.takeLast(12).forEach { add(it.id) }
-                    }
-                }
-                val tailSeedId = withContext(Dispatchers.Main) {
-                    queueManager.upNext.lastOrNull()?.song?.id
-                }
-
-                // Final fallback if /next returns empty: StreamResolver.related()
-                var rawSongs = page?.songs?.takeIf { it.isNotEmpty() }
-                    ?: runCatching {
-                        StreamResolver.related(targetSeed.id, seedHint = targetSeed)
-                    }.getOrDefault(emptyList())
-
-                var nextToken = page?.continuationToken
-                val initialFreshCount = rawSongs.count {
-                    it.id.isNotBlank() && it.id !in existingIdsSnapshot && !DismissedTrackRegistry.isDismissed(it)
-                }
-                // Rotate to the tail track's fresh /next radio panel when the current seed mostly returns duplicates
-                val safeTailSeedId = tailSeedId
-                if (com.velvet.app.playback.YtQueueEngine.shouldRotateSeed(
-                        freshCount = initialFreshCount,
-                        tailSeedId = safeTailSeedId,
-                        currentSeedId = targetSeed.id,
-                    ) && !safeTailSeedId.isNullOrBlank()
-                ) {
-                    val rotatedPage = runCatching {
-                        com.velvet.app.data.YouTubeMusicInnertube.fetchNextRadioPage(
-                            videoId = safeTailSeedId,
-                            continuationToken = null,
-                            relaxed = true,
-                        )
-                    }.getOrNull()
-                    if (rotatedPage != null && rotatedPage.songs.isNotEmpty()) {
-                        rawSongs = (rawSongs + rotatedPage.songs).distinctBy { it.id }
-                        effectiveSeedId = safeTailSeedId
-                        nextToken = rotatedPage.continuationToken
-                    }
-                }
-
-                withContext(Dispatchers.Main) {
-                    if (effectiveSeedId != targetSeed.id) {
-                        endlessSeedId = effectiveSeedId
-                        endlessContinuationToken = nextToken
-                    } else if (endlessSeedId == targetSeed.id) {
-                        endlessContinuationToken = nextToken
-                    }
-                    val existingIds = buildSet {
-                        current?.id?.let(::add)
-                        queueManager.current?.id?.let(::add)
-                        queueManager.upNext.forEach { add(it.song.id) }
-                        queueManager.userQueue.forEach { add(it.song.id) }
-                        queueManager.history.takeLast(12).forEach { add(it.id) }
-                    }
-                    val fresh = rawSongs
-                        .asSequence()
-                        .filter { it.id.isNotBlank() && it.id !in existingIds }
-                        .filterNot { DismissedTrackRegistry.isDismissed(it) }
-                        .distinctBy { it.id }
-                        .take(25)
-                        .toList()
-
-                    if (fresh.isNotEmpty()) {
-                        val before = queueManager.upNext.size
-                        val wasEmpty = queueManager.upNext.isEmpty() && queueManager.userQueue.isEmpty()
-                        queueManager.appendAutoplay(fresh)
-                        if (autoPlayNext && wasEmpty) {
-                            recordCurrentPlaybackEnd(endReason = null)
-                            queueManager.advance(manual = true)
-                        }
-                        syncQueueState()
-                        syncToExoPlayer()
-                        android.util.Log.i(
-                            "EndlessQueue",
-                            "Appended ${queueManager.upNext.size - before} tracks (total upNext=${queueManager.upNext.size}, hasCont=${!nextToken.isNullOrBlank()})",
-                        )
-                    } else {
-                        android.util.Log.w("EndlessQueue", "No fresh tracks returned for seed=${targetSeed.id} (raw=${rawSongs.size})")
-                    }
-                    isAutoplayLoading = false
-                    refillStallStartedAtMs = null
-                    refillStallAnchorId = null
-                    endlessRefillInFlightForSeed = null
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.w("EndlessQueue", "Refill failed for seed=${targetSeed.id}", e)
-                withContext(Dispatchers.Main) {
-                    isAutoplayLoading = false
-                    endlessRefillInFlightForSeed = null
-                }
-            }
-        }
+        isAutoplayLoading = false
     }
 
     fun previous() {
