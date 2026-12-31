@@ -838,7 +838,7 @@ object PlayerConnection {
             if (song.id.isBlank()) continue
             val sourceType = when (mi.engineOrigin()) {
                 EngineOrigin.User -> com.velvet.app.playback.QueueSourceType.USER_MANUAL
-                EngineOrigin.Auto -> com.velvet.app.playback.QueueSourceType.AUTO_SUGGESTED
+                EngineOrigin.Auto, EngineOrigin.Smart -> com.velvet.app.playback.QueueSourceType.AUTO_SUGGESTED
                 EngineOrigin.Context -> com.velvet.app.playback.QueueSourceType.CONTEXT
             }
             upcoming += song to sourceType

@@ -22,6 +22,7 @@ enum class EngineOrigin {
     User,
     Context,
     Auto,
+    Smart,
 }
 
 /** Bundle extra key stored on each [MediaItem]'s metadata extras. */
